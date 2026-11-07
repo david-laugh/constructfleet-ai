@@ -1,0 +1,13 @@
+{
+  "schema_version": "robot-command.v1",
+  "command_id": "cmd-mechdog-01-000124",
+  "robot_id": "mechdog-01",
+  "action": "move",
+  "parameters": { "distance_m": 0.30, "speed_mps": null },
+  "timestamp": "2026-11-07T05:30:13.100Z",
+  "ttl_ms": 500,
+  "task_id": "task-0007",
+  "trace_id": "trace-000451",
+  "sequence": 124,
+  "replace_active": true
+}

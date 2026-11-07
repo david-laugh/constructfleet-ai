@@ -1,0 +1,13 @@
+{
+  "schema_version": "task-assignment.v1",
+  "task_id": "task-0012",
+  "robot_id": "mechdog-03",
+  "task_type": "support",
+  "target": { "kind": "robot", "robot_id": "mechdog-02" },
+  "priority": 60,
+  "timestamp": "2026-11-07T05:30:13.000Z",
+  "deadline": null,
+  "cooperating_robot_ids": ["mechdog-02"],
+  "depends_on": [],
+  "supersedes_task_id": null
+}

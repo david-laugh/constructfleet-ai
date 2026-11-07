@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:metrics:localization-metrics:v1",
+  "title": "LocalizationMetrics v1",
+  "description": "P0-4 VO/Visual SLAM 위치 추정 정확도 기록 (프레임 단위). ground truth 가 없는 구간은 null. 좌표는 map_id 좌표계 [m], heading [rad] CCW.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "session_id", "robot_id", "frame_id", "map_id", "timestamp", "estimated_pose", "ground_truth_pose", "position_error_m", "heading_error_rad", "tracking_status", "localization_confidence"],
+  "properties": {
+    "schema_version": { "const": "localization-metrics.v1" },
+    "session_id": { "type": "string" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+    "frame_id": { "type": "string" },
+    "map_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "프레임 촬영 시각 UTC" },
+    "estimated_pose": { "$ref": "#/$defs/pose_or_null" },
+    "ground_truth_pose": { "$ref": "#/$defs/pose_or_null" },
+    "ground_truth_source": { "type": ["string", "null"], "description": "(optional) 예: floor_marker, overhead_camera, tape_measure" },
+    "position_error_m": { "type": ["number", "null"], "minimum": 0, "description": "유클리드 위치 오차. GT 또는 추정값 없으면 null" },
+    "heading_error_rad": { "type": ["number", "null"], "description": "wrap 된 방향 오차 (-pi, pi]" },
+    "tracking_status": { "type": "string", "enum": ["initializing", "tracking", "degraded", "lost", "relocalizing"] },
+    "localization_confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "알고리즘 제공 신뢰도(정규화). 미제공 시 null" },
+    "method": { "type": ["string", "null"], "description": "(optional) 평가 대상 기법/후보 이름 (예: candidate:orb-slam3-mono)" },
+    "scale_status": { "type": ["string", "null"], "enum": ["metric", "estimated", "unscaled", null] },
+    "tracked_feature_count": { "type": ["integer", "null"], "minimum": 0, "description": "(optional) 추적 특징점 수" },
+    "loop_closure_event": { "type": ["boolean", "null"], "description": "(optional) 이 프레임에서 loop closure 발생 여부" }
+  },
+  "$defs": {
+    "pose_or_null": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["x_m", "y_m", "heading_rad"],
+      "properties": {
+        "x_m": { "type": "number" },
+        "y_m": { "type": "number" },
+        "heading_rad": { "type": "number" }
+      }
+    }
+  }
+}

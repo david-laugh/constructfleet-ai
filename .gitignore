@@ -1,0 +1,43 @@
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Local-only Compose overrides (e.g. temporary host port bindings) ---
+compose.override.yaml
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Large experiment artifacts (keep out of Git; share via external storage) ---
+data/
+datasets/
+recordings/
+*.bag
+*.mcap
+*.mp4
+*.avi
+*.mkv
+*.pt
+*.onnx
+*.engine
+*.weights
+
+# --- IDE / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Local Claude Code settings ---
+.claude/settings.local.json

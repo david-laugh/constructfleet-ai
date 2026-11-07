@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:metrics:vision-metrics:v1",
+  "title": "VisionMetrics v1",
+  "description": "P0-1 Vision 성능 측정 레코드 (프레임 단위). 운영 메시지가 아닌 실험 기록용. 측정 불가 값은 null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "session_id", "robot_id", "frame_id", "capture_timestamp", "receive_timestamp", "frame_width", "frame_height", "processing_latency_ms", "detection_count", "dropped_frame_count"],
+  "properties": {
+    "schema_version": { "const": "vision-metrics.v1" },
+    "session_id": { "type": "string", "description": "실험 세션 ID (docs/benchmarks 기록과 연결)" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+    "frame_id": { "type": "string" },
+    "capture_timestamp": {
+      "type": ["string", "null"],
+      "format": "date-time",
+      "description": "로봇(카메라) 측 촬영 시각 UTC. 로봇이 제공하지 않으면 null"
+    },
+    "receive_timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "서버 수신 시각 UTC" },
+    "frame_width": { "type": "integer", "minimum": 1, "description": "[px]" },
+    "frame_height": { "type": "integer", "minimum": 1, "description": "[px]" },
+    "processing_latency_ms": { "type": ["number", "null"], "minimum": 0, "description": "수신→검출 완료 [ms]. 처리 미수행 시 null" },
+    "detection_count": { "type": ["integer", "null"], "minimum": 0, "description": "검출 수. 처리 미수행 시 null" },
+    "dropped_frame_count": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "직전 수신 프레임 이후 누락 추정 프레임 수. 프레임 번호가 없어 판단 불가하면 null"
+    },
+    "transport_latency_ms": { "type": ["number", "null"], "description": "(optional) receive - capture [ms]. 시계 동기화 오차 포함" },
+    "clock_offset_uncertainty_ms": { "type": ["number", "null"], "minimum": 0, "description": "(optional) 로봇–서버 시계 동기화 불확실성 [ms]" },
+    "conditions": {
+      "type": "object",
+      "description": "(optional) 실험 조건: 조명, 거리, 공 색상 등 자유 형식",
+      "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+    }
+  }
+}

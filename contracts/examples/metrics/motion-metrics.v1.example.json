@@ -1,0 +1,17 @@
+{
+  "schema_version": "motion-metrics.v1",
+  "session_id": "motion-2026-11-07-a",
+  "trial_index": 3,
+  "robot_id": "mechdog-01",
+  "command_id": "cmd-mechdog-01-000124",
+  "action": "move",
+  "requested_parameters": { "distance_m": 0.30 },
+  "measured_displacement": { "dx_m": 0.27, "dy_m": -0.02, "distance_m": 0.271 },
+  "measured_heading_change": -0.06,
+  "measurement_method": "floor_grid",
+  "measurement_uncertainty": { "position_m": 0.01, "heading_rad": 0.03 },
+  "execution_duration_ms": null,
+  "completion_status": "completed",
+  "environment": { "floor": "tile", "corridor_width_m": null },
+  "notes": "execution_duration_ms: 정지 시점 관측 수단 미확보로 미측정"
+}

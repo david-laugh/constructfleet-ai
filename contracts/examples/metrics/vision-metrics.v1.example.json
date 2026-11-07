@@ -1,0 +1,16 @@
+{
+  "schema_version": "vision-metrics.v1",
+  "session_id": "vision-2026-11-07-a",
+  "robot_id": "mechdog-02",
+  "frame_id": "mechdog-02-frame-000451",
+  "capture_timestamp": null,
+  "receive_timestamp": "2026-11-07T05:30:11.900Z",
+  "frame_width": 640,
+  "frame_height": 480,
+  "processing_latency_ms": 41.5,
+  "detection_count": 1,
+  "dropped_frame_count": null,
+  "transport_latency_ms": null,
+  "clock_offset_uncertainty_ms": null,
+  "conditions": { "lighting": "indoor_fluorescent", "ball_color": "red", "distance_m": 1.0 }
+}

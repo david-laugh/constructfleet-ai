@@ -1,0 +1,106 @@
+# =============================================================================
+# Dogistics — Docker Compose (개발 환경)
+#
+# 현재 애플리케이션 서비스(robot-gateway, perception, localization, world-model,
+# coordinator)는 실행 코드가 없는 "개발용 빈 컨테이너"이며, 대기 명령(sleep)만 수행한다.
+# 컨테이너가 Running 상태여도 기능이 구현되었음을 의미하지 않는다.
+# 실제로 동작하는 서비스는 mqtt(Mosquitto broker)뿐이다.
+#
+# 네트워크
+#   backend   : 모든 서비스가 참여하는 내부 네트워크 (internal: 외부 라우팅 차단)
+#   robot-lan : robot-gateway 전용. 향후 실제 MechDog(로컬 LAN)과 통신하기 위한 출구
+#
+# 호스트 포트는 기본적으로 공개하지 않는다.
+# =============================================================================
+
+name: dogistics
+
+x-app-env: &app-env
+  TZ: UTC
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  MQTT_HOST: ${MQTT_HOST:-mqtt}
+  MQTT_PORT: ${MQTT_PORT:-1883}
+  DOGISTICS_MAP_ID: ${DOGISTICS_MAP_ID:-map-001}
+
+x-app-common: &app-common
+  init: true            # sleep 대기 프로세스가 SIGTERM 에 즉시 종료되도록 tini 사용
+  environment:
+    <<: *app-env
+  networks:
+    - backend
+  depends_on:
+    mqtt:
+      condition: service_healthy
+
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./infra/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks:
+      - backend
+    # ports: 를 의도적으로 정의하지 않음 (익명 접속 브로커를 외부에 노출하지 않기 위함)
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/version", "-C", "1", "-W", "3"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  robot-gateway:
+    <<: *app-common
+    build:
+      context: ./services/robot-gateway
+    image: dogistics/robot-gateway:dev
+    environment:
+      <<: *app-env
+      ROBOT_IDS: ${ROBOT_IDS:-mechdog-01,mechdog-02,mechdog-03,mechdog-04}
+      MECHDOG_01_HOST: ${MECHDOG_01_HOST:-}
+      MECHDOG_02_HOST: ${MECHDOG_02_HOST:-}
+      MECHDOG_03_HOST: ${MECHDOG_03_HOST:-}
+      MECHDOG_04_HOST: ${MECHDOG_04_HOST:-}
+    volumes:
+      - ./services/robot-gateway/src:/app/src
+    networks:
+      - backend
+      - robot-lan
+
+  perception:
+    <<: *app-common
+    build:
+      context: ./services/perception
+    image: dogistics/perception:dev
+    volumes:
+      - ./services/perception/src:/app/src
+    # GPU 는 기본 요구하지 않는다. 필요 시 compose.override.yaml 에서
+    # deploy.resources.reservations.devices 를 추가한다 (docs/guides/docker.md 참고).
+
+  localization:
+    <<: *app-common
+    build:
+      context: ./services/localization
+    image: dogistics/localization:dev
+    volumes:
+      - ./services/localization/src:/app/src
+
+  world-model:
+    <<: *app-common
+    build:
+      context: ./services/world-model
+    image: dogistics/world-model:dev
+    volumes:
+      - ./services/world-model/src:/app/src
+
+  coordinator:
+    <<: *app-common
+    build:
+      context: ./services/coordinator
+    image: dogistics/coordinator:dev
+    volumes:
+      - ./services/coordinator/src:/app/src
+
+networks:
+  backend:
+    internal: true
+  robot-lan:
+    driver: bridge

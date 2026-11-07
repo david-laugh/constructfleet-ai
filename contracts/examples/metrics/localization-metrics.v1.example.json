@@ -1,0 +1,19 @@
+{
+  "schema_version": "localization-metrics.v1",
+  "session_id": "loc-2026-11-07-a",
+  "robot_id": "mechdog-03",
+  "frame_id": "mechdog-03-frame-000388",
+  "map_id": "map-001",
+  "timestamp": "2026-11-07T05:30:11.950Z",
+  "estimated_pose": { "x_m": 1.42, "y_m": 0.37, "heading_rad": 1.5708 },
+  "ground_truth_pose": { "x_m": 1.50, "y_m": 0.30, "heading_rad": 1.6200 },
+  "ground_truth_source": "floor_marker",
+  "position_error_m": 0.1063,
+  "heading_error_rad": -0.0492,
+  "tracking_status": "tracking",
+  "localization_confidence": null,
+  "method": "candidate:orb-slam3-mono",
+  "scale_status": "estimated",
+  "tracked_feature_count": null,
+  "loop_closure_event": false
+}

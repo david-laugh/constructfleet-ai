@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:object-detection:v1",
+  "title": "ObjectDetection v1",
+  "description": "단일 프레임에서 검출된 단일 객체. Producer: perception. 픽셀 좌표(bounding_box)와 지도 좌표(map_position)를 구분한다. 이미지 자체는 포함하지 않는다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "detection_id", "robot_id", "frame_id", "timestamp", "object_class", "bounding_box", "confidence"],
+  "properties": {
+    "schema_version": { "const": "object-detection.v1" },
+    "detection_id": { "type": "string", "minLength": 1, "description": "검출 결과 고유 ID" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$", "description": "영상을 촬영한 로봇" },
+    "frame_id": { "type": "string", "minLength": 1, "description": "원본 영상 프레임 ID (영상 인터페이스의 프레임 식별자)" },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$",
+      "description": "프레임 촬영 시각(UTC). 촬영 시각을 알 수 없으면 서버 수신 시각을 사용하고 timestamp_source 로 표시"
+    },
+    "timestamp_source": {
+      "type": "string",
+      "enum": ["capture", "server_receive"],
+      "default": "capture",
+      "description": "(optional) timestamp 의 기준"
+    },
+    "object_class": { "type": "string", "minLength": 1, "description": "객체 클래스 (예: ball)" },
+    "bounding_box": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "이미지 픽셀 좌표계. 원점 = 좌상단, x 오른쪽, y 아래쪽 [px]",
+      "required": ["x_px", "y_px", "width_px", "height_px"],
+      "properties": {
+        "x_px": { "type": "number", "minimum": 0 },
+        "y_px": { "type": "number", "minimum": 0 },
+        "width_px": { "type": "number", "exclusiveMinimum": 0 },
+        "height_px": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "image_size": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "(optional) 검출에 사용된 이미지 크기 [px]",
+      "required": ["width_px", "height_px"],
+      "properties": {
+        "width_px": { "type": "integer", "minimum": 1 },
+        "height_px": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "map_position": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "description": "(optional) 공유 지도 좌표 추정값. 추정 불가 시 null 또는 생략",
+      "required": ["map_id", "x_m", "y_m"],
+      "properties": {
+        "map_id": { "type": "string" },
+        "x_m": { "type": "number" },
+        "y_m": { "type": "number" },
+        "position_std_m": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "detector_id": { "type": ["string", "null"], "description": "(optional) 사용한 검출기/모델 식별자" }
+  }
+}

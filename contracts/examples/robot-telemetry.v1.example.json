@@ -1,0 +1,15 @@
+{
+  "schema_version": "robot-telemetry.v1",
+  "robot_id": "mechdog-01",
+  "timestamp": "2026-11-07T05:30:12.120Z",
+  "motion_state": "moving",
+  "task_id": "task-0007",
+  "battery_level": null,
+  "active_command_id": "cmd-mechdog-01-000123",
+  "link": {
+    "connected": true,
+    "last_response_timestamp": "2026-11-07T05:30:12.080Z",
+    "round_trip_ms": null
+  },
+  "firmware_state_raw": null
+}

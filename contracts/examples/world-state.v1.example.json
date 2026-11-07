@@ -1,0 +1,44 @@
+{
+  "schema_version": "world-state.v1",
+  "map_id": "map-001",
+  "timestamp": "2026-11-07T05:30:12.200Z",
+  "robots": [
+    {
+      "robot_id": "mechdog-01",
+      "pose": { "x_m": 0.50, "y_m": 0.20, "heading_rad": 0.0, "position_std_m": 0.10, "tracking_status": "tracking", "pose_timestamp": "2026-11-07T05:30:12.000Z" },
+      "motion_state": "moving",
+      "task_id": "task-0007",
+      "last_seen": "2026-11-07T05:30:12.120Z"
+    },
+    {
+      "robot_id": "mechdog-04",
+      "pose": null,
+      "motion_state": "disconnected",
+      "task_id": null,
+      "last_seen": null
+    }
+  ],
+  "objects": [
+    {
+      "object_id": "obj-0001",
+      "object_class": "ball",
+      "status": "confirmed",
+      "x_m": 2.10,
+      "y_m": 1.05,
+      "position_std_m": 0.15,
+      "observed_by": ["mechdog-02", "mechdog-03"],
+      "source_detection_ids": ["det-mechdog-02-000451-0"],
+      "last_observed": "2026-11-07T05:30:11.900Z"
+    }
+  ],
+  "explored_regions": [
+    { "region_id": "region-A", "polygon": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]], "status": "exploring", "assigned_robot_id": "mechdog-01" },
+    { "region_id": "region-B", "polygon": [[2, 0], [4, 0], [4, 1.5], [2, 1.5]], "status": "unexplored", "assigned_robot_id": null }
+  ],
+  "active_tasks": [
+    { "task_id": "task-0007", "robot_id": "mechdog-01", "task_type": "explore", "status": "in_progress" }
+  ],
+  "destination_zones": [
+    { "zone_id": "zone-exit", "polygon": [[4.5, 0], [5.0, 0], [5.0, 0.5], [4.5, 0.5]] }
+  ]
+}

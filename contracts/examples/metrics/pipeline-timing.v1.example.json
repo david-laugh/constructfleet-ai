@@ -1,0 +1,25 @@
+{
+  "schema_version": "pipeline-timing.v1",
+  "trace_id": "trace-000451",
+  "session_id": "timing-2026-11-07-a",
+  "robot_id": "mechdog-01",
+  "frame_id": "mechdog-01-frame-000451",
+  "command_id": "cmd-mechdog-01-000124",
+  "capture_timestamp": null,
+  "receive_timestamp": "2026-11-07T05:30:12.950Z",
+  "perception_completed_timestamp": "2026-11-07T05:30:13.000Z",
+  "decision_completed_timestamp": "2026-11-07T05:30:13.090Z",
+  "command_sent_timestamp": "2026-11-07T05:30:13.105Z",
+  "robot_response_timestamp": "2026-11-07T05:30:13.180Z",
+  "robot_response_kind": "ack",
+  "end_to_end_latency_ms": null,
+  "stage_quality": {
+    "capture": "unmeasured",
+    "receive": "measured",
+    "perception": "measured",
+    "decision": "measured",
+    "command_sent": "measured",
+    "robot_response": "estimated"
+  },
+  "clock_offset_uncertainty_ms": null
+}

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:metrics:motion-metrics:v1",
+  "title": "MotionMetrics v1",
+  "description": "P0-2 이동·회전 성능 측정 레코드 (명령 1회 단위). 실측값은 외부 측정(줄자, 바닥 마커, 영상 등)으로 기록하며 측정하지 않은 값은 null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "session_id", "robot_id", "command_id", "action", "requested_parameters", "measured_displacement", "measured_heading_change", "execution_duration_ms", "completion_status"],
+  "properties": {
+    "schema_version": { "const": "motion-metrics.v1" },
+    "session_id": { "type": "string" },
+    "trial_index": { "type": "integer", "minimum": 0, "description": "(optional) 동일 조건 반복 회차" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+    "command_id": { "type": "string", "description": "RobotCommand.command_id" },
+    "action": { "type": "string", "description": "RobotCommand.action 또는 SDK 원시 동작 이름" },
+    "requested_parameters": { "type": "object", "description": "요청 파라미터 (SI 단위)" },
+    "measured_displacement": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "description": "명령 시작 시점 로봇 기준 좌표계 변위. x 전방, y 좌측 [m]. 미측정 시 null",
+      "required": ["dx_m", "dy_m"],
+      "properties": {
+        "dx_m": { "type": "number" },
+        "dy_m": { "type": "number" },
+        "distance_m": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "measured_heading_change": { "type": ["number", "null"], "description": "[rad], 반시계 양수. 미측정 시 null" },
+    "measurement_method": { "type": ["string", "null"], "description": "(optional) 예: tape_measure, floor_grid, overhead_camera" },
+    "measurement_uncertainty": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "position_m": { "type": ["number", "null"], "minimum": 0 },
+        "heading_rad": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "execution_duration_ms": { "type": ["number", "null"], "minimum": 0, "description": "명령 송신→정지 관측 [ms]. 측정 불가 시 null" },
+    "completion_status": { "type": "string", "enum": ["completed", "partial", "failed", "aborted", "collision", "unknown"] },
+    "environment": {
+      "type": "object",
+      "description": "(optional) 바닥 재질, 통로 폭 [m] 등",
+      "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+    },
+    "notes": { "type": ["string", "null"] }
+  }
+}

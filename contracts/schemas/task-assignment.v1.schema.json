@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:task-assignment:v1",
+  "title": "TaskAssignment v1",
+  "description": "작업(Task) 수준의 할당. Producer: coordinator. 로봇 구동 명령(RobotCommand)과 구분된다 — 하나의 Task 는 여러 RobotCommand 로 분해되어 실행된다. 로봇별 고정 역할을 가정하지 않는다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "task_id", "robot_id", "task_type", "target", "priority", "timestamp"],
+  "properties": {
+    "schema_version": { "const": "task-assignment.v1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$", "description": "작업을 수행할 로봇" },
+    "task_type": {
+      "type": "string",
+      "enum": ["explore", "observe", "approach", "transport", "support", "return", "hold"],
+      "description": "explore=구역 탐색, observe=대상 관측, approach=대상 접근, transport=운송, support=타 로봇 관측 지원, return=복귀, hold=대기"
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "description": "작업 대상. kind 에 따라 필요한 필드가 달라진다",
+      "properties": {
+        "kind": { "type": "string", "enum": ["region", "object", "pose", "robot", "zone", "none"] },
+        "region_id": { "type": "string" },
+        "object_id": { "type": "string" },
+        "zone_id": { "type": "string" },
+        "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+        "map_id": { "type": "string" },
+        "x_m": { "type": "number" },
+        "y_m": { "type": "number" },
+        "heading_rad": { "type": ["number", "null"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "region" } } }, "then": { "required": ["region_id"] } },
+        { "if": { "properties": { "kind": { "const": "object" } } }, "then": { "required": ["object_id"] } },
+        { "if": { "properties": { "kind": { "const": "zone" } } }, "then": { "required": ["zone_id"] } },
+        { "if": { "properties": { "kind": { "const": "robot" } } }, "then": { "required": ["robot_id"] } },
+        { "if": { "properties": { "kind": { "const": "pose" } } }, "then": { "required": ["map_id", "x_m", "y_m"] } }
+      ]
+    },
+    "priority": { "type": "integer", "minimum": 0, "maximum": 100, "description": "클수록 우선" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "할당 시각 (UTC)" },
+    "deadline": { "type": ["string", "null"], "format": "date-time", "description": "(optional) 완료 기한" },
+    "cooperating_robot_ids": {
+      "type": "array",
+      "description": "(optional) 공동 수행/지원 로봇",
+      "items": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+      "uniqueItems": true
+    },
+    "depends_on": { "type": "array", "description": "(optional) 선행 task_id", "items": { "type": "string" } },
+    "supersedes_task_id": { "type": ["string", "null"], "description": "(optional) 이 할당으로 대체되는 이전 작업" }
+  }
+}

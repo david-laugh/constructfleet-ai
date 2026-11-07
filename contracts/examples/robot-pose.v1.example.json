@@ -1,0 +1,14 @@
+{
+  "schema_version": "robot-pose.v1",
+  "robot_id": "mechdog-03",
+  "map_id": "map-001",
+  "timestamp": "2026-11-07T05:30:11.950Z",
+  "x_m": 1.42,
+  "y_m": 0.37,
+  "heading_rad": 1.5708,
+  "uncertainty": { "position_std_m": 0.08, "heading_std_rad": 0.05 },
+  "tracking_status": "tracking",
+  "scale_status": "estimated",
+  "source": "visual_odometry",
+  "frame_id": "mechdog-03-frame-000388"
+}

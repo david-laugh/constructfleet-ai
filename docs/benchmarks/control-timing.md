@@ -1,0 +1,105 @@
+# P0-3 — 인식–판단–제어 주기
+
+| 항목 | 내용 |
+|---|---|
+| 담당 모듈 | `services/robot-gateway`, `services/perception`, `services/coordinator` |
+| 주관 | Member 04 |
+| 기록 스키마 | [`metrics/pipeline-timing.v1`](../../contracts/schemas/metrics/pipeline-timing.v1.schema.json) |
+| 상태 | 계획 수립 |
+
+## 1. 검증 목적
+
+영상 촬영부터 로봇 행동 실행까지 각 단계의 처리 시간과 전체 지연(End-to-End Latency)을 **단계별로 독립 측정**하고,
+연속 명령 실행 시 안정성을 확인한다. 결과로 제어 명령 주기와 `ttl_ms` 기준을 정한다.
+
+**카메라 FPS 와 제어 명령 주기를 동일하다고 가정하지 않는다.**
+
+## 2. 검증 대상 및 하드웨어 조건
+
+| 항목 | 값 |
+|---|---|
+| 로봇 / 카메라 | P0-1, P0-2 에서 확인된 구성 |
+| 중앙 PC | TBD |
+| 네트워크 | 동일 로컬 네트워크 (Wi-Fi 규격 TBD) |
+| 시계 동기화 | 중앙 PC: NTP 동기화. 로봇 시계 동기화 가능 여부 **미확인** |
+
+## 3. 검증 환경
+
+- 파이프라인 단계:
+
+```text
+Camera Capture → Image Reception → Perception → Decision → Command Transmission → Robot Execution
+   (robot)          (server)        (perception)  (coordinator)  (robot-gateway)       (robot)
+```
+
+- 단계별 시각 필드 (`PipelineTiming`):
+
+| 단계 | 필드 | 시계 | 측정 가능성 |
+|---|---|---|---|
+| Camera Capture | `capture_timestamp` | 로봇 | 로봇이 제공할 때만. 아니면 null / 외부 기법으로 추정 |
+| Image Reception | `receive_timestamp` | 서버 | 측정 가능 |
+| Perception 완료 | `perception_completed_timestamp` | 서버 | 측정 가능 |
+| Decision 완료 | `decision_completed_timestamp` | 서버 | 측정 가능 |
+| Command 송신 | `command_sent_timestamp` | 서버 | 측정 가능 |
+| Robot 응답 | `robot_response_timestamp` | 로봇 또는 gateway 관측 | 펌웨어 보고 여부에 따라 measured / estimated / unmeasured |
+
+## 4. 실험 절차
+
+1. **단계별 기준 측정**: 각 단계를 단독으로 반복 실행해 처리 시간 분포를 얻는다 (예: Perception 만, 명령 송신→응답만).
+2. **Camera Frame Capture Rate**: 로봇 카메라의 실제 촬영 주기 (P0-1 결과 활용).
+3. **Vision Processing FPS**: perception 의 처리 가능 FPS.
+4. **Command Transmission / Robot Response Latency**: gateway 에서 명령 송신→응답(ack/실행 시작/완료) 시간.
+5. **End-to-End**: 하나의 `trace_id` 로 모든 단계 시각을 기록한다.
+6. **외부 관측 기법 (선택)**: 화면 타이머·LED 와 고속 카메라 등으로 촬영 시각·실행 시각을 외부에서 동시에 촬영해 추정한다.
+7. **연속 명령**: 여러 명령 주기에서 명령 누락·중복·순서 역전·중첩(이전 명령 실행 중 새 명령 도착) 여부를 기록한다.
+8. **TTL 동작**: 만료된 명령이 실행되지 않는지 확인한다.
+
+## 5. 측정 데이터
+
+| 측정 항목 | 계산 | 단위 |
+|---|---|---|
+| Camera Frame Capture Rate | 연속 `capture_timestamp` 간격 (없으면 receive 간격으로 대체·표시) | frame/s |
+| Vision Processing FPS | perception 처리 완료 간격 | frame/s |
+| Perception Latency | `perception_completed − receive` | ms |
+| Decision Latency | `decision_completed − perception_completed` | ms |
+| Command Transmission Latency | (서버 내부) `command_sent − decision_completed` | ms |
+| Robot Response Latency | `robot_response − command_sent` | ms |
+| End-to-End Latency | `robot_response − capture` (`end_to_end_latency_ms`) | ms |
+| 명령 누락 / 중복 / 중첩 | `sequence`, `CommandResult` 집계 | count |
+| 시계 동기화 오차 | `clock_offset_uncertainty_ms` | ms |
+
+규칙:
+- 서로 다른 장치(로봇–서버) 시각의 차이는 **시계 동기화 오차를 함께 기록**한다.
+- 펌웨어가 실행 시점을 보고하지 못하면 `stage_quality.robot_response = estimated` 또는 `unmeasured` 로 표시한다.
+- 측정하지 않은 값은 null — 0 으로 채우지 않는다.
+
+## 6. 성공·실패 판단 기준
+
+| 기준 | 합격 값 |
+|---|---|
+| 목표 제어 명령 주기 | TBD |
+| 최대 허용 End-to-End Latency | TBD (로봇 이동 속도와 통로 폭 확인 후) |
+| 명령 누락·중복 허용 비율 | TBD |
+| 기본 `ttl_ms` | TBD |
+
+## 7. 기술적 제약 및 리스크
+
+- 로봇이 촬영 시각·실행 시각을 보고하지 못하면 E2E 는 추정값만 가능하다.
+- Wi-Fi 지연 변동(jitter)이 커서 평균보다 tail latency(p95/p99)가 중요할 수 있다.
+- 다중 로봇 동시 제어 시 gateway·네트워크 부하가 증가한다.
+- MQTT QoS 설정이 지연·중복에 영향을 준다.
+
+## 8. 실험 결과 기록란
+
+| 날짜 | 세션 ID | 로봇 수 | 구성 | Capture FPS | Vision FPS | Perception (p50/p95) | Decision (p50/p95) | Response (p50/p95) | E2E (p50/p95) | 누락/중복 | 기록자 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | | |
+
+## 9. 추후 실제 기능 개발과의 연결성
+
+| 검증 결과 | 연결되는 기능 |
+|---|---|
+| 단계별 지연 분포 | Real-Time Control Pipeline 설계, 병목 단계 최적화 |
+| 제어 주기·`ttl_ms` | `RobotCommand` 기본값, coordinator 루프 주기 |
+| 명령 누락·중첩 패턴 | robot-gateway 명령 큐·대체 정책 (`replace_active`, `sequence`) |
+| QoS 영향 | `interfaces.md` MQTT QoS/Retain 확정 |

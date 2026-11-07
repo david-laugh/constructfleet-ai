@@ -1,0 +1,10 @@
+{
+  "schema_version": "command-result.v1",
+  "command_id": "cmd-mechdog-01-000124",
+  "robot_id": "mechdog-01",
+  "status": "expired",
+  "timestamp": "2026-11-07T05:30:13.700Z",
+  "timestamp_source": "gateway_observed",
+  "error": { "code": "ttl_expired", "message": "Command received after timestamp + ttl_ms; not executed." },
+  "trace_id": "trace-000451"
+}

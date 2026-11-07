@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:metrics:pipeline-timing:v1",
+  "title": "PipelineTiming v1",
+  "description": "P0-3 인식–판단–제어 파이프라인 단계별 시각 기록. Camera Capture → Image Reception → Perception → Decision → Command Transmission → Robot Execution. 모든 시각은 UTC ISO 8601. 측정 불가 단계는 null 이며 stage_quality 에 표시한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "trace_id", "robot_id", "frame_id", "capture_timestamp", "perception_completed_timestamp", "decision_completed_timestamp", "command_sent_timestamp", "robot_response_timestamp", "end_to_end_latency_ms"],
+  "properties": {
+    "schema_version": { "const": "pipeline-timing.v1" },
+    "trace_id": { "type": "string", "description": "프레임 1장에서 명령 실행까지를 잇는 추적 ID" },
+    "session_id": { "type": "string", "description": "(optional) 실험 세션 ID" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+    "frame_id": { "type": "string" },
+    "command_id": { "type": ["string", "null"], "description": "(optional) 결과로 발행된 RobotCommand" },
+    "capture_timestamp": { "type": ["string", "null"], "format": "date-time", "description": "카메라 촬영 시각 (로봇 시계)" },
+    "receive_timestamp": { "type": ["string", "null"], "format": "date-time", "description": "(optional) 서버 영상 수신 시각 (서버 시계)" },
+    "perception_completed_timestamp": { "type": ["string", "null"], "format": "date-time" },
+    "decision_completed_timestamp": { "type": ["string", "null"], "format": "date-time" },
+    "command_sent_timestamp": { "type": ["string", "null"], "format": "date-time", "description": "gateway 가 로봇으로 송신한 시각" },
+    "robot_response_timestamp": {
+      "type": ["string", "null"],
+      "format": "date-time",
+      "description": "로봇 응답(실행 시작/완료) 관측 시각. 펌웨어가 실행 시점을 보고하지 못하면 gateway 관측 시각이며 stage_quality 로 구분"
+    },
+    "robot_response_kind": {
+      "type": ["string", "null"],
+      "enum": ["ack", "execution_started", "execution_completed", null],
+      "description": "(optional) robot_response_timestamp 가 의미하는 이벤트"
+    },
+    "end_to_end_latency_ms": {
+      "type": ["number", "null"],
+      "description": "robot_response - capture [ms]. 두 시각 중 하나라도 없으면 null. 서로 다른 장치 시계 비교 시 clock_offset_uncertainty_ms 를 함께 해석"
+    },
+    "stage_quality": {
+      "type": "object",
+      "description": "(optional) 단계별 시각의 신뢰 수준",
+      "additionalProperties": false,
+      "properties": {
+        "capture": { "$ref": "#/$defs/quality" },
+        "receive": { "$ref": "#/$defs/quality" },
+        "perception": { "$ref": "#/$defs/quality" },
+        "decision": { "$ref": "#/$defs/quality" },
+        "command_sent": { "$ref": "#/$defs/quality" },
+        "robot_response": { "$ref": "#/$defs/quality" }
+      }
+    },
+    "clock_offset_uncertainty_ms": { "type": ["number", "null"], "minimum": 0, "description": "(optional) 로봇–서버 시계 동기화 불확실성 [ms]" }
+  },
+  "$defs": {
+    "quality": { "type": "string", "enum": ["measured", "estimated", "unmeasured"] }
+  }
+}

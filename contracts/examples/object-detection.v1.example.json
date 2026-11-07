@@ -1,0 +1,14 @@
+{
+  "schema_version": "object-detection.v1",
+  "detection_id": "det-mechdog-02-000451-0",
+  "robot_id": "mechdog-02",
+  "frame_id": "mechdog-02-frame-000451",
+  "timestamp": "2026-11-07T05:30:11.900Z",
+  "timestamp_source": "server_receive",
+  "object_class": "ball",
+  "bounding_box": { "x_px": 212, "y_px": 148, "width_px": 36, "height_px": 35 },
+  "image_size": { "width_px": 640, "height_px": 480 },
+  "confidence": 0.82,
+  "map_position": null,
+  "detector_id": null
+}
