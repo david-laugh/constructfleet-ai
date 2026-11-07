@@ -19,6 +19,9 @@ P0-2 측정을 시작하기 전에 MechDog SDK 가 제공하는 이동·회전 �
 - 개발 환경: `mpremote` v1.29.0 설치 (PC Python 3.14). 공식 Hiwonder Python Editor 는 서명 없는 실행 파일이라 사용하지 않음
 - `firmware/mechdog/` 에 README 의 예정 구조(`sdk/`, `config/`, `src/`)를 생성
 - 측정 계획 수립 (아래 "11일까지 계획")
+- 로봇 원본 `main.py`(BLE 앱 제어), `boot.py` PC 백업 후 SDK 실기 확인 1차 (`firmware/mechdog/src/t01_sdk_check.py`)
+- 측정용 로거 작성: `firmware/mechdog/src/logger.py` — 명령, gyro z, 적분 yaw, roll/pitch, 초음파, 배터리를 `/logs/<session>.csv` 에 기록 (케이블 없이 측정용). PC 에서 센서 모의로 동작 확인, **로봇 실기 미확인**
+- yaw 적분 정지 테스트: 20초 동안 −0.32 (gyro 단위 미확인, deg/s 라면 약 1°/분 드리프트). 손 회전 테스트는 배터리 부족 경고음(7.66V)으로 중단 → 충전 후 재시도
 
 ### 주요 확인 사항 (예제 코드 기준, 실기 미확인)
 
