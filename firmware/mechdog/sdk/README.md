@@ -33,8 +33,11 @@ mechdog = MechDog()          # 생성 시 "robot_instance: ..." 출력
 |---|---|---|---|
 | `move(step, turn)` | step: 보폭 [mm] (음수=후진), turn: 회전 [deg] (+=좌회전). **속도 명령**: 다음 `move()` 전까지 계속 보행 | 모든 이동 예제 | |
 | `move(0, 0)` / `move(1, 0)` | 정지 / 제자리 걸음 | 예제 | |
-| step 범위 | 문서 ±100. 예제·기본 `main.py` 에서 **120** 사용 | 예제, 기본 main.py | |
-| turn 범위 | 문서 ±30. 기본 `main.py` 에서 **±40, −50** 사용 → 30 초과도 허용되는 것으로 보임 | 기본 main.py | |
+| step 범위 | 문서 ±100이지만 **200 까지 오류 없이 받고 서보 움직임 폭도 계속 커짐** (받침대 위, 폭 합계 50:1977 → 100:2342 → 150:2887 → 200:3486). 후진 −150 까지 동일 | t03 | ✅ (지면 보폭은 미측정) |
+| turn 범위 | 문서 ±30이지만 **60 까지 좌우 다리 폭 차이가 계속 커짐** → 30 에서 잘리지 않음 | t03 | ✅ (실제 회전량은 미측정) |
+| `move(0, 30)`, `move(1, 30)` | **다리가 움직이고 좌우 폭 차이 발생** → 제자리 회전 후보 | t03 | ✅ (지면 동작 미확인) |
+| `move()` 반복 호출 | 50 / 100 / 200 / 500ms 간격으로 같은 명령을 계속 보내도 서보 폭 동일(1984) → **걸음이 끊기지 않음** | t03 | ✅ |
+| 반환값 | `move`, `set_default_pose` 모두 `True` 반환 | t03 | ✅ |
 | `set_default_pose(duration=ms)` | 기본 자세. `duration` 키워드 인자 지원 | 기본 main.py | |
 | `set_gait_params(lift_ms, down_ms, height_mm)` | 걸음새. 예: `(150,500,40)`, `(100,300,20)` | 예제 | |
 | `transform([x,y,z],[roll,pitch,yaw],ms)` | 현재 자세 기준 상대 이동·기울기. 기본 main.py 는 높이를 **−25 ~ +15mm**, 기울기 ±17° 로 제한. 전진 시 x+10, 후진 시 x−10 무게중심 이동 | 기본 main.py | |
@@ -94,7 +97,7 @@ mechdog = MechDog()          # 생성 시 "robot_instance: ..." 출력
 - [x] gyro z 단위 → **deg/s**, z 축 = yaw, 좌회전 + (손 회전 테스트, 2026-11-07)
 - [ ] 정지 bias 가 상황에 따라 0.06 ~ 5.5 deg/s 로 달라짐 → 명령 직전마다 bias 재측정 필요. 서보 진동 영향 확인
 - [ ] 초음파 단위 검증 (자로 잰 거리와 비교)
-- [ ] step/turn 범위 밖 값 처리, `move()` 반복 호출 주기 (`RUN_MOTION`)
+- [x] step/turn 범위 밖 값 처리, `move()` 반복 호출 주기 → step 200, turn 60 까지 수용, 반복 호출 50ms 도 문제없음
 - [ ] Action Group 실행 시간, `action_is_over()` 동작 (`RUN_ACTIONS`)
 - [ ] `pose`, `run_status` 의미
 - [ ] Wi-Fi AP 접속, PC ↔ 로봇 TCP/UDP 왕복 시간
@@ -102,6 +105,7 @@ mechdog = MechDog()          # 생성 시 "robot_instance: ..." 출력
 
 ## 7. 주의
 
+- **전원 순서: 스위치 ON → USB 연결. 끌 때는 USB 분리 → 스위치 OFF.** USB 를 꽂은 채 스위치를 껐다 켜면 배터리 전압이 3.9V 로 읽히며 경고음이 울리고, 이후 `MechDog()` 사용 시 USB 통신이 끊겼다 (2026-11-07).
 - **`mpremote` 는 `resume` 을 붙여 실행한다** (`mpremote connect COM5 resume run x.py`). soft reset 시 펌웨어가 `Guru Meditation Error (LoadProhibited)` 로 크래시 후 재부팅된다.
 - 기본 `main.py`(BLE 앱 제어)가 돌고 있으면 mpremote 연결이 실패할 수 있다 → REPL 에서 Ctrl+C 로 멈춘 뒤 사용.
 - 로봇 원본 `main.py`, `boot.py` 는 PC 에 백업했다 (저장소에는 커밋하지 않음). 덮어쓰기 전 백업 필수.
