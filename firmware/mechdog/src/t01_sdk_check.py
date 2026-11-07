@@ -80,7 +80,7 @@ section("6. IMU (지금부터 로봇을 손으로 천천히 좌회전 90도 돌�
 # 이 보드의 IMU 는 QMI8658 입니다 (문서의 MPU6050 아님).
 # read_angle() 은 [roll, pitch] 만 반환 → yaw 는 gyro z 를 적분해서 구합니다.
 try:
-    imu = Hiwonder_IIC.QMI8658(i2c1)
+    imu = Hiwonder_IIC.MPU()   # 공유 QMI8658 재사용 (QMI8658() 를 새로 만들면 스레드가 늘어남)
     print("QMI8658 API:", public_names(imu))
     # 정지 상태에서 2초간 bias 측정
     n = 0; bias = 0.0

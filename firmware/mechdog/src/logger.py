@@ -108,7 +108,9 @@ class Logger:
             print("WARNING: flash free %d KB. 오래된 로그를 지우세요 (mpremote rm)." % free)
 
         i2c = Hiwonder_IIC.IIC(1)
-        self.imu = Hiwonder_IIC.QMI8658(i2c)
+        # QMI8658(i2c) 를 직접 만들면 객체마다 스레드가 생겨 반복 실행 시 'can't create thread' 오류가 난다.
+        # MPU() 는 펌웨어가 공유하는 QMI8658 하나를 재사용한다 (2026-11-07 확인).
+        self.imu = Hiwonder_IIC.MPU()
         self.tracker = YawTracker(self.imu)
         self.sonar = Hiwonder_IIC.I2CSonar(i2c) if use_sonar else None
 

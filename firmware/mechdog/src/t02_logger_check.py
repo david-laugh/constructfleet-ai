@@ -12,6 +12,8 @@
 
 import time
 
+import sys
+sys.modules.pop("logger", None)   # resume 실행 시 예전 logger 가 메모리에 남아 있으므로 새로 불러온다
 from logger import Logger, run_move
 
 RUN_MOTION = False
