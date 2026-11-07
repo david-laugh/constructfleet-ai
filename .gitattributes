@@ -1,0 +1,14 @@
+# Normalize line endings: store and check out text files with LF on every OS.
+# Prevents "LF will be replaced by CRLF" warnings on Windows (core.autocrlf=true)
+# and keeps shell scripts / Dockerfiles runnable inside Linux containers.
+* text=auto eol=lf
+
+# Binary files (never convert)
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.pdf  binary
+*.zip  binary
+*.pt   binary
+*.onnx binary
