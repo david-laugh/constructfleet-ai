@@ -1,43 +1,52 @@
 # MechDog SDK 사용 방법 정리
 
-> **상태: 공식 문서 + 공식 Python 예제 코드 분석 결과 (실기 미확인).**
-> "실기 확인" 열이 비어 있는 항목은 로봇에서 직접 확인하기 전까지 추정으로 취급한다.
+> **상태: 공식 예제 분석 + 실기 확인 1차 (2026-11-07, 정지 상태 확인만).**
+> "실기" 열이 ✅ 인 항목만 로봇에서 직접 확인한 것이다. 나머지는 예제 코드 기준 추정.
 
-| 항목 | 내용 |
-|---|---|
-| 작성 | Member 01 (P0-2) |
-| 출처 | [공식 문서](https://docs.hiwonder.com/projects/MechDog/en/latest/), [공식 Python 예제 zip](https://docs.hiwonder.com/projects/MechDog/en/latest/docs/resources_download.html) (예제 24개) |
-| 펌웨어 | Hiwonder MicroPython 펌웨어 (ESP32). 버전 미확인 |
-| 개발 도구 | `mpremote` (MicroPython 공식 CLI). 공식 Hiwonder Python Editor 대신 사용, 동작 여부 실기 미확인 |
-| 벤더 예제 코드 | 라이선스 미확인 → 저장소에 포함하지 않음 |
+| 항목 | 내용 | 실기 |
+|---|---|---|
+| 작성 | Member 01 (P0-2) | |
+| 출처 | [공식 문서](https://docs.hiwonder.com/projects/MechDog/en/latest/), 공식 Python 예제 24개, 로봇 기본 `main.py` | |
+| 펌웨어 | **MicroPython v1.21.0-dirty (2024-12-17), machine = `MechDog with ESP32`** | ✅ |
+| 로봇 기본 파일 | `boot.py`(내용 없음), `main.py` = **스마트폰 앱 BLE 제어 프로그램** (`Hiwonder_BLE`, 이름 `MechDog_XX`) | ✅ |
+| 연결 | USB 시리얼 CH340 (PC 에서 COM5), 115200bps REPL | ✅ |
+| 개발 도구 | `mpremote` v1.29.0 — **반드시 `resume` 사용** (아래 7절) | ✅ |
+| 벤더 예제 코드 | 라이선스 미확인 → 저장소에 포함하지 않음 | |
 
 ## 1. 기본 사용
 
 ```python
 import Hiwonder, Hiwonder_IIC, time
 from HW_MechDog import MechDog
-mechdog = MechDog()
+mechdog = MechDog()          # 생성 시 "robot_instance: ..." 출력
 ```
 
 ## 2. 이동·자세 API
 
-| API | 설명 | 예제 근거 | 실기 확인 |
-|---|---|---|---|
-| `move(step, turn)` | step: 보폭 [mm] (음수=후진), turn: 회전 [deg] (+=좌회전). **속도 명령**: 다음 `move()` 호출 전까지 계속 보행 | 모든 이동 예제 | |
-| `move(0, 0)` | 정지 | 모든 예제 | |
-| `move(1, 0)` | 제자리 걸음 | `march_on_the_spot.py` | |
-| step 범위 | 문서 ±100. 예제에서 **120** 사용 → 상한 미확인 | LEGO 예제 4개 | |
-| turn 범위 | ±30 | `wheel.py`, Slave 예제 | |
-| `set_default_pose()` | 기본 서기 자세 | 다수 | |
-| `set_gait_params(lift_ms, down_ms, height_mm)` | 걸음새. 예: `(150,500,40)`, `(100,300,20)` | `change_gait_parameter.py` | |
-| `transform([x,y,z],[roll,pitch,yaw],ms)` | 현재 자세 기준 상대 이동·기울기. z: +20/−30mm 사용 | `change_body_height.py`, `change_Pitch_Roll.py` | |
-| `set_pose([x,y,z],[roll,pitch,yaw],ms)` | 자세 절대값 지정 | LEGO 예제 | |
-| `homeostasis(bool)`, `read_homeostasis_status()` | IMU 자세 균형 유지 | `homeostasis.py` | |
-| `action_run(name)` | 내장 Action Group 실행. 사용자 동작은 `action_run("번호")` | `ActionRun.py`, Slave 예제 | |
-| `set_servo(id, pulse, ms)` | 개별 서보 (예제는 9·10번 꼬리·팔만 사용, 펄스 약 450~1980) | LEGO 예제 | |
+`MechDog` 실제 API 목록 (✅ `dir()` 확인):
+`move`, `set_default_pose`, `set_gait_params`, `set_pose`, `transform`, `pose`, `run_status`,
+`action_run`, `stop_action`, `wait_action_over`, `action_is_over`, `homeostasis`, `read_homeostasis_status`,
+`set_servo`, `read_servo`, `read_all_servo`, `leg_set_ik`, `read_offset`, `read_all_offset`, `set_offset`,
+`read_angleoffset`, `set_angleoffset`, `save_offset`
 
-**거리·각도 지정 명령은 없다.** `RobotCommand.move(distance_m)` / `turn(angle_rad)` 는 gateway 에서
-`move(step, turn)` + 실행 시간(보정표 기반)으로 변환해야 한다.
+| API | 설명 | 근거 | 실기 |
+|---|---|---|---|
+| `move(step, turn)` | step: 보폭 [mm] (음수=후진), turn: 회전 [deg] (+=좌회전). **속도 명령**: 다음 `move()` 전까지 계속 보행 | 모든 이동 예제 | |
+| `move(0, 0)` / `move(1, 0)` | 정지 / 제자리 걸음 | 예제 | |
+| step 범위 | 문서 ±100. 예제·기본 `main.py` 에서 **120** 사용 | 예제, 기본 main.py | |
+| turn 범위 | 문서 ±30. 기본 `main.py` 에서 **±40, −50** 사용 → 30 초과도 허용되는 것으로 보임 | 기본 main.py | |
+| `set_default_pose(duration=ms)` | 기본 자세. `duration` 키워드 인자 지원 | 기본 main.py | |
+| `set_gait_params(lift_ms, down_ms, height_mm)` | 걸음새. 예: `(150,500,40)`, `(100,300,20)` | 예제 | |
+| `transform([x,y,z],[roll,pitch,yaw],ms)` | 현재 자세 기준 상대 이동·기울기. 기본 main.py 는 높이를 **−25 ~ +15mm**, 기울기 ±17° 로 제한. 전진 시 x+10, 후진 시 x−10 무게중심 이동 | 기본 main.py | |
+| `set_pose([x,y,z],[roll,pitch,yaw],ms)` | 자세 절대값 지정 | 예제 | |
+| `pose`, `run_status` | **문서에 없음.** 현재 자세 / 동작 상태로 추정 → 확인 필요 | dir() | ✅ 존재 |
+| `homeostasis(bool)`, `read_homeostasis_status()` | IMU 자세 균형 유지 | 예제 | |
+| `action_run(name)` | Action Group 실행. 사용자 동작은 `action_run("번호")` | 예제 | |
+| `action_is_over()`, `wait_action_over()`, `stop_action()` | **문서에 없음.** 동작 완료 확인·대기·중단 → `CommandResult` 완료 신호로 활용 가능 | dir() | ✅ 존재 |
+| `set_servo(id, pulse, ms)`, `read_servo`, `read_all_servo` | 개별 서보 쓰기/읽기 | 예제, dir() | |
+
+**거리·각도 지정 명령은 없다.** `RobotCommand.move(distance_m)` / `turn(angle_rad)` 는 gateway(또는 로봇 측 코드)에서
+`move(step, turn)` + 실행 시간(보정표) 또는 IMU 피드백으로 변환해야 한다.
 
 ## 3. 내장 Action Group (15개)
 
@@ -49,42 +58,50 @@ mechdog = MechDog()
 | 4 | `sit_dowm` (원문 철자) | 9 | `nodding_motion` | 14 | `rotation_pitch` |
 | 5 | `go_prone` | 10 | `boxing` | 15 | `rotation_roll` |
 
-출처: `05 Serial Port Communication Course/MechDog Slave Device Programs/main.py`. 실행 시간과 종료 후 자세는 실기 확인 필요.
+기본 `main.py` 의 대기 시간: kick 3s, stand_two_legs·handshake·scrape_a_bow 4s, 나머지 2s (실측 아님).
 
 ## 4. 센서 API
 
-| API | 반환 | 실기 확인 필요 |
+| API | 반환 (실측 예) | 해석 | 실기 |
+|---|---|---|---|
+| `Hiwonder.Battery_power()` | `8000` | **mV** (8.0V, 2셀) | ✅ |
+| `Hiwonder_IIC.I2CSonar(IIC(1)).getDistance()` | `51.2` (책상 위, 안정적) | **cm** 추정 (기본 main.py 가 ×10 해서 mm, 5000mm 상한) | ✅ 값 / 단위 미검증 |
+| `Hiwonder_IIC.QMI8658(IIC(1))` | — | **IMU 는 QMI8658** (문서의 MPU6050 아님) | ✅ |
+| `.read_angle()` | `[0.27, 0.41]` | **[roll, pitch] 만. yaw 없음** | ✅ |
+| `.read_gyro_data()` | `[-0.02, -0.12, -0.22]` | 각속도 x, y, **z** (정지 시 잡음 약 ±0.5) → **z 적분으로 yaw 계산 가능** | ✅ 값 / 단위 미검증 |
+| `.read_accel_data()` | `[0.44, 0.52, 9.82]` | m/s² | ✅ |
+| `.roll`, `.pitch`, `.yaw` | float 속성 (함수 아님) | 갱신 조건 확인 필요 | ✅ 존재 |
+| `Hiwonder_IIC.MPU()` | — | 인자 없이 생성. `read_angle/read_gyro_data/read_accel_data` 동일 제공 (호환용으로 추정) | ✅ |
+| `Hiwonder_IIC.ESP32S3Cam(IIC(2))` | — | 비전 모듈. P0-1 과 공동 확인 | |
+
+## 5. 통신
+
+| 방식 | 상태 | 실기 |
 |---|---|---|
-| `Hiwonder_IIC.I2CSonar(IIC(1)).getDistance()` | 거리 (cm 추정) | 단위, 범위, 주기 |
-| `Hiwonder_IIC.MPU(IIC(1)).read_angle()` | 예제는 [0],[1] 만 사용 (roll/pitch 추정) | **yaw 제공 여부** |
-| `Hiwonder.Battery_power()` | 배터리 전압 | 단위 |
-| `Hiwonder_IIC.ESP32S3Cam(IIC(2))` | 비전 모듈 (I2C 2번). `color_follow()` 등 | P0-1 과 공동 확인 |
+| USB 시리얼 (REPL) | 동작 | ✅ |
+| **Wi-Fi** | `import network` 가능, `WLAN(STA_IF)` 존재 → **Wi-Fi 사용 가능**. AP 접속 테스트는 미실시 | ✅ 모듈 |
+| BLE | 기본 `main.py` 가 사용 (`Hiwonder_BLE`, `CMD|...|$`) | ✅ 코드 |
+| UART | 공식 Slave 예제 (9600bps, `CMD|...|$`) | |
 
-## 5. 외부 명령 수신 (공식 예제)
+`Hiwonder.startMain()` 으로 명령 수신 / 동작 실행 / 센서 읽기를 3개 작업으로 동시 실행하는 구조가 기본 패턴이다.
 
-`MechDog Slave Device Programs`: UART 9600bps, `CMD|번호|값|$` 형식.
-`Hiwonder.startMain()` 으로 명령 수신 / 동작 실행 / 센서 읽기를 3개 작업으로 동시 실행한다.
+## 6. 실기 확인 목록
 
-| 명령 | 의미 |
-|---|---|
-| `CMD|3|n|$` | 미리 정한 9가지 이동 (0=정지, 1~5=좌회전~우회전·직진, 6~8=후진 계열) |
-| `CMD|2|1|n|$` | 내장 Action Group n번 |
-| `CMD|5|$` | IMU 각도 → `CMD|5|a0|a1|$` |
-| `CMD|6|$` | 배터리 |
-| `CMD|4|1|$` | 초음파 거리 [mm] |
-
-## 6. 실기 확인 목록 (P0-2 Step 5)
-
-- [ ] `read_angle()` 반환값 개수, yaw 제공 여부 → `turn` 구현 방식 결정
-- [ ] `import network` 가능 여부 → gateway ↔ 로봇 Wi-Fi 연결 가능성
-- [ ] step/turn 범위 밖 값 처리 (clamp / 무시 / 오류)
-- [ ] `move()` 반복 호출 주기별 보행 연속성
-- [ ] Action Group 실행 시간, 실행 완료 확인 방법
-- [ ] 센서 단위 (`getDistance`, `Battery_power`)
-- [ ] `transform` 누적 여부
-- [ ] 통신 단절 시 로컬 정지 구현 가능성 (명령 수신 타임아웃)
+- [x] IMU 종류와 yaw 제공 여부 → QMI8658, yaw 없음, gyro z 제공
+- [x] `import network` → 가능
+- [x] SDK 실제 API 목록 → 2절
+- [x] 배터리 단위 → mV
+- [ ] gyro z 단위 (deg/s vs rad/s) → 손으로 90° 돌리며 적분 (`t01_sdk_check.py` 6절)
+- [ ] 초음파 단위 검증 (자로 잰 거리와 비교)
+- [ ] step/turn 범위 밖 값 처리, `move()` 반복 호출 주기 (`RUN_MOTION`)
+- [ ] Action Group 실행 시간, `action_is_over()` 동작 (`RUN_ACTIONS`)
+- [ ] `pose`, `run_status` 의미
+- [ ] Wi-Fi AP 접속, PC ↔ 로봇 TCP/UDP 왕복 시간
+- [ ] 통신 단절 시 로컬 정지 (명령 타임아웃 구현)
 
 ## 7. 주의
 
+- **`mpremote` 는 `resume` 을 붙여 실행한다** (`mpremote connect COM5 resume run x.py`). soft reset 시 펌웨어가 `Guru Meditation Error (LoadProhibited)` 로 크래시 후 재부팅된다.
+- 기본 `main.py`(BLE 앱 제어)가 돌고 있으면 mpremote 연결이 실패할 수 있다 → REPL 에서 Ctrl+C 로 멈춘 뒤 사용.
+- 로봇 원본 `main.py`, `boot.py` 는 PC 에 백업했다 (저장소에는 커밋하지 않음). 덮어쓰기 전 백업 필수.
 - 메인보드에 Arduino/ESP-IDF 펌웨어를 올리면 Hiwonder 펌웨어와 `HW_MechDog` 모듈이 지워진다.
-- 로봇 내부 원본 `main.py` 는 덮어쓰기 전에 백업한다 (저장소에는 커밋하지 않음).

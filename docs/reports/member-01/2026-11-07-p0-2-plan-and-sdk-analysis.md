@@ -44,9 +44,22 @@ P0-2 측정을 시작하기 전에 MechDog SDK 가 제공하는 이동·회전 �
 
 ## 실험 결과
 
+### SDK 실기 확인 1차 (로봇 정지 상태, USB 연결)
+
 | 항목 | 조건 | 결과 | 비고 |
 |---|---|---|---|
-| 전체 | — | 미측정 | 로봇 연결 전 |
+| 연결 | USB, CH340 | COM5, REPL 정상 | `mpremote` 는 `resume` 필수 (soft reset 시 펌웨어 크래시) |
+| 펌웨어 | `sys.implementation` | MicroPython v1.21.0-dirty (2024-12-17) | |
+| 기본 프로그램 | 로봇 `main.py` 백업 | 스마트폰 앱 BLE 제어 프로그램 | PC 에 백업, 미커밋 |
+| Wi-Fi | `import network` | **가능** (`WLAN STA_IF` 존재) | AP 접속 미실시 |
+| IMU | `Hiwonder_IIC` 확인 | **QMI8658** (문서의 MPU6050 아님) | |
+| yaw | `read_angle()` | **[roll, pitch] 만 반환, yaw 없음** | gyro z 로 적분 가능 |
+| gyro | 정지 상태 12초 | z 잡음 약 ±0.5 | 단위 미검증 |
+| 배터리 | `Battery_power()` | 8000 | mV 로 판단 (8.0V) |
+| 초음파 | 책상 위 10회 | 51.1~51.2 | cm 추정, 자로 검증 필요 |
+| SDK API | `dir(MechDog)` | 23개. 문서에 없는 `action_is_over`, `wait_action_over`, `stop_action`, `run_status`, `pose` 등 | 완료 신호로 활용 가능 |
+
+정리: [`firmware/mechdog/sdk/README.md`](../../../firmware/mechdog/sdk/README.md)
 
 ## 문제 및 원인
 

@@ -1,6 +1,8 @@
 # P0-2 Step 5: MechDog SDK 실기 확인 스크립트 (MicroPython, 로봇에서 실행)
 #
-# 실행:  python -m mpremote connect COM3 run t01_sdk_check.py
+# 실행:  python -m mpremote connect COM5 resume run t01_sdk_check.py
+#   ⚠️ 반드시 `resume` 을 붙입니다. 이 펌웨어는 mpremote 의 soft reset 에서 크래시(Guru Meditation) 후 재부팅됩니다.
+#   연결이 안 되면 먼저 REPL 에서 Ctrl+C 로 기본 프로그램(main.py, BLE 앱 제어)을 멈춥니다.
 # 결과는 화면에 출력됩니다. 출력 전체를 복사해서 보고서에 붙이면 됩니다.
 #
 # 안전: RUN_MOTION = True 로 바꾸기 전에 로봇을 받침대 위에 올려 다리가 바닥에 닿지 않게 하세요.
@@ -74,22 +76,34 @@ except Exception as e:
     print("ERROR:", e)
 
 # 6) IMU: yaw 를 얻을 수 있는지 -----------------------------------------------
-section("6. IMU (지금부터 로봇을 손으로 천천히 90도 돌려 보세요)")
+section("6. IMU (지금부터 로봇을 손으로 천천히 좌회전 90도 돌려 보세요)")
+# 이 보드의 IMU 는 QMI8658 입니다 (문서의 MPU6050 아님).
+# read_angle() 은 [roll, pitch] 만 반환 → yaw 는 gyro z 를 적분해서 구합니다.
 try:
-    imu = Hiwonder_IIC.MPU(i2c1)
-    print("MPU API:", public_names(imu))
-    t_end = time.ticks_add(time.ticks_ms(), IMU_WATCH_SEC * 1000)
+    imu = Hiwonder_IIC.QMI8658(i2c1)
+    print("QMI8658 API:", public_names(imu))
+    # 정지 상태에서 2초간 bias 측정
+    n = 0; bias = 0.0
+    t_end = time.ticks_add(time.ticks_ms(), 2000)
     while time.ticks_diff(t_end, time.ticks_ms()) > 0:
-        line = "angle=" + str(imu.read_angle())
-        # 문서에 없는 자이로/가속도 함수가 있으면 같이 출력
-        for name in ("read_gyro", "read_accel", "read_yaw", "get_yaw"):
-            if hasattr(imu, name):
-                try:
-                    line += "  " + name + "=" + str(getattr(imu, name)())
-                except Exception as e:
-                    line += "  " + name + "=ERR(" + str(e) + ")"
-        print(line)
-        time.sleep(0.5)
+        bias += imu.read_gyro_data()[2]; n += 1
+        time.sleep_ms(10)
+    bias /= n
+    print("gyro z bias (%d samples): %.4f" % (n, bias))
+    yaw = 0.0
+    t_prev = time.ticks_ms()
+    t_end = time.ticks_add(t_prev, IMU_WATCH_SEC * 1000)
+    k = 0
+    while time.ticks_diff(t_end, time.ticks_ms()) > 0:
+        g = imu.read_gyro_data()
+        now = time.ticks_ms()
+        yaw += (g[2] - bias) * time.ticks_diff(now, t_prev) / 1000.0
+        t_prev = now
+        k += 1
+        if k % 25 == 0:
+            print("angle=%s gyro=%s yaw_integrated=%.1f" % (imu.read_angle(), g, yaw))
+        time.sleep_ms(10)
+    print("FINAL yaw_integrated = %.1f  (90도 돌렸다면 약 90이면 단위 deg/s, 약 1.57이면 rad/s)" % yaw)
 except Exception as e:
     print("ERROR:", e)
 
