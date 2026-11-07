@@ -1,0 +1,64 @@
+# 작업 보고서 — 2026-11-07
+
+| 항목 | 내용 |
+|---|---|
+| 작성자 | 이성민 (Sungmin Lee, Member 01) |
+| 담당 모듈 | `services/robot-gateway`, `firmware/mechdog` |
+| 작업 날짜 | 2026-11-07 |
+| 관련 검증 항목 | P0-2 이동·회전 가능 범위 |
+| 관련 Commit / PR | 브랜치 `dogistics-mechdog-delivery/sungmin-lee` |
+
+## 작업 목적
+
+P0-2 측정을 시작하기 전에 MechDog SDK 가 제공하는 이동·회전 명령과 Action Group 을 파악하고,
+11일(수) 회의까지의 측정 계획을 세운다.
+
+## 수행 내용
+
+- 공식 문서와 공식 Python 예제 코드 24개를 분석해 SDK 사용법을 정리했다 → [`firmware/mechdog/sdk/README.md`](../../../firmware/mechdog/sdk/README.md)
+- 개발 환경: `mpremote` v1.29.0 설치 (PC Python 3.14). 공식 Hiwonder Python Editor 는 서명 없는 실행 파일이라 사용하지 않음
+- `firmware/mechdog/` 에 README 의 예정 구조(`sdk/`, `config/`, `src/`)를 생성
+- 측정 계획 수립 (아래 "11일까지 계획")
+
+### 주요 확인 사항 (예제 코드 기준, 실기 미확인)
+
+| 항목 | 내용 | 영향 |
+|---|---|---|
+| `move(step, turn)` 은 **속도 명령** | 다음 호출 전까지 계속 보행. 거리·각도 지정 명령 없음 | `RobotCommand.move(distance_m)` / `turn(angle_rad)` 는 gateway 에서 시간 기반 + 보정표로 변환 필요 |
+| step 범위 | 문서 ±100mm, 예제에서 120 사용 | 실제 상한 확인 필요 |
+| turn 범위 | ±30° (+좌회전) | 제자리 회전 방법은 실험으로 확인 |
+| Action Group | 내장 15개 + 사용자 동작(`action_run("번호")`) | `run_preset_action.preset_name` 후보 |
+| IMU | `read_angle()` 값 2개만 사용 (roll/pitch 추정) | yaw 가 없으면 `turn` 의 폐루프 제어 불가 |
+| 외부 명령 | UART 9600bps `CMD|...|$` 공식 예제 존재 | gateway ↔ 로봇 프로토콜 후보 |
+| 비전 모듈 | ESP32-S3 가 I2C 2번 버스로 메인보드에 연결 | P0-1 영상 수신 경로 확인에 공유 |
+
+### 11일까지 계획
+
+| 일차 | 작업 | 예상 시간 |
+|---|---|---|
+| 1일차 | 로봇 연결·백업, SDK 실기 확인(yaw, Wi-Fi, 파라미터 범위), 무선 측정용 로거, 로봇 규격 측정 | 약 8시간 |
+| 2일차 | 전진·후진 속도(step별), 보행 회전·제자리 회전, 정지·반응 지연 | 약 8시간 |
+| 3일차 | gateway 최소 버전(`move`/`turn`/`stop`), 명령 대비 오차 측정, `motion-capability.md` 결과 기록, PR | 약 8.5시간 |
+
+이후: 좁은 통로 방향 전환, 벽 근접, 통신 단절 시 정지, 반복 횟수 보충.
+
+## 실험 결과
+
+| 항목 | 조건 | 결과 | 비고 |
+|---|---|---|---|
+| 전체 | — | 미측정 | 로봇 연결 전 |
+
+## 문제 및 원인
+
+| 문제 | 원인 (확인 / 추정 구분) | 조치 |
+|---|---|---|
+| 상품 페이지(hiwonder.com) 접근 불가 | 확인: HTTP 429 | 공식 문서 사이트로 대체 |
+| 거리·각도 지정 이동 API 없음 | 추정: 예제·문서에 없음 | 보정표 기반 변환으로 설계, 실기 확인 후 확정 |
+| 3.5일 안에 전체 계획(약 46시간) 수행 불가 | 확인 | 반복 횟수 축소, 좁은 통로·방지턱은 이후로 |
+
+## 다음 작업
+
+- [ ] 로봇 사용 일정 확인 (P0-1 과 카메라 장착 로봇 공유 여부)
+- [ ] gateway ↔ coordinator 인터페이스는 `RobotCommand` 스키마 기준으로 P0-3 담당자와 확인
+- [ ] 로봇 연결, 원본 `main.py` 백업, SDK 실기 확인 (`sdk/README.md` 6절)
+- [ ] P0-3 담당자에게 명령 송신·응답 시각 제공 방법 공유
