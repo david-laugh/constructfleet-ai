@@ -68,7 +68,7 @@ mechdog = MechDog()          # 생성 시 "robot_instance: ..." 출력
 | `Hiwonder_IIC.I2CSonar(IIC(1)).getDistance()` | `51.2` (책상 위, 안정적) | **cm** 추정 (기본 main.py 가 ×10 해서 mm, 5000mm 상한) | ✅ 값 / 단위 미검증 |
 | `Hiwonder_IIC.QMI8658(IIC(1))` | — | **IMU 는 QMI8658** (문서의 MPU6050 아님) | ✅ |
 | `.read_angle()` | `[0.27, 0.41]` | **[roll, pitch] 만. yaw 없음** | ✅ |
-| `.read_gyro_data()` | `[-0.02, -0.12, -0.22]` | 각속도 x, y, **z** (정지 시 잡음 약 ±0.5) → **z 적분으로 yaw 계산 가능** | ✅ 값 / 단위 미검증 |
+| `.read_gyro_data()` | `[-0.02, -0.12, -0.22]` | 각속도 x, y, **z [deg/s]**. **z 가 yaw 축, 좌회전(+)**. z 적분으로 yaw 계산 (손 90° 회전 → 95.6°) | ✅ |
 | `.read_accel_data()` | `[0.44, 0.52, 9.82]` | m/s² | ✅ |
 | `.roll`, `.pitch`, `.yaw` | float 속성 (함수 아님) | 갱신 조건 확인 필요 | ✅ 존재 |
 | `Hiwonder_IIC.MPU()` | — | 인자 없이 생성. `read_angle/read_gyro_data/read_accel_data` 동일 제공 (호환용으로 추정) | ✅ |
@@ -91,7 +91,8 @@ mechdog = MechDog()          # 생성 시 "robot_instance: ..." 출력
 - [x] `import network` → 가능
 - [x] SDK 실제 API 목록 → 2절
 - [x] 배터리 단위 → mV
-- [ ] gyro z 단위 (deg/s vs rad/s) → 손으로 90° 돌리며 적분 (`t01_sdk_check.py` 6절)
+- [x] gyro z 단위 → **deg/s**, z 축 = yaw, 좌회전 + (손 회전 테스트, 2026-11-07)
+- [ ] 정지 bias 가 상황에 따라 0.06 ~ 5.5 deg/s 로 달라짐 → 명령 직전마다 bias 재측정 필요. 서보 진동 영향 확인
 - [ ] 초음파 단위 검증 (자로 잰 거리와 비교)
 - [ ] step/turn 범위 밖 값 처리, `move()` 반복 호출 주기 (`RUN_MOTION`)
 - [ ] Action Group 실행 시간, `action_is_over()` 동작 (`RUN_ACTIONS`)

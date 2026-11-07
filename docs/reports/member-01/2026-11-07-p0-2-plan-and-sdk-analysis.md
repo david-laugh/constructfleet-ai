@@ -21,7 +21,7 @@ P0-2 측정을 시작하기 전에 MechDog SDK 가 제공하는 이동·회전 �
 - 측정 계획 수립 (아래 "11일까지 계획")
 - 로봇 원본 `main.py`(BLE 앱 제어), `boot.py` PC 백업 후 SDK 실기 확인 1차 (`firmware/mechdog/src/t01_sdk_check.py`)
 - 측정용 로거 작성: `firmware/mechdog/src/logger.py` — 명령, gyro z, 적분 yaw, roll/pitch, 초음파, 배터리를 `/logs/<session>.csv` 에 기록 (케이블 없이 측정용). PC 에서 센서 모의로 동작 확인, **로봇 실기 미확인**
-- yaw 적분 정지 테스트: 20초 동안 −0.32 (gyro 단위 미확인, deg/s 라면 약 1°/분 드리프트). 손 회전 테스트는 배터리 부족 경고음(7.66V)으로 중단 → 충전 후 재시도
+- yaw 적분 정지 테스트: 20초 동안 −0.32. 배터리 부족 경고음(7.66V)으로 중단 → 충전(8.28V) 후 손 회전 테스트 완료: **gyro z 단위 deg/s, IMU 로 turn 피드백 가능**
 
 ### 주요 확인 사항 (예제 코드 기준, 실기 미확인)
 
@@ -57,7 +57,9 @@ P0-2 측정을 시작하기 전에 MechDog SDK 가 제공하는 이동·회전 �
 | Wi-Fi | `import network` | **가능** (`WLAN STA_IF` 존재) | AP 접속 미실시 |
 | IMU | `Hiwonder_IIC` 확인 | **QMI8658** (문서의 MPU6050 아님) | |
 | yaw | `read_angle()` | **[roll, pitch] 만 반환, yaw 없음** | gyro z 로 적분 가능 |
-| gyro | 정지 상태 12초 | z 잡음 약 ±0.5 | 단위 미검증 |
+| gyro | 정지 상태 12초 | z 잡음 약 ±0.5 | |
+| **yaw 손 회전** | 손으로 좌 90° → 우 90° 복귀, LED 신호, bias 3초 보정 | **좌 90° → 적분 95.6°**, 복귀 후 7.9° | **단위 deg/s, z 축 = yaw, 좌회전 + 확인**. 오차에는 손 회전 부정확성 포함 |
+| yaw 정지 드리프트 | 좌회전 후 정지 10초 | 92.4° → 95.6° (약 0.3°/s) | 이번 bias 5.55 deg/s 로 이전(0.06)보다 큼. 서보 진동 추정 → 명령마다 bias 재측정 |
 | 배터리 | `Battery_power()` | 8000 | mV 로 판단 (8.0V) |
 | 초음파 | 책상 위 10회 | 51.1~51.2 | cm 추정, 자로 검증 필요 |
 | SDK API | `dir(MechDog)` | 23개. 문서에 없는 `action_is_over`, `wait_action_over`, `stop_action`, `run_status`, `pose` 등 | 완료 신호로 활용 가능 |

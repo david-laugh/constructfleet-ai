@@ -21,8 +21,8 @@
 #   event       cmd(명령 시작) / sample(주기 기록) / note
 #   label       명령 이름 (예: fwd50, stop)
 #   step, turn  현재 move() 인자 [mm], [deg]
-#   gyro_z      z축 각속도 원시값 (단위 확인 중: deg/s 추정)
-#   yaw_int     gyro_z 에서 bias 를 빼고 적분한 값 (gyro_z 단위 × s, 좌회전 +)
+#   gyro_z      z축 각속도 [deg/s] (yaw 축, 좌회전 +)
+#   yaw_int     gyro_z 에서 bias 를 빼고 적분한 yaw [deg] (좌회전 +)
 #   roll, pitch read_angle() 값
 #   sonar_cm    초음파 거리 (cm 추정, 약 100ms 마다 갱신)
 #   battery_mv  배터리 전압 [mV] (약 1s 마다 갱신)
