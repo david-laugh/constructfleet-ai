@@ -16,6 +16,7 @@ Dogistics 의 **현재 합의된 설계**와 **설계 변경 이력**을 관리�
 | [interfaces.md](current/interfaces.md) | 서비스 Input/Output, 메시지 Producer/Consumer, MQTT Topic 초안 |
 | [initial-validation-plan.md](current/initial-validation-plan.md) | 초기 기술 검증(P0-1 ~ P0-4) 목적·의존성·산출물 |
 | [milestones.md](current/milestones.md) | 마일스톤 |
+| [ci-cd-architecture.md](current/ci-cd-architecture.md) | CI/CD 파이프라인 구조, 서비스 빌드·검증 관계, 권한 모델 |
 
 ## 운영 규칙
 

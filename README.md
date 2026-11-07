@@ -77,6 +77,7 @@ dogistics/
 ├── README.md
 ├── compose.yaml              # Docker Compose 개발 환경
 ├── .env.example              # 환경변수 예시 (복사해 .env 로 사용)
+├── .github/                  # CI/CD Workflow, 검증 스크립트, CODEOWNERS
 ├── blueprints/               # 설계 청사진
 │   ├── current/              #   현재 합의된 아키텍처·인터페이스·마일스톤·초기 검증 계획
 │   ├── daily/                #   날짜별 설계 변경 내역
@@ -198,6 +199,19 @@ docker compose ps
 | 비밀 정보 | `.env`, Wi-Fi·인증 정보는 커밋 금지 |
 | 대용량 파일 | 영상 녹화·데이터셋·모델 가중치는 Git 외부 저장소에 보관 |
 
+### Development & CI/CD
+
+GitHub Actions Workflow [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) 가 다음과 같이 동작합니다.
+
+| 이벤트 | 동작 |
+|---|---|
+| Pull Request 생성·업데이트 | 저장소 구조, Compose 설정, JSON Schema 계약, 서비스별 Docker 빌드, Compose smoke test 자동 검증 |
+| `release` 에 병합(push) | 위 CI 재실행 후, 성공 시 서비스별 이미지를 `ghcr.io/<owner>/dogistics/<service>:sha-<commit>` 로 게시 |
+| 수동 실행 (`workflow_dispatch`) | CI 만 실행 |
+
+PR 병합 전 `CI result` 체크가 통과해야 합니다. CI 는 소프트웨어 구성과 빌드만 검증하며 실제 로봇 동작은 검증하지 않습니다.
+상세: [`docs/guides/ci-cd.md`](docs/guides/ci-cd.md)
+
 ## 10. Current Development Status
 
 | 영역 | 상태 |
@@ -205,6 +219,7 @@ docker compose ps
 | Repository 구조, 문서 템플릿 | 준비됨 |
 | Docker Compose 개발 환경 | 준비됨 — 앱 서비스는 빈 컨테이너, `mqtt` 만 동작 |
 | 데이터 계약 (JSON Schema v1 초안) | 준비됨 — 팀 검토 필요 |
+| CI/CD (GitHub Actions, GHCR) | Workflow 준비됨 — 서비스 테스트는 아직 없음 |
 | MechDog 통신·카메라 스트리밍 방식 | **미확인** |
 | MechDog 제어, 객체 검출, VO/SLAM, 작업 할당, 협동 운송 | **미구현** |
 
@@ -231,5 +246,6 @@ docker compose ps
 | [`docs/reports/`](docs/reports/) | 개인 작업 보고서 (`member-01` ~ `member-04`) |
 | [`docs/scenarios/`](docs/scenarios/) | 서비스 시나리오 |
 | [`docs/benchmarks/`](docs/benchmarks/) | 성능·검증 측정 계획 및 결과 |
-| [`docs/guides/`](docs/guides/) | 개발 환경 가이드 |
+| [`docs/guides/`](docs/guides/) | 개발 환경·CI/CD 가이드 |
+| [`.github/`](.github/) | CI/CD Workflow 및 검증 스크립트, CODEOWNERS |
 | `services/*/README.md` | 모듈별 책임, Input/Output, 현재 작업 |

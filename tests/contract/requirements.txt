@@ -1,0 +1,4 @@
+# Contract validation dependencies (pinned). Used by CI job `contracts`.
+jsonschema==4.26.0
+# Enables `format: date-time` checking in jsonschema's FormatChecker.
+rfc3339-validator==0.1.4

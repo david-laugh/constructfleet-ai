@@ -1,0 +1,264 @@
+# Dogistics CI/CD
+#
+# CI  : runs on pull requests, pushes to `release` (integration branch) and manual dispatch.
+#       structure -> compose / contracts / build (per service) -> smoke -> ci-result
+# CD  : only on push to `release`, only after `ci-result` succeeded.
+#       Publishes one image per service to GHCR, tagged `sha-<full commit sha>`.
+#
+# CI success means the software configuration and images are sound.
+# It does NOT validate robot behaviour, camera capture, SLAM accuracy or transport performance
+# (no MechDog hardware is attached to GitHub-hosted runners).
+#
+# Docs: docs/guides/ci-cd.md, blueprints/current/ci-cd-architecture.md
+#
+# Third-party actions are pinned to full commit SHAs (tag in trailing comment).
+
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+# Least privilege by default. Only the `publish` job is granted `packages: write`.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.event.pull_request.number || github.ref }}
+  # Cancel superseded PR runs; never cancel a run on `release` (it may be publishing).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # A. Repository structure + service discovery (feeds the build/publish matrix)
+  # ---------------------------------------------------------------------------
+  structure:
+    name: Structure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      services: ${{ steps.check.outputs.services }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Check repository structure and compose design rules
+        id: check
+        run: python .github/scripts/check_structure.py
+
+  # ---------------------------------------------------------------------------
+  # B. Docker Compose configuration
+  # ---------------------------------------------------------------------------
+  compose:
+    name: Compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate compose.yaml with built-in defaults (no .env)
+        run: docker compose config --quiet
+      - name: Validate compose.yaml with .env.example
+        run: docker compose --env-file .env.example config --quiet
+      - name: List services
+        run: docker compose --env-file .env.example config --services
+
+  # ---------------------------------------------------------------------------
+  # C. Data contracts (JSON Schema Draft 2020-12 + examples)
+  # ---------------------------------------------------------------------------
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: tests/contract/requirements.txt
+      - name: Install pinned validator
+        run: python -m pip install -r tests/contract/requirements.txt
+      - name: Validate schemas and examples
+        run: python tests/contract/validate_contracts.py
+
+  # ---------------------------------------------------------------------------
+  # D. Per-service image build (+ F. service test discovery)
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build (${{ matrix.service }})
+    needs: structure
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.structure.outputs.services) }}
+    env:
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/${{ matrix.service }}
+          file: services/${{ matrix.service }}/Dockerfile
+          push: false
+          tags: dogistics/${{ matrix.service }}:ci
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      # Convention: a service opts into CI tests by adding a Dockerfile stage named `test`
+      # whose RUN steps execute its test suite. No stage -> no tests are run or reported as passed.
+      - name: Discover service tests
+        id: tests
+        run: |
+          if grep -Eiq '^[[:space:]]*FROM[[:space:]].*[[:space:]]AS[[:space:]]+test([[:space:]]|$)' "services/$SERVICE/Dockerfile"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "Test stage found in services/$SERVICE/Dockerfile"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=No tests ($SERVICE)::services/$SERVICE/Dockerfile has no 'test' stage. No tests were run; only the image build was validated."
+            {
+              echo "### $SERVICE"
+              echo "- Image build: validated"
+              echo "- Tests: **none defined** (no \`test\` stage in Dockerfile) — not executed"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run service tests (Dockerfile target "test")
+        if: steps.tests.outputs.found == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/${{ matrix.service }}
+          file: services/${{ matrix.service }}/Dockerfile
+          target: test
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+
+  # ---------------------------------------------------------------------------
+  # E. Compose smoke test (Scaffold Smoke Test while services are placeholders)
+  # ---------------------------------------------------------------------------
+  smoke:
+    name: Compose smoke test
+    needs: [compose, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Smoke test (starts, checks and tears down the stack)
+        run: bash .github/scripts/smoke_compose.sh
+        env:
+          SMOKE_PROJECT: dogistics-ci-${{ github.run_id }}
+      - name: Discover integration tests
+        run: |
+          mapfile -t found < <(find tests/integration -type f ! -name 'README.md' | sort)
+          if ((${#found[@]})); then
+            echo "::warning title=Integration tests not wired::Found ${#found[@]} file(s) in tests/integration but no runner is configured in ci-cd.yml. They were NOT executed. See docs/guides/ci-cd.md section 10."
+            printf '%s\n' "${found[@]}"
+            echo "- Integration tests: ${#found[@]} file(s) found, **runner not configured, not executed**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No integration tests in tests/integration (README only). Nothing executed."
+            echo "- Integration tests: **none defined** — not executed" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Aggregate status — use this single check as the required status check.
+  # ---------------------------------------------------------------------------
+  ci-result:
+    name: CI result
+    if: always()
+    needs: [structure, compose, contracts, build, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every CI job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "CI job results: $RESULTS"
+          for r in $RESULTS; do
+            if [[ "$r" != "success" ]]; then
+              echo "::error::At least one CI job did not succeed ($r)."
+              exit 1
+            fi
+          done
+          echo "All CI jobs succeeded."
+
+  # ---------------------------------------------------------------------------
+  # CD: publish service images to GHCR (push to `release` only, after CI)
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish (${{ matrix.service }})
+    needs: [structure, ci-result]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release' && needs.ci-result.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.structure.outputs.services) }}
+    env:
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compute image name and tag
+        id: image
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR names must be lowercase
+          echo "name=ghcr.io/${owner}/dogistics/${SERVICE}" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/${{ matrix.service }}
+          file: services/${{ matrix.service }}/Dockerfile
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ steps.image.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=dogistics-${{ matrix.service }}
+            org.opencontainers.image.description=Dogistics ${{ matrix.service }} service image (development build, not a release)
+          cache-from: type=gha,scope=${{ matrix.service }}
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}:${{ steps.image.outputs.tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            echo "### Published \`$SERVICE\`"
+            echo "- Image: \`$IMAGE\`"
+            echo "- Digest: \`$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
