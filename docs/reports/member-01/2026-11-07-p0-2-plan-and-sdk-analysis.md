@@ -64,6 +64,16 @@ P0-2 측정을 시작하기 전에 MechDog SDK 가 제공하는 이동·회전 �
 | 초음파 | 책상 위 10회 | 51.1~51.2 | cm 추정, 자로 검증 필요 |
 | SDK API | `dir(MechDog)` | 23개. 문서에 없는 `action_is_over`, `wait_action_over`, `stop_action`, `run_status`, `pose` 등 | 완료 신호로 활용 가능 |
 
+### 로거 실기 확인 (`t02_logger_check.py`, 정지 5초)
+
+| 항목 | 결과 | 비고 |
+|---|---|---|
+| 기록 | 90행 / 5.0초, `/logs/logger-check.csv` 5.2KB → PC 로 가져오기 성공 | 플래시 여유 약 2MB |
+| 기록 간격 | 평균 57.5ms (목표 50ms, 최소 25 / 최대 92ms) | 측정 용도로 충분 |
+| yaw 드리프트 | 5초 동안 0.015° (bias 0.069 deg/s) | 이번에는 bias 가 작음 |
+| 초음파 | 42.6~42.8cm, **가끔 6142.3 (측정 실패 값)** | logger 에서 500cm 초과 값은 빈 값으로 처리하도록 수정 |
+| 배터리 | 8136~8356mV 사이에서 흔들림 (약 ±100mV) | 분석 시 평균값 사용 |
+
 정리: [`firmware/mechdog/sdk/README.md`](../../../firmware/mechdog/sdk/README.md)
 
 ## 문제 및 원인

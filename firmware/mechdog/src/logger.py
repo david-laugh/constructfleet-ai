@@ -34,6 +34,7 @@ import Hiwonder
 import Hiwonder_IIC
 
 LOG_DIR = "/logs"
+SONAR_MAX_CM = 500   # 이보다 큰 초음파 값은 측정 실패로 처리
 HEADER = "t_ms,event,label,step,turn,gyro_z,yaw_int,roll,pitch,sonar_cm,battery_mv\n"
 
 
@@ -143,7 +144,9 @@ class Logger:
         now = time.ticks_ms()
         if self.sonar and (force or time.ticks_diff(now, self._t_sonar) >= self.sonar_period_ms):
             try:
-                self.sonar_cm = self.sonar.getDistance()
+                d = self.sonar.getDistance()
+                # 측정 실패 시 6142.3 같은 비정상 값이 나옴 (2026-11-07 확인) → 빈 값으로 기록
+                self.sonar_cm = d if 0 < d <= SONAR_MAX_CM else None
             except Exception:
                 self.sonar_cm = None
             self._t_sonar = now
