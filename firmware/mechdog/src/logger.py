@@ -111,6 +111,9 @@ class Logger:
         # QMI8658(i2c) 를 직접 만들면 객체마다 스레드가 생겨 반복 실행 시 'can't create thread' 오류가 난다.
         # MPU() 는 펌웨어가 공유하는 QMI8658 하나를 재사용한다 (2026-11-07 확인).
         self.imu = Hiwonder_IIC.MPU()
+        # False 이면 주기적 flush 를 하지 않는다. 움직이는 동안 flash 쓰기가 수 초 멈출 수 있음
+        # (2026-11-09: flush 순간 3.3 s 정지 → 4 s 회전이 7.1 s 로 늘어남)
+        self.autoflush = True
         self.tracker = YawTracker(self.imu)
         self.sonar = Hiwonder_IIC.I2CSonar(i2c) if use_sonar else None
 
@@ -173,7 +176,7 @@ class Logger:
             "" if self.sonar_cm is None else self.sonar_cm,
             "" if self.battery_mv is None else self.battery_mv))
         self.rows += 1
-        if self.rows % 20 == 0:
+        if self.autoflush and self.rows % 20 == 0:
             self.f.flush()
 
     # --- 공개 API ------------------------------------------------------------

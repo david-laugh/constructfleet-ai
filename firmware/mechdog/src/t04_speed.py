@@ -41,8 +41,12 @@ from logger import Logger
 # PLAN 을 바꿔서 실행한다.
 #   "probe"  : step 50 으로 4 초 1 회. 속도가 대략 얼마인지 먼저 본다 (실험장을 넘지 않는지 확인)
 #   "speed"  : 전진 50/100, 후진 -50/-100 을 각각 짧게·길게(DURATIONS_MS) × 3 회 = 24 회
+#   "back"   : speed 의 후진 12 회만 (back50/back100 × 2 s/4 s × 3 회)
 #   "linear" : step 50 으로 2 / 5 / 10 초 × 3 회 (선택. 10 초는 실험장을 넘을 수 있음)
-PLAN = "probe"
+#   "turn"   : 제자리 회전 move(0, ±30). 좌(+)·우(-) × 2 s/4 s × 3 회 = 12 회 (Step 9)
+#   "rturn"  : 우회전 move(0, -30) 4 s × 3 회. 회전 중 밀림을 줄자로 재기 위한 재측정
+PLAN = "rturn"
+TURN = 30
 REPS = 3
 DURATIONS_MS = (2000, 4000)   # probe 결과를 보고 2 m 를 넘지 않게 조정
 
@@ -55,19 +59,32 @@ ABORT_CM = 10        # 걷는 중 이보다 가까우면 비상 정지
 
 def build_plan():
     if PLAN == "probe":
-        return [("fwd50", 50, 4000, 1)]
-    if PLAN == "speed":
+        return [("fwd50", 50, 0, 4000, 1)]
+    if PLAN in ("speed", "back"):
+        # "back" : speed 계획의 후진 12 회만 (중간에 끊겼을 때 후진부터 다시)
         # step 마다 짧게·길게 두 번 걷는다. 멈춘 위치를 줄자로 재면
         #   속도 = (긴 거리 - 짧은 거리) / (긴 시간 - 짧은 시간)   ← 출발·정지 손실이 빠진 순수 속도
         #   출발·정지 손실 = 두 점을 이은 직선의 절편
         # 을 함께 구할 수 있다 (시간-거리 비례 확인도 겸함).
         out = []
-        for name, step in (("fwd50", 50), ("fwd100", 100), ("back50", -50), ("back100", -100)):
+        steps = (("fwd50", 50), ("fwd100", 100), ("back50", -50), ("back100", -100))
+        if PLAN == "back":
+            steps = steps[2:]
+        for name, step in steps:
             for ms in DURATIONS_MS:
-                out.append(("%s-%ds" % (name, ms // 1000), step, ms, REPS))
+                out.append(("%s-%ds" % (name, ms // 1000), step, 0, ms, REPS))
         return out
     if PLAN == "linear":
-        return [("lin50-%ds" % (ms // 1000), 50, ms, REPS) for ms in (2000, 5000, 10000)]
+        return [("lin50-%ds" % (ms // 1000), 50, 0, ms, REPS) for ms in (2000, 5000, 10000)]
+    if PLAN == "rturn":
+        return [("right%d-4s-drift" % TURN, 0, -TURN, 4000, REPS)]
+    if PLAN == "turn":
+        # 회전각은 IMU yaw 로 자동 기록. 줄자로는 몸 중심이 출발점에서 밀린 거리만 잰다.
+        out = []
+        for name, turn in (("left%d" % TURN, TURN), ("right%d" % TURN, -TURN)):
+            for ms in DURATIONS_MS:
+                out.append(("%s-%ds" % (name, ms // 1000), 0, turn, ms, REPS))
+        return out
     raise ValueError("unknown PLAN " + PLAN)
 
 
@@ -123,14 +140,14 @@ def countdown(sec=3):
         time.sleep_ms(250)
 
 
-def run_trial(dog, name, step, ms, rep):
+def run_trial(dog, name, step, turn, ms, rep):
     session = "s8-%s-r%d" % (name, rep)
-    print("[%s] step=%d %d ms : 로봇을 출발 위치에 놓고 손 신호" % (session, step, ms))
+    print("[%s] step=%d turn=%d %d ms : 로봇을 출발 위치에 놓고 손 신호" % (session, step, turn, ms))
     wait_wave()
     countdown()
     led(255, 160, 0)
     log = Logger(session, calibrate_ms=2000)          # 이 2 초 동안 로봇에 손대지 않기
-    log.note("plan=%s step=%d duration_ms=%d rep=%d" % (PLAN, step, ms, rep))
+    log.note("plan=%s step=%d turn=%d duration_ms=%d rep=%d" % (PLAN, step, turn, ms, rep))
 
     # 시작 신호: 이 행의 t_ms 가 영상의 비프·흰 LED 순간과 같다
     log.note("sync")
@@ -141,8 +158,9 @@ def run_trial(dog, name, step, ms, rep):
     aborted = False
     led(0, 255, 0)
     try:
-        log.set_command(name, step, 0)
-        dog.move(step, 0)
+        log.autoflush = False                         # 움직이는 동안 flash flush 금지
+        log.set_command(name, step, turn)
+        dog.move(step, turn)
         t_end = time.ticks_add(time.ticks_ms(), ms)
         while time.ticks_diff(t_end, time.ticks_ms()) > 0:
             log.poll()
@@ -153,6 +171,7 @@ def run_trial(dog, name, step, ms, rep):
     finally:
         dog.move(0, 0)
         log.set_command("stop", 0, 0)
+        log.autoflush = True
     led(255, 0, 0)
     if aborted:
         log.note("abort sonar<%dcm" % ABORT_CM)
@@ -166,10 +185,10 @@ def run_trial(dog, name, step, ms, rep):
 
 def main():
     plan = build_plan()
-    total = sum(p[3] for p in plan)
+    total = sum(p[4] for p in plan)
     print("PLAN=%s, %d trials:" % (PLAN, total))
     for p in plan:
-        print("  %-10s step=%4d  %5d ms  x%d" % p)
+        print("  %-12s step=%4d turn=%4d  %5d ms  x%d" % p)
 
     dog = MechDog()
     time.sleep(1)
@@ -178,9 +197,9 @@ def main():
     print("이제 USB 케이블을 뽑아도 된다 (LED 파랑 = 대기).")
 
     saved = []
-    for name, step, ms, reps in plan:
+    for name, step, turn, ms, reps in plan:
         for rep in range(1, reps + 1):
-            saved.append(run_trial(dog, name, step, ms, rep))
+            saved.append(run_trial(dog, name, step, turn, ms, rep))
 
     led(160, 0, 255)
     beep(1500, 100)
