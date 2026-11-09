@@ -44,7 +44,9 @@ def orientation_estimate(frame, res, intrinsics_source: str, latency_ms: float |
         "image_source": frame.source_kind,
         "yaw_reference": "scan_start_direction",
         "estimated_yaw_rad": res.yaw_wrapped_rad,
-        "cumulative_yaw_rad": res.yaw_rad,
+        "cumulative_yaw_rad": res.yaw_rad,  # loop-closure corrected when a correction was applied
+        "cumulative_yaw_raw_rad": res.yaw_raw_rad,  # dead reckoning, never corrected
+        "reobserved_keyframe": res.reobserved,
         "relative_rotation_rad": res.rel_yaw_rad,
         "tracking_status": res.tracking_status,
         "confidence": res.confidence,

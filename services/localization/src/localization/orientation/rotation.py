@@ -104,10 +104,12 @@ def estimate_rotation(a: np.ndarray, b: np.ndarray, thr_rad: float, iters: int =
 class Keyframe:
     kf_id: int
     frame_seq: int
-    yaw: float  # unwrapped yaw at the keyframe (relative to session start)
+    yaw: float  # unwrapped yaw at the keyframe (relative to session start); loop-corrected in place
     feats: Features
     bearings: np.ndarray  # (N,3)
     image_small: np.ndarray | None = None  # BGR copy (for the panorama), set by the engine
+    yaw_raw: float | None = None  # yaw when the keyframe was created (never corrected)
+    observations: int = 1  # 1 = creation; +1 for every geometrically verified re-observation
 
 
 @dataclass
@@ -134,6 +136,11 @@ class OrientationResult:
     motion: str | None = None  # stepwise estimator only: still | moving (moving frames are not estimated)
     motion_diff: float | None = None
     method: str | None = None  # stepwise estimator only: init | orb | orb+pc | pc | reloc
+    # yaw_rad above is the CORRECTED yaw (loop-closure correction applied, if any). yaw_raw_rad is pure
+    # dead reckoning along the keyframe chain (no loop correction, no re-observation snap).
+    yaw_raw_rad: float | None = None
+    reobserved: bool = False  # this frame was matched to an existing keyframe instead of creating one
+    ref_rel_rad: float | None = None  # yaw relative to keyframe_id in the estimator frame (re-rendering)
 
 
 @dataclass
@@ -148,6 +155,26 @@ class RotationParams:
     reloc_min_inliers: int = 25
     loop_check_after_deg: float = 300.0
     max_keyframes: int = 400
+    # --- improvements (set the `legacy()` profile to reproduce the original behaviour) ---
+    # A "low inlier" keyframe is only created once the view actually rotated. Without this guard a
+    # stationary camera in a weak-texture scene (40..80 inliers) created a keyframe EVERY frame and the yaw
+    # random-walked (real static recording, 120 ORB features: 170 keyframes, 0.37 deg in 20 s).
+    rest_keyframe_min_yaw_deg: float = 1.0
+    # Before creating a keyframe, try existing keyframes near the current yaw (same turn, or any turn
+    # after a loop correction). Accepted only with enough rotation inliers AND a yaw that agrees with the
+    # current estimate (repeated structures with a different yaw are not merged).
+    reobserve: bool = True
+    reobserve_window_deg: float = 10.0
+    reobserve_min_inliers: int = 40
+    reobserve_max_disagree_deg: float = 2.0
+    reobserve_candidates: int = 3
+    # Loop closure CORRECTION (detection is always on): distribute the closure error over the keyframe chain
+    # proportionally to the accumulated |yaw| (a focal-length / scale error grows with the rotation).
+    loop_correction: bool = True
+
+    @classmethod
+    def legacy(cls, **kw) -> "RotationParams":
+        return cls(rest_keyframe_min_yaw_deg=0.0, reobserve=False, loop_correction=False, **kw)
 
 
 class RotationEstimator:
@@ -165,9 +192,36 @@ class RotationEstimator:
         self.keyframes: list[Keyframe] = []
         self.kf: Keyframe | None = None
         self.last_yaw: float | None = None
+        self.last_raw_yaw: float | None = None
         self.lost = False
         self.loop_closure: dict | None = None
+        self.loop_correction: dict | None = None
         self._next_kf_id = 0
+        self.kf_yaw: dict[int, float] = {}  # all keyframe yaws (also evicted ones), updated by corrections
+        self.reobservations = 0
+        self.reobserved_kf_ids: set[int] = set()
+        self.reobserve_rejected = 0  # candidates that matched but disagreed in yaw (not merged)
+        self.reobserve_snap_deg: list[float] = []  # |chain prediction - re-observed yaw| at each merge
+
+    def yaw_for_ref(self, kf_id: int, rel_rad: float) -> float | None:
+        """Current best (corrected) yaw of a view stored as (keyframe id, yaw relative to it)."""
+        y = self.kf_yaw.get(kf_id)
+        return None if y is None else self._output_yaw(y + rel_rad)
+
+    def _output_yaw(self, internal_yaw: float) -> float:
+        return internal_yaw
+
+    def stats(self) -> dict:
+        return {
+            "keyframes": len(self.keyframes),
+            "keyframes_created": self._next_kf_id,
+            "reobservations": self.reobservations,
+            "reobserved_keyframes": len(self.reobserved_kf_ids),
+            "reobserve_rejected_yaw_disagree": self.reobserve_rejected,
+            "reobserve_snap_median_deg": float(np.median(self.reobserve_snap_deg)) if self.reobserve_snap_deg else None,
+            "loop_closure_detected": bool(self.loop_closure),
+            "loop_correction": self.loop_correction,
+        }
 
     def mark_gap(self) -> None:
         """Stream discontinuity (reconnect): rotation during the gap is unknown -> relocalize."""
@@ -196,7 +250,9 @@ class RotationEstimator:
         return pairs, fit
 
     def _new_keyframe(self, frame_seq: int, yaw: float, feats: Features, bear: np.ndarray) -> Keyframe:
-        kf = Keyframe(kf_id=self._next_kf_id, frame_seq=frame_seq, yaw=yaw, feats=feats, bearings=bear)
+        kf = Keyframe(kf_id=self._next_kf_id, frame_seq=frame_seq, yaw=yaw, feats=feats, bearings=bear,
+                      yaw_raw=yaw)
+        self.kf_yaw[kf.kf_id] = yaw
         self._next_kf_id += 1
         self.keyframes.append(kf)
         if len(self.keyframes) > self.p.max_keyframes:
@@ -244,9 +300,10 @@ class RotationEstimator:
                               keyframe_id=None)
             kf = self._new_keyframe(frame_seq, 0.0, feats, bear)
             self.last_yaw = 0.0
+            self.last_raw_yaw = 0.0
             return result(yaw_rad=0.0, rel_yaw_rad=0.0, tracking_status="initializing", confidence=None,
                           n_matches=0, n_inliers=0, inlier_ratio=None, residual_px=None, off_axis_deg=None,
-                          keyframe_id=kf.kf_id, keyframe_created=True)
+                          keyframe_id=kf.kf_id, keyframe_created=True, yaw_raw_rad=0.0, ref_rel_rad=0.0)
 
         relocalized = False
         pairs, fit = (np.zeros((0, 2), np.int32), None)
@@ -282,20 +339,36 @@ class RotationEstimator:
         ratio = fit.n_inliers / max(1, n_m)
         status = self._status(fit.n_inliers, ratio)
         yaw = ref.yaw + fit.yaw
-        if relocalized and self.last_yaw is not None:
+        if self.last_yaw is not None:
+            # the reference may be a keyframe of another turn (relocalisation, cross-turn re-observation):
+            # frame-to-frame change is far below 180 deg, so take the turn closest to the previous yaw
             yaw = self._nearest_turn(yaw, self.last_yaw)
-        rel = (yaw - self.last_yaw) if (self.last_yaw is not None) else None
-        self.last_yaw = yaw
+        # dead reckoning: raw yaw only integrates the frame-to-frame change (corrections excluded)
+        raw = yaw if self.last_raw_yaw is None or self.last_yaw is None else self.last_raw_yaw + (yaw - self.last_yaw)
         self.kf = ref
         conf = float(min(1.0, ratio) * min(1.0, fit.n_inliers / 80.0))
         flow = (ref.feats.pts[pairs[fit.inliers, 0]], feats.pts[pairs[fit.inliers, 1]])
 
         # ---- keyframe management
-        created = False
-        if status == "tracking" and (abs(fit.yaw) > math.radians(self.p.keyframe_yaw_step_deg)
-                                     or fit.n_inliers < self.p.keyframe_min_inliers):
-            self._new_keyframe(frame_seq, yaw, feats, bear)
-            created = True
+        created = reobserved = False
+        rotated = abs(fit.yaw) > math.radians(self.p.keyframe_yaw_step_deg)
+        weak = (fit.n_inliers < self.p.keyframe_min_inliers
+                and abs(fit.yaw) >= math.radians(self.p.rest_keyframe_min_yaw_deg))
+        if status == "tracking" and (rotated or weak):
+            hit = self._reobserve(ref, feats, bear, yaw) if self.p.reobserve else None
+            if hit is not None:
+                kf2, f2, y2 = hit
+                self.reobserve_snap_deg.append(abs(math.degrees(y2 - yaw)))
+                ref, fit, yaw = kf2, f2, y2
+                pairs = self._last_reobs_pairs
+                n_m = len(pairs)
+                ratio = fit.n_inliers / max(1, n_m)
+                flow = (ref.feats.pts[pairs[fit.inliers, 0]], feats.pts[pairs[fit.inliers, 1]])
+                self.kf = ref
+                reobserved = True
+            else:
+                self._new_keyframe(frame_seq, yaw, feats, bear)
+                created = True
 
         # ---- loop closure check against the first keyframe (after a near-full turn)
         first = self.keyframes[0]
@@ -304,17 +377,98 @@ class RotationEstimator:
             p3, f3 = self._fit(first, feats, bear)
             if f3 is not None and f3.n_inliers >= self.p.reloc_min_inliers:
                 closure_yaw = self._nearest_turn(first.yaw + f3.yaw, yaw)
+                err = yaw - closure_yaw
                 self.loop_closure = {
                     "detected": True,
                     "frame_seq": frame_seq,
                     "estimated_total_yaw_deg": math.degrees(yaw - first.yaw),
                     "closure_total_yaw_deg": math.degrees(closure_yaw - first.yaw),
-                    "closure_error_deg": math.degrees(yaw - closure_yaw),
+                    "closure_error_deg": math.degrees(err),
                     "inliers": f3.n_inliers,
+                    "correction_applied": False,
                 }
+                if self.p.loop_correction:
+                    yaw = self._apply_loop_correction(err, frame_seq, yaw)
+                    self.loop_closure["correction_applied"] = True
+                    self.loop_closure["corrected_total_yaw_deg"] = math.degrees(yaw - first.yaw)
 
+        rel = (yaw - self.last_yaw) if (self.last_yaw is not None) else None
+        self.last_yaw = yaw
+        self.last_raw_yaw = raw
         return result(yaw_rad=yaw, rel_yaw_rad=rel, tracking_status=status, confidence=conf, n_matches=int(n_m),
                       n_inliers=fit.n_inliers, inlier_ratio=ratio,
                       residual_px=fit.residual_rms_rad * self.camera.fx,
                       off_axis_deg=math.degrees(fit.off_axis_rad), keyframe_id=self.kf.kf_id,
-                      keyframe_created=created, relocalized=relocalized, flow=flow)
+                      keyframe_created=created, relocalized=relocalized, flow=flow, yaw_raw_rad=raw,
+                      reobserved=reobserved, ref_rel_rad=yaw - self.kf.yaw)
+
+    # ------------------------------------------------------- re-observation
+    def _reobserve(self, ref: Keyframe, feats: Features, bear: np.ndarray, yaw: float):
+        """Link the current view to an EXISTING keyframe showing the same direction instead of creating a
+        new one. Candidates: keyframes within `reobserve_window_deg` of the current yaw - unwrapped (same
+        turn) before a loop correction, modulo 360 after it (the turns are then consistent). Acceptance needs
+        the rotation-model inliers AND a yaw that agrees with the chain prediction: a repeated structure seen
+        in another direction gives a different yaw and is NOT merged."""
+        win = math.radians(self.p.reobserve_window_deg)
+        corrected = self.loop_correction is not None
+
+        def dist(k: Keyframe) -> float:
+            d = k.yaw - yaw
+            return abs(wrap_pi(d)) if corrected else abs(d)
+
+        cands = sorted((k for k in self.keyframes if k is not ref and dist(k) <= win), key=dist)
+        best = None
+        for k in cands[: self.p.reobserve_candidates]:
+            pairs, f = self._fit(k, feats, bear)
+            if f is None or f.n_inliers < self.p.reobserve_min_inliers:
+                continue
+            y2 = self._nearest_turn(k.yaw + f.yaw, yaw)
+            if abs(math.degrees(y2 - yaw)) > self.p.reobserve_max_disagree_deg:
+                self.reobserve_rejected += 1
+                continue
+            if abs(f.yaw) > math.radians(self.p.keyframe_yaw_step_deg):
+                continue  # too far from that keyframe as well -> a new keyframe is the better anchor
+            if best is None or f.n_inliers > best[1].n_inliers:
+                best = (k, f, y2, pairs)
+        if best is None:
+            return None
+        k, f, y2, pairs = best
+        k.observations += 1
+        self.reobservations += 1
+        self.reobserved_kf_ids.add(k.kf_id)
+        self._last_reobs_pairs = pairs
+        return k, f, y2
+
+    # ------------------------------------------------------ loop correction
+    def _apply_loop_correction(self, err: float, frame_seq: int, cur: float) -> float:
+        """Loop closure CORRECTION. The closure says the current view (yaw `cur`) is `err` too far along. The
+        error is spread over the keyframe chain proportionally to the accumulated |yaw| up to each keyframe
+        (one loop constraint on a 1-DOF chain; equals a scale correction for a monotonic turn). The current
+        frame is the end of the chain (weight 1). Returns the corrected current yaw."""
+        kfs = sorted(self.keyframes, key=lambda k: k.kf_id)
+        path, acc, prev = [], 0.0, None
+        for k in kfs:
+            acc += 0.0 if prev is None else abs(k.yaw - prev)
+            path.append(acc)
+            prev = k.yaw
+        total = acc + abs(cur - kfs[-1].yaw)
+        if total <= 1e-9:
+            return cur
+        # evicted keyframes (only their yaw is kept): same rule, position on the chain ~ |yaw - start|
+        kept = {k.kf_id for k in kfs}
+        y0 = kfs[0].yaw
+        for kid, y in list(self.kf_yaw.items()):
+            if kid not in kept:
+                self.kf_yaw[kid] = y - err * min(1.0, abs(y - y0) / total)
+        for k, s in zip(kfs, path):
+            k.yaw -= err * (s / total)
+            self.kf_yaw[k.kf_id] = k.yaw
+        self.loop_correction = {
+            "applied": True,
+            "frame_seq": frame_seq,
+            "error_deg": math.degrees(err),
+            "scale_measured_over_true": (total / (total - err)) if abs(total - err) > 1e-9 else None,
+            "keyframes_adjusted": len(self.kf_yaw),
+            "method": "closure error distributed over the keyframe chain by accumulated |yaw|",
+        }
+        return cur - err

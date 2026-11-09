@@ -29,8 +29,9 @@ from localization.camera.recorder import Recorder, list_recordings, new_recordin
 from localization.camera.replay import ReplaySource
 from localization.common import mono_ns, read_json, utc_iso, wall_time, write_bytes, write_json
 from localization.config import Settings
-from localization.mapping.panorama import CylindricalPanorama
-from localization.mapping.range_map import apply_true_rotation, build_range_map
+from localization.mapping.panorama import CylindricalPanorama, loop_scaled_camera
+from localization.mapping.range_map import apply_true_rotation, build_range_map, enrich_range_map
+from localization.orientation.diagnostics import MotionStats, StationaryDriftMonitor, classify_motion
 from localization.orientation.features import FeatureExtractor
 from localization.orientation.rotation import OrientationResult, RotationEstimator
 from localization.orientation.stepwise import StepwiseRotationEstimator
@@ -49,12 +50,16 @@ CAPABILITIES = [
     ("feature_tracking", "implemented", "ORB + ratio test, keyframe matching"),
     ("rotation_estimation", "implemented", "rotation-only model (2-pt RANSAC + Kabsch), relative yaw"),
     ("panorama_360", "implemented", "orientation-based cylindrical panorama, coverage"),
-    ("loop_closure_check", "implemented", "start-view re-detection after >300 deg, reports drift only"),
+    ("loop_closure_detection", "implemented", "start-view re-detection (generic >300 deg, robot scan >270 deg), geometric check"),
+    ("loop_closure_correction", "implemented", "closure error distributed over the keyframe chain (raw yaw kept separately); panorama re-rendered"),
+    ("keyframe_reobservation", "implemented", "existing keyframe re-used when the same direction is seen again (inliers + yaw agreement)"),
+    ("stationary_drift_monitor", "implemented", "yaw change while the image is still (motion gate)"),
+    ("ultrasonic_fusion", "implemented", "per-sample bearing/distance sigma, duplicates fused by beam + 3 sigma, conflicts kept"),
     ("aruco_bearing", "implemented", "marker bearing in scan frame"),
     ("aruco_distance", "conditional", "requires chessboard calibration + LOC_ARUCO_MARKER_SIZE_M"),
     ("ground_plane_ranging", "not_implemented", "needs measured camera height / pitch"),
     ("visual_odometry_translation", "not_implemented", "no translation estimate (in-place scan only)"),
-    ("visual_slam", "not_implemented", "future: needs robot translation (parallax)"),
+    ("visual_slam", "poc", "stella_vslam engine via /slam/ (separate, non-metric). Public dataset OK; MechDog recordings fail to initialise (no translation)"),
     ("robot_rotation_command", "conditional", "host run + LOC_ROBOT_SERIAL_PORT + rotscan.py: open-loop steps, yaw measured by camera"),
     ("robot_pose_publish", "not_implemented", "RobotPose needs map frame alignment; results stay in scan files"),
 ]
@@ -74,6 +79,11 @@ class Engine:
         self.ranger: ArucoRanger | None = None
         self.panorama: CylindricalPanorama | None = None
         self.landmarks = LandmarkMap()
+        self.drift = StationaryDriftMonitor()
+        self.motion = MotionStats()
+        self._still = False
+        self._pano_rerender_key = None  # loop correction already applied to the panorama
+        self.pano_skipped_translation = 0
         self.sm = ScanStateMachine(settings.robot_id)
         self.controller = UnavailableRotationController(settings.robot_id)
         if settings.robot_serial_port:
@@ -165,6 +175,8 @@ class Engine:
         self.last_markers = []
         self.last_frame_meta = None
         self.history.clear()
+        self.drift.reset()
+        self.motion.reset()
         self.dropped_frames = 0
         self.proc_meter.reset()
         self._annot_jpeg = None
@@ -315,7 +327,7 @@ class Engine:
                     raise ScanError(f"robot start failed: {exc}")
                 self.sm.session.commands.append(rec)
                 self.range_ctx = {"scan_id": self.sm.session.scan_id, "command_id": rec["command_id"],
-                                  "cmd_mono_ns": mono_ns()}
+                                  "cmd_mono_ns": mono_ns(), "step_mm": rec["params"].get("step_mm")}
                 self.still_samples = []
                 self.range_map, self.range_pending, self.range_status = None, None, None
                 p = rec["params"]
@@ -360,6 +372,10 @@ class Engine:
         self.scan_landmark_log = []
         self._pano_last_yaw = None
         self._pano_dirty = True
+        self._pano_rerender_key = None
+        self.pano_skipped_translation = 0
+        self.drift.reset()
+        self.motion.reset()
 
     def scan_pause(self) -> None:
         self.sm.pause()
@@ -418,7 +434,7 @@ class Engine:
             self.range_status = "robot still running"
             return {"status": self.range_status}
         rm = build_range_map(st.get("log", []), pend["cmd_mono_ns"], pend["samples"], pend["scale"],
-                             planned_steps=pend.get("planned_steps"))
+                             planned_steps=pend.get("planned_steps"), step_mm=pend.get("step_mm"))
         rm.update(scan_id=pend["scan_id"], command_id=pend["command_id"], robot_phase=st.get("phase"),
                   robot_reason=st.get("reason"), rotscan_version=st.get("version"))
         if pend.get("true_total_deg"):
@@ -494,6 +510,8 @@ class Engine:
             s = self.sm.session
             p = plan["params"]
             measured = (s.last_yaw or 0.0) if s else 0.0
+            if isinstance(self.estimator, StepwiseRotationEstimator) and self.estimator.last_yaw is not None:
+                measured = self.estimator.last_yaw  # raw (measured) yaw; the loop scale is applied below
             per_step = math.degrees(measured) / p["steps"]
             note = "total yaw / planned steps (assumes all planned steps executed)"
             steps_info = None
@@ -564,6 +582,7 @@ class Engine:
                 self.estimator.mark_gap()
             else:
                 self.estimator.reset()
+        still, _ = self.drift.is_still(frame.image)
         res = self.estimator.process(frame.image, frame.seq, frame.gt_yaw_rad)
         if (self.reference_at_ns is not None and self.sm.state == ScanState.SCAN_READY
                 and mono_ns() >= self.reference_at_ns and res.motion == "still"):
@@ -580,11 +599,15 @@ class Engine:
         if self.sm.state == ScanState.SCAN_READY and (self.countdown_end_ns is None or mono_ns() >= self.countdown_end_ns):
             self.reference_at_ns = None
             self.sm.begin_rotation()
+        self.drift.update(still, frame.recv_wall_s, res.yaw_rad, res.rel_yaw_rad)
+        mclass = classify_motion(still, res)
+        self.motion.add(mclass)
+        self._still = still
         integrate = self.sm.on_frame(res.yaw_rad, res.tracking_status, frame.recv_mono_ns,
                                      self.panorama.coverage_percent, res.loop_closure,
                                      moving=res.motion == "moving")
         if integrate:
-            self._integrate(frame, res, markers, latency_ms)
+            self._integrate(frame, res, markers, latency_ms, mclass)
             if self.sm.after_integration(self.panorama.coverage_percent):
                 if self.robot_plan is not None:  # vision says 360 done: stop the robot if still reachable
                     threading.Thread(target=self.controller.stop, daemon=True).start()
@@ -594,42 +617,78 @@ class Engine:
         if self.range_ctx is not None and res.motion == "still" and self.sm.scanning:
             h, w = frame.image.shape[:2]
             col = frame.image[h // 4: 3 * h // 4, w // 2 - 12: w // 2 + 12].reshape(-1, 3).mean(axis=0)
-            yaw = res.yaw_rad if (res.yaw_rad is not None and res.tracking_status != "lost") else None
+            # raw (measured) yaw: build_range_map applies the loop scale itself
+            yaw = res.yaw_raw_rad if (res.yaw_raw_rad is not None and res.tracking_status != "lost") else None
             self.still_samples.append((frame.recv_mono_ns, yaw, tuple(int(c) for c in col)))
         self.last_result, self.last_markers = res, markers
         self.last_latency_ms = latency_ms
         self.last_frame_mono = mono_ns()
         self.last_frame_meta = messages.camera_frame(frame)
-        self._record_history(frame, res, markers, latency_ms, (mono_ns() - t0) / 1e6)
+        self._record_history(frame, res, markers, latency_ms, (mono_ns() - t0) / 1e6, mclass)
         self._annotate(frame, res, markers)
         self.proc_meter.tick()
 
-    def _integrate(self, frame: Frame, res: OrientationResult, markers, latency_ms) -> None:
+    def _integrate(self, frame: Frame, res: OrientationResult, markers, latency_ms, mclass: str = "") -> None:
         y = res.yaw_rad
         if (self._pano_last_yaw is None or res.keyframe_created
                 or abs(y - self._pano_last_yaw) >= math.radians(3.0)) and res.tracking_status != "degraded":
-            feats, bear = self.estimator.last_feats, self.estimator.last_bearings
-            strong = None
-            if len(feats):
-                idx = np.argsort(-feats.responses)[:40]
-                strong = bear[idx]
-            self.panorama.add(frame.image, y, bearings=strong)
-            self._pano_last_yaw = y
-            self._pano_dirty = True
+            if mclass == "translation_suspected":
+                # parallax: the rotation-only placement is not valid for this view -> do not paint it
+                self.pano_skipped_translation += 1
+            else:
+                feats, bear = self.estimator.last_feats, self.estimator.last_bearings
+                strong = None
+                if len(feats):
+                    idx = np.argsort(-feats.responses)[:40]
+                    strong = bear[idx]
+                self.panorama.add(frame.image, y, bearings=strong, kf_id=res.keyframe_id, rel_rad=res.ref_rel_rad,
+                                  seq=frame.seq)
+                self._pano_last_yaw = y
+                self._pano_dirty = True
+        self._maybe_rerender_panorama()
         self.landmarks.add(markers, frame.seq)
         intr = self.camera.source
         self.scan_orientation_log.append(messages.orientation_estimate(frame, res, intr, latency_ms))
         for m in markers:
             self.scan_landmark_log.append(messages.landmark_observation(frame, m))
 
+    def _maybe_rerender_panorama(self, final: bool = False) -> None:
+        """After a loop-closure CORRECTION, rebuild the panorama with the corrected yaws (once when the
+        correction is applied; again at the end of a robot scan whose loop scale was refined)."""
+        est = self.estimator
+        lc = getattr(est, "loop_correction", None) if est is not None else None
+        if not lc or self.panorama is None or not self.panorama.entries:
+            return
+        key = (lc.get("frame_seq"), lc.get("scale_measured_over_true"), lc.get("pairs"))
+        if key == self._pano_rerender_key or (not final and self._pano_rerender_key is not None):
+            return
+
+        def yaw_of(e):
+            if e.get("kf_id") is None or e.get("rel") is None:
+                return None
+            return est.yaw_for_ref(e["kf_id"], e["rel"])
+
+        scale = lc.get("scale_measured_over_true")
+        if (isinstance(est, StepwiseRotationEstimator) and scale and self.camera is not None
+                and not self.camera.is_metric):
+            # yaw divided by the loop scale must be drawn with the yaw-consistent focal length fx * scale,
+            # otherwise warp and placement disagree (real run: 9.4 deg alignment error instead of 0.2 deg)
+            self.panorama = self.panorama.with_camera(loop_scaled_camera(self.camera, scale))
+            self.panorama.rerender(yaw_of, f"loop_closure_correction (scale {scale:.3f}, f x scale, not calibrated)")
+        else:
+            self.panorama.rerender(yaw_of, "loop_closure_correction")
+        self._pano_rerender_key = key
+        self._pano_dirty = True
+
     def _finish_scan(self) -> None:
+        self._maybe_rerender_panorama(final=True)
         self._pano_dirty = True
         try:
             self.save_scan()
         finally:
             self.sm.visualization_ready()
 
-    def _record_history(self, frame, res: OrientationResult, markers, latency_ms, proc_ms) -> None:
+    def _record_history(self, frame, res: OrientationResult, markers, latency_ms, proc_ms, mclass=None) -> None:
         gt = res.gt_yaw_rad
         err = None
         if gt is not None and res.yaw_rad is not None:
@@ -643,6 +702,9 @@ class Engine:
             "seq": frame.seq,
             "t": frame.recv_wall_s,
             "yaw_deg": math.degrees(res.yaw_rad) if res.yaw_rad is not None else None,
+            "yaw_raw_deg": math.degrees(res.yaw_raw_rad) if res.yaw_raw_rad is not None else None,
+            "motion_class": mclass,
+            "still": self._still,
             "rel_yaw_deg": math.degrees(res.rel_yaw_rad) if res.rel_yaw_rad is not None else None,
             "keypoints": res.n_keypoints,
             "matches": res.n_matches,
@@ -839,6 +901,7 @@ class Engine:
                 "commanded_rotations": sm["commands"],
                 "commanded_vs_measured": (self.step_calibration if sm["mode"] == "commanded_stepwise" else None),
                 "recording": self.scan_recording_name,
+                "diagnostics": self.diagnostics(),
                 "yaw_reference": "scan_start_direction (not a shared-map heading)",
                 "limitations": [
                     "rotation-only model: translation is not estimated",
@@ -848,6 +911,16 @@ class Engine:
                 ],
                 "events": self.sm.events[-50:],
             }
+            # keep the robot range map attached to this scan (it arrives after the scan, when the USB cable is
+            # reconnected); a later save must not drop it
+            rm = self.range_map if (self.range_map or {}).get("scan_id") == sm["scan_id"] else None
+            if rm is None and (out / "scan_result.json").is_file():
+                try:
+                    rm = read_json(out / "scan_result.json").get("range_map")
+                except Exception:
+                    rm = None
+            if rm is not None:
+                result["range_map"] = rm
             write_json(out / "scan_result.json", result)
             self.last_saved_scan = sm["scan_id"]
             return {"scan_id": sm["scan_id"], "path": str(out)}
@@ -873,6 +946,13 @@ class Engine:
             raise ValueError("invalid scan id")
         d = self.s.scans_dir / scan_id
         r = read_json(d / "scan_result.json")
+        rm = r.get("range_map")
+        if rm and rm.get("points") and "obstacles" not in rm:
+            # scans saved before the observation model existed: enrich in memory only (file unchanged)
+            cmds = r.get("commanded_rotations") or []
+            step_mm = (cmds[0].get("params") or {}).get("step_mm") if cmds else None
+            enrich_range_map(rm, step_mm=step_mm, scan_mode=r.get("mode"))
+            rm["enriched_on_load"] = True
         pano = (d / "panorama.jpg").read_bytes() if (d / "panorama.jpg").is_file() else None
         self.loaded_scan = {"result": r, "panorama_jpeg": pano}
         return r
@@ -965,9 +1045,80 @@ class Engine:
                 "step_calibration": self.step_calibration,
             },
             "capabilities": [{"feature": f, "status": st, "note": n} for f, st, n in CAPABILITIES],
+            "diagnostics": self.diagnostics(),
             "loaded_scan": self.loaded_scan["result"] if self.loaded_scan else None,
             "last_saved_scan": self.last_saved_scan,
             "scan_finished": self.sm.state in FINISHED,
+        }
+
+    def diagnostics(self) -> dict:
+        """Localization diagnostics for the dashboard / scan result. Values that are not measured are None."""
+        est, res = self.estimator, self.last_result
+        st = est.stats() if est is not None else None
+        deg = (lambda r: math.degrees(r) if r is not None else None)
+        lc = res.loop_closure if res is not None else None
+        corr = st["loop_correction"] if st else None
+        threshold = None
+        if est is not None:
+            threshold = (est.sp.loop_check_after_deg if isinstance(est, StepwiseRotationEstimator)
+                         else est.p.loop_check_after_deg)
+        raw = res.yaw_raw_rad if res is not None else None
+        max_raw = None
+        if self.sm.session is not None:
+            max_raw = max(abs(math.degrees(self.sm.session.yaw_max)), abs(math.degrees(self.sm.session.yaw_min)))
+        if lc:
+            detection = "detected"
+        elif est is None or not est.keyframes:
+            detection = None
+        elif max_raw is not None and threshold is not None and max_raw >= threshold:
+            detection = "searching (no verified match yet)"
+        else:
+            detection = f"not checked yet (rotation < {threshold:.0f} deg)" if threshold else None
+        if corr:
+            correction = "applied"
+        elif lc:
+            correction = "not applied (detection only)"
+        else:
+            correction = None
+        cam = self.camera
+        lm = self.landmarks.summaries()
+        rm = self.loaded_scan["result"].get("range_map") if self.loaded_scan else self.range_map
+        pano = self.panorama.alignment_summary() if self.panorama is not None else None
+        return {
+            "yaw_raw_deg": deg(raw),
+            "yaw_corrected_deg": deg(res.yaw_rad) if (res is not None and corr) else None,
+            "yaw_correction_deg": (deg(res.yaw_rad - raw) if (res is not None and corr and raw is not None
+                                                               and res.yaw_rad is not None) else None),
+            "stationary": self.drift.summary(),
+            "keyframes": st["keyframes"] if st else None,
+            "keyframes_created": st["keyframes_created"] if st else None,
+            "reobserved_keyframes": st["reobserved_keyframes"] if st else None,
+            "reobservations": st["reobservations"] if st else None,
+            "reobserve_rejected": st["reobserve_rejected_yaw_disagree"] if st else None,
+            "landmarks": len(lm),
+            "reobserved_landmarks": sum(1 for l in lm if (l.get("visits") or 0) >= 2),
+            "loop": {
+                "detection": detection,
+                "correction": correction,
+                "closure_error_deg": (lc or {}).get("closure_error_deg"),
+                "scale_measured_over_true": ((corr or {}).get("scale_measured_over_true")
+                                             or (lc or {}).get("scale_measured_over_true")),
+                "implied_hfov_deg": (lc or {}).get("implied_hfov_deg"),
+                "method": (corr or {}).get("method"),
+            },
+            "panorama": pano,
+            "panorama_skipped_translation": self.pano_skipped_translation,
+            "motion": self.motion.summary(),
+            "ultrasonic": (rm or {}).get("quality"),
+            "intrinsics": {
+                "source": cam.source if cam else None,
+                "hfov_deg": math.degrees(cam.hfov_rad) if cam else None,
+                "panorama_projection": (self.panorama.camera.source if self.panorama is not None else None),
+                "yaw_scale": (None if cam is None
+                              else "synthetic (exact by construction)" if cam.source == "synthetic"
+                              else "calibrated" if cam.is_metric
+                              else "UNVERIFIED (assumed HFOV - yaw magnitude scales with the focal-length error)"),
+            },
         }
 
     def history_since(self, seq: int = 0, limit: int = 600) -> list[dict]:

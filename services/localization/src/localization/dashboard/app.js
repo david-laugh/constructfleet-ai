@@ -171,7 +171,7 @@ function renderScan(s) {
     ["관측 coverage", fmt(sc.coverage_percent, 0, "%")],
     ["명령 회전각", sc.commands && sc.commands.length ? esc(JSON.stringify(sc.commands.slice(-1)[0])) : '<span class="na">명령 없음 (외부 회전)</span>'],
     ["추정 vs 명령", '<span class="na">N/A — 회전 명령 미사용</span>'],
-    ["루프 폐합 (시작 화면 재인식)", sc.loop_closure ? `오차 ${fmt(sc.loop_closure.closure_error_deg, 2, "°")}` : NA],
+    ["루프 폐합 (시작 화면 재인식)", sc.loop_closure ? `검출 · 오차 ${fmt(sc.loop_closure.closure_error_deg, 2, "°")} · 보정 ${sc.loop_closure.correction_applied ? "적용" : "미적용"}` : NA],
     ["종료 사유", esc(sc.stop_reason || "-")],
   ]);
   $("events").innerHTML = (sc.events || []).slice().reverse().map((e) => `<li>${esc(e.t)} ${esc(e.from)} → <b>${esc(e.to)}</b> ${esc(e.reason || "")}</li>`).join("");
@@ -214,8 +214,10 @@ function drawPolar(s) {
         ? `스텝 기준 (총 ${rm.true_total_deg}° ÷ ${rm.planned_steps} = ${rm.deg_per_step_true.toFixed(1)}°/step)`
         : (rm.bearing_scale_corrected ? "카메라 Yaw · 루프 폐합 보정" : "카메라 Yaw · 미보정")})`
     : (maxD ? `(거리 측정 포함 · 최대 ${maxD} m)` : "(방향 기반 관측 지도 — 거리 미측정)");
+  const q = rm && rm.quality;
   $("rangeStatus").textContent = ((!s.loaded_scan && s.range_status) ? `거리 데이터: ${s.range_status}` : "")
-    + (rNoBearing > 0 ? ` · 방위 없는 거리 ${rNoBearing}개 (카메라 추적 실패) → '실제 총 회전' 입력 시 스텝 기준으로 표시` : "");
+    + (rNoBearing > 0 ? ` · 방위 없는 거리 ${rNoBearing}개 (카메라 추적 실패) → '실제 총 회전' 입력 시 스텝 기준으로 표시` : "")
+    + (q ? ` · 장애물 ${q.obstacles}개 (중복 통합 ${q.fused_duplicates}, 충돌 ${q.conflicts}) · ${q.note}` : "");
   g.strokeStyle = "#2a3039"; g.lineWidth = 1;
   for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(cx, cy, (R * i) / 4, 0, 2 * Math.PI); g.stroke(); }
   g.fillStyle = "#8b95a3"; g.font = "10px sans-serif"; g.textAlign = "left";
@@ -225,9 +227,36 @@ function drawPolar(s) {
   g.lineWidth = 5; g.strokeStyle = "#2f8f55";
   for (const [a, b] of segs) { g.beginPath(); g.arc(cx, cy, R + 8, -Math.PI / 2 - b * D2R, -Math.PI / 2 - a * D2R); g.stroke(); }
   const pt = (bDeg, r) => { const a = -Math.PI / 2 - bDeg * D2R; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r]; };
-  // reconstructed surroundings: each range sample = wedge out to the measured distance, filled with the
-  // colour the camera saw in that direction; outline = observed boundary (last turn wins per bearing bin)
-  if (rpts.length && maxD) {
+  // fused obstacles (observation model): band at distance +-sigma over bearing +-sigma, one per obstacle;
+  // repeated observations of the same obstacle are merged server-side instead of being drawn again
+  const obs = rm && rm.obstacles && rm.obstacles.length ? rm.obstacles : null;
+  const trusted = !rm || !rm.quality || rm.quality.bearing_trusted;
+  if (obs && maxD) {
+    for (const ob of obs) {
+      const half = Math.max(2, Math.min(40, (ob.bearing_sigma_deg || 0) + (ob.bearing_span_deg || 0) / 2));
+      const r0 = Math.max(4, ((ob.distance_m - ob.distance_sigma_m) / maxD) * R);
+      const r1 = ((ob.distance_m + ob.distance_sigma_m) / maxD) * R;
+      const a0 = -Math.PI / 2 - (ob.bearing_deg + half) * D2R, a1 = -Math.PI / 2 - (ob.bearing_deg - half) * D2R;
+      const [bl, gr, rd] = ob.color_bgr || [120, 120, 120];
+      g.fillStyle = `rgba(${rd},${gr},${bl},0.35)`;
+      g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, r0, a0, a1); g.closePath(); g.fill();
+      g.fillStyle = `rgba(${rd},${gr},${bl},0.9)`;
+      g.beginPath(); g.arc(cx, cy, r1, a0, a1); g.arc(cx, cy, r0, a1, a0, true); g.closePath(); g.fill();
+      g.strokeStyle = ob.conflict ? "#ff5a5a" : "#4ea1ff"; g.lineWidth = ob.conflict ? 2 : 1.2; g.stroke();
+      if (ob.observations > 1) {
+        const [tx, ty] = pt(ob.bearing_deg, r1 + 9); g.fillStyle = "#e6e9ee"; g.font = "10px sans-serif"; g.textAlign = "center";
+        g.fillText(`×${ob.observations}`, tx, ty);
+      }
+    }
+    for (const p of rpts) { const [x, y] = pt(B(p), (p.distance_m / maxD) * R); g.fillStyle = "#4ea1ff"; g.beginPath(); g.arc(x, y, 2, 0, 2 * Math.PI); g.fill(); }
+  } else if (rpts.length && maxD && !trusted) {
+    // bearing magnitude unverified: raw samples only, dashed, no fusion and no closed outline
+    g.setLineDash([3, 3]); g.strokeStyle = "#8b95a3"; g.lineWidth = 1;
+    for (const p of rpts) { const [x, y] = pt(B(p), (p.distance_m / maxD) * R); g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); }
+    g.setLineDash([]);
+    for (const p of rpts) { const [x, y] = pt(B(p), (p.distance_m / maxD) * R); g.fillStyle = "#8b95a3"; g.beginPath(); g.arc(x, y, 3, 0, 2 * Math.PI); g.fill(); }
+  } else if (rpts.length && maxD) {
+    // (range maps without an observation model) each sample = wedge out to the measured distance
     const bins = new Map();
     for (const p of rpts) bins.set(Math.round((((B(p) % 360) + 360) % 360) / 2) * 2, p);
     const sorted = [...bins.entries()].sort((a, b) => a[0] - b[0]).map(([, p]) => p);
@@ -302,7 +331,9 @@ function lineChart(canvasId, series, opts = {}) {
 
 function renderMetrics(s) {
   const h = hist.slice(-400);
-  lineChart("chartYaw", [{ label: "누적 yaw [°]", color: "#ff5a5a", data: h.map((x) => x.yaw_deg) },
+  const rawDiffers = h.some((x) => x.yaw_raw_deg !== null && x.yaw_raw_deg !== undefined && x.yaw_deg !== null && Math.abs(x.yaw_raw_deg - x.yaw_deg) > 0.05);
+  lineChart("chartYaw", [{ label: rawDiffers ? "보정 yaw [°]" : "누적 yaw [°]", color: "#ff5a5a", data: h.map((x) => x.yaw_deg) },
+    ...(rawDiffers ? [{ label: "raw yaw [°]", color: "#8b95a3", data: h.map((x) => x.yaw_raw_deg) }] : []),
     ...(h.some((x) => x.yaw_error_deg_synthetic !== null && x.yaw_error_deg_synthetic !== undefined) ? [{ label: "yaw 오차 [°] (SYNTHETIC GT)", color: "#f5b13d", data: h.map((x) => x.yaw_error_deg_synthetic) }] : [])],
     { title: "Yaw", dp: 0 });
   lineChart("chartFeat", [{ label: "keypoints", color: "#3ccf6e", data: h.map((x) => x.keypoints) },
@@ -325,6 +356,38 @@ function renderMetrics(s) {
     ["최근 상태 분포", Object.entries(statusCount).map(([k, v]) => `${k}:${v}`).join(" ") || NA],
     ["yaw 오차 (SYNTHETIC GT 전용)", o && o.yaw_error_deg_synthetic !== undefined ? fmt(o.yaw_error_deg_synthetic, 2, "°") : NA],
     ["거리 추정 오차", (s.landmarks || []).some((l) => l.distance_error_m !== null) ? s.landmarks.filter((l) => l.distance_error_m !== null).map((l) => `${esc(l.landmark_id)}: ${fmt(l.distance_error_m, 3, " m")}`).join(", ") : NA],
+  ]);
+}
+
+const MOTION_KO = { stationary: "정지", rotating_in_place: "제자리 회전", translation_suspected: "이동(시차) 의심", moving_unestimated: "이동 중 · 추정 안 함" };
+function renderDiag(s) {
+  const d = s.loaded_scan ? s.loaded_scan.diagnostics : s.diagnostics;
+  $("diagSrc").textContent = s.loaded_scan ? `(불러온 스캔 ${s.loaded_scan.scan_id} 저장 시점)` : "(현재 입력)";
+  if (!d) { kv("diagTable", [["진단", '<span class="na">N/A — 이 스캔은 진단 정보 저장 이전 버전</span>']]); return; }
+  const st = d.stationary || {}, cur = st.current, lp = d.loop || {}, pa = d.panorama || {}, us = d.ultrasonic, mo = d.motion || {}, it = d.intrinsics || {};
+  const same = pa.same_turn || {}, cross = pa.cross_turn || {};
+  const counts = mo.counts || {};
+  kv("diagTable", [
+    ["Raw Yaw (보정 없음)", fmt(d.yaw_raw_deg, 2, "°")],
+    ["보정된 Yaw", d.yaw_corrected_deg !== null && d.yaw_corrected_deg !== undefined
+      ? `${fmt(d.yaw_corrected_deg, 2, "°")} <span class="muted">(보정량 ${fmt(d.yaw_correction_deg, 2, "°")})</span>`
+      : '<span class="na">N/A — 루프 폐합 보정 전</span>'],
+    ["정지 Yaw drift (현재 정지 구간)", cur ? `${fmt(cur.drift_deg, 3, "°")} / ${fmt(cur.duration_s, 1, " s")} · σ ${fmt(cur.std_deg, 3, "°")}` : '<span class="na">N/A — 정지 구간 아님</span>'],
+    ["정지 Yaw drift (누적)", st.runs ? `|drift| ${fmt(st.abs_drift_deg_per_min, 3, "°/min")} · 최대 변동 ${fmt(st.max_range_deg, 3, "°")} · ${st.runs}구간 ${fmt(st.still_time_s, 0, " s")}` : '<span class="na">N/A — 2 s 이상 정지 구간 없음</span>'],
+    ["Keyframe 수 (현재 / 생성)", d.keyframes !== null && d.keyframes !== undefined ? `${d.keyframes} / ${d.keyframes_created}` : NA],
+    ["재관측 Keyframe", d.reobserved_keyframes !== null && d.reobserved_keyframes !== undefined ? `${d.reobserved_keyframes}개 · ${d.reobservations}회 <span class="muted">(yaw 불일치로 병합 거부 ${d.reobserve_rejected ?? 0})</span>` : NA],
+    ["재관측 Landmark (ArUco, 2회 이상 방문)", d.landmarks ? `${d.reobserved_landmarks} / ${d.landmarks}` : '<span class="na">N/A — 검출된 마커 없음</span>'],
+    ["Loop Closure Detection", lp.detection ? esc(lp.detection) : NA],
+    ["Loop Closure Correction", lp.correction ? `${esc(lp.correction)}${lp.closure_error_deg !== null && lp.closure_error_deg !== undefined ? ` · 폐합 오차 ${fmt(lp.closure_error_deg, 2, "°")}` : ""}${lp.scale_measured_over_true ? ` · 측정/실제 ${fmt(lp.scale_measured_over_true, 3)}` : ""}` : '<span class="na">N/A — 루프 미검출</span>'],
+    ["Panorama Alignment Error (같은 바퀴)", same.measured ? `중앙값 ${fmt(same.median_abs_error_deg, 2, "°")} · p90 ${fmt(same.p90_abs_error_deg, 2, "°")} (${same.measured}회)` : '<span class="na">N/A — 겹침 없음/측정 불가</span>'],
+    ["Panorama 재관측 (다음 바퀴 겹침)", cross.insertions ? `일치 ${cross.consistent} · 충돌 ${cross.conflicting} · 검증불가 ${cross.unverified} → 합성 제외 ${cross.not_blended}${cross.median_abs_error_deg !== null ? ` · 오차 중앙값 ${fmt(cross.median_abs_error_deg, 2, "°")}` : ""}` : '<span class="na">N/A — 한 바퀴 이상 겹친 관측 없음</span>'],
+    ["초음파 유효성", us ? `유효 ${us.usable} / ${us.samples}${Object.keys(us.invalid_reasons || {}).length ? ` <span class="muted">(${Object.entries(us.invalid_reasons).map(([k, v]) => `${esc(k)} ${v}`).join(", ")})</span>` : ""}` : '<span class="na">N/A — 초음파 데이터 없음</span>'],
+    ["초음파 불확실성", us ? `방위 σ ${fmt(us.median_bearing_sigma_deg, 1, "°")} (빔 ±${us.beam_half_deg}°, 가정) · 거리 σ ${fmt(us.median_distance_sigma_m, 3, " m")} · 위치 σ ${us.robot_position_sigma_m === null ? '<span class="na">N/A</span>' : fmt(us.robot_position_sigma_m, 2, " m")} · 방위 출처 ${esc(us.bearing_source)}${us.bearing_trusted ? "" : ' <b class="st-conditional">(크기 미검증)</b>'}` : NA],
+    ["초음파 통합", us ? `장애물 ${us.obstacles} · 중복 통합 ${us.fused_duplicates} · 충돌 ${us.conflicts}` : NA],
+    ["움직임 구분 (현재)", mo.current ? esc(MOTION_KO[mo.current] || mo.current) : NA],
+    ["움직임 구분 (프레임 수)", Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${esc(MOTION_KO[k] || k)} ${v}`).join(" · ") + (d.panorama_skipped_translation ? ` · 시차 의심으로 파노라마 제외 ${d.panorama_skipped_translation}` : "") : NA],
+    ["초음파 측정 시 움직임", us ? (us.motion_state === "walking_turn" ? '걸으며 회전 (위치 이동 있음, 미추정)' : "제자리 회전 (가정)") : NA],
+    ["내부 파라미터 / Yaw 크기", it.source ? `${esc(it.source)} · HFOV ${fmt(it.hfov_deg, 1, "°")} · ${esc(it.yaw_scale)}${lp.implied_hfov_deg ? ` · 루프 폐합 추정 HFOV ${fmt(lp.implied_hfov_deg, 1, "°")} (보정값 아님)` : ""}${it.panorama_projection === "loop_scale_implied" ? " · 파노라마는 루프 배율 초점거리로 그림" : ""}` : NA],
   ]);
 }
 
@@ -387,7 +450,7 @@ function renderRobot(s, rc) {
 async function poll() {
   try {
     state = await (await fetch("/api/state")).json();
-    renderHeader(state); renderCamera(state); renderScan(state); renderPanorama(state); drawPolar(state); renderIntr(state);
+    renderHeader(state); renderCamera(state); renderScan(state); renderPanorama(state); drawPolar(state); renderDiag(state); renderIntr(state);
   } catch (e) { msg(`대시보드 서버 연결 실패: ${e.message}`, true); }
 }
 async function pollHistory() {
@@ -403,6 +466,30 @@ async function pollHistory() {
 // reset the history cursor when a new input session starts (seq restarts at 1)
 setInterval(async () => { if (state && state.camera.frame_id && hist.length && lastSeq > 0) {
   const m = /frame-(\d+)$/.exec(state.camera.frame_id); if (m && parseInt(m[1], 10) < lastSeq) { hist = []; lastSeq = 0; } } }, 1000);
+
+// Visual SLAM block (adapter /api/slam/summary). Kept separate from the rotation-only localization above:
+// different coordinate frame, non-metric scale, no RobotPose.
+async function pollSlam() {
+  try {
+    const d = await (await fetch("/api/slam/summary")).json();
+    $("slamNote").textContent = `${d.source_label} · ${d.scale_note} · ${d.frame_note}`;
+    const r = d.run, NA = "N/A";
+    const f = (v, n = 1) => (v === null || v === undefined) ? NA : Number(v).toFixed(n);
+    $("slamKv").innerHTML = [
+      ["엔진", d.engine.reachable ? `연결 가능 (${d.engine.address})` : `연결 불가 (${d.engine.address})`],
+      ["실행", r ? `${r.status} · ${r.source} (${r.source_kind})` : "없음"],
+      ["Tracking State", r ? r.tracking_state : NA],
+      ["판정", r && r.outcome ? `${r.outcome.label} — ${r.outcome.reason}` : NA],
+      ["SLAM 위치 (임의 단위)", r && r.position_slam_units ? r.position_slam_units.map((v) => f(v, 3)).join(", ") : NA],
+      ["Keyframes / Map Points", r ? `${r.num_keyframes ?? NA} / ${r.num_landmarks ?? NA}` : NA],
+      ["Relocalization / Loop Closure / 지도 리셋", r ? `${r.relocalizations ?? NA} / ${r.loop_closures ?? NA} / ${r.map_resets ?? NA}` : NA],
+      ["입력 / 처리 FPS", r ? `${f(r.input_fps)} / ${f(r.processing_fps)}` : NA],
+      ["내부 파라미터", r ? (r.intrinsics_source ?? NA) : NA],
+    ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  } catch (e) { /* server restarting */ }
+}
+pollSlam();
+setInterval(pollSlam, 1000);
 
 $("liveUrl").value = "";
 loadRecordings(); loadScans(); poll(); pollHistory();

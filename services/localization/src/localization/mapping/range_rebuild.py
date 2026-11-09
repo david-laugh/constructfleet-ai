@@ -44,7 +44,8 @@ def still_samples_from_recording(rec_dir: Path, camera: CameraModel, rotation_st
         if res.motion == "still":
             h, w = img.shape[:2]
             col = img[h // 4: 3 * h // 4, w // 2 - 12: w // 2 + 12].reshape(-1, 3).mean(axis=0)
-            yaw = res.yaw_rad if (res.yaw_rad is not None and res.tracking_status != "lost") else None
+            # raw (measured) yaw: build_range_map applies the loop scale itself
+            yaw = res.yaw_raw_rad if (res.yaw_raw_rad is not None and res.tracking_status != "lost") else None
             out.append((int(t * 1e9), yaw, tuple(int(c) for c in col)))
     return out
 
@@ -65,7 +66,8 @@ def rebuild_range_map(scan_dir: Path, recordings_dir: Path, robot_status: dict, 
     samples = still_samples_from_recording(recordings_dir / r["recording"], camera, _wall(rot))
     lc = r.get("loop_closure") or {}
     rm = build_range_map(robot_status.get("log", []), int(_wall(cmd["timestamp"]) * 1e9), samples,
-                         lc.get("scale_measured_over_true"), planned_steps=cmd["params"].get("steps"))
+                         lc.get("scale_measured_over_true"), planned_steps=cmd["params"].get("steps"),
+                         step_mm=cmd["params"].get("step_mm"))
     rm.update(scan_id=r["scan_id"], command_id=cmd["command_id"], robot_phase=robot_status.get("phase"),
               robot_reason=robot_status.get("reason"), rotscan_version=robot_status.get("version"),
               rebuilt_from_recording=r["recording"])

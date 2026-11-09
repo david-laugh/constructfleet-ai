@@ -15,6 +15,7 @@ from localization.config import Settings
 from localization.engine import Engine
 from localization.scan.robot_control import RobotControlUnavailable
 from localization.scan.state import ScanError
+from localization.slam.api import make_router as make_slam_router
 
 DASHBOARD_DIR = Path(__file__).parent / "dashboard"
 
@@ -72,10 +73,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         except Exception as exc:  # do not crash the service; show it on the dashboard
             eng.last_error = f"autostart '{a}' failed: {exc}"
         yield
+        slam_mgr.stop()
         eng.shutdown()
 
     app = FastAPI(title="Dogistics localization", version="0.1.0", lifespan=lifespan)
     app.state.engine = eng
+
+    # Visual SLAM PoC (stella_vslam engine bridge + viewer at /slam/). Separate from the rotation-only pipeline.
+    slam_router, slam_mgr = make_slam_router(settings)
+    app.state.slam = slam_mgr
+    app.include_router(slam_router)
 
     @app.get("/healthz")
     def healthz():

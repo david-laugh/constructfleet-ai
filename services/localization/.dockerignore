@@ -3,3 +3,4 @@ data/
 **/*.pyc
 .pytest_cache/
 .env
+slam_engine/

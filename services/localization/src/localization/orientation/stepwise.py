@@ -63,6 +63,15 @@ class StepwiseParams:
     agree_deg = 3.0
     anchor_step_deg = 3.0
     reloc_min_inliers = 15
+    # Loop closure CORRECTION: once views one true turn apart were matched, report yaw / median scale as the
+    # corrected yaw (raw yaw stays available). False reproduces the original "report only" behaviour.
+    loop_correction = True
+
+    @classmethod
+    def legacy(cls) -> "StepwiseParams":
+        p = cls()
+        p.loop_correction = False
+        return p
 
 
 class StepwiseRotationEstimator(RotationEstimator):
@@ -72,7 +81,8 @@ class StepwiseRotationEstimator(RotationEstimator):
                  matcher: FeatureMatcher | None = None, params: StepwiseParams | None = None):
         self.sp = params or StepwiseParams()
         super().__init__(camera, extractor, matcher,
-                         RotationParams(ransac_thr_px=self.sp.ransac_thr_px, reloc_min_inliers=self.sp.reloc_min_inliers))
+                         RotationParams(ransac_thr_px=self.sp.ransac_thr_px, reloc_min_inliers=self.sp.reloc_min_inliers,
+                                        reobserve=False, loop_correction=self.sp.loop_correction))
         self._prev_small: np.ndarray | None = None
         self._still_run = 0
         self._segment = 0  # standstill segment counter (one robot step between consecutive segments)
@@ -96,6 +106,17 @@ class StepwiseRotationEstimator(RotationEstimator):
         self.camera = camera
         self._maps = None
         self.reset()
+
+    def _output_yaw(self, internal_yaw: float) -> float:
+        """Keyframes keep the measured (raw) yaw; the reported yaw is divided by the loop scale once a view
+        one TRUE turn apart was matched (correction), so later loop pairs are still measured consistently."""
+        lc = self.loop_correction
+        if lc and lc.get("scale_measured_over_true"):
+            return internal_yaw / lc["scale_measured_over_true"]
+        return internal_yaw
+
+    def _out(self, internal_yaw: float | None) -> float | None:
+        return None if internal_yaw is None else self._output_yaw(internal_yaw)
 
     # ---------------------------------------------------------------- helpers
     def _cyl_maps(self, w: int, h: int):
@@ -147,7 +168,13 @@ class StepwiseRotationEstimator(RotationEstimator):
                         off_axis_deg=None, keyframe_id=self.kf.kf_id if self.kf else None, confidence=None,
                         rel_yaw_rad=None)
             base.update(kw)
-            y = base.get("yaw_rad")
+            internal = base.get("yaw_rad")
+            base["yaw_raw_rad"] = internal
+            base["yaw_rad"] = y = self._out(internal)
+            if base.get("rel_yaw_rad") is not None and self._out(1.0) != 1.0:
+                base["rel_yaw_rad"] = self._out(base["rel_yaw_rad"])
+            if internal is not None and self.kf is not None and base.get("ref_rel_rad") is None:
+                base["ref_rel_rad"] = internal - self.kf.yaw
             base.setdefault("yaw_wrapped_rad", wrap_pi(y) if y is not None else None)
             base.update(motion="still" if still else "moving", motion_diff=diff, method=self._method)
             return OrientationResult(**base)
@@ -309,6 +336,9 @@ class StepwiseRotationEstimator(RotationEstimator):
         if best is None:
             return
         kf, fit, scale = best
+        kf.observations += 1  # the early keyframe was re-observed one true turn later
+        self.reobservations += 1
+        self.reobserved_kf_ids.add(kf.kf_id)
         self.loop_pairs.append({"frame_seq": frame_seq, "keyframe_seq": cur.frame_seq, "matched_frame_seq": kf.frame_seq,
                                 "yaw_deg": math.degrees(yaw), "matched_yaw_deg": math.degrees(kf.yaw),
                                 "residual_yaw_deg": math.degrees(fit.yaw), "inliers": fit.n_inliers, "scale": scale})
@@ -330,7 +360,17 @@ class StepwiseRotationEstimator(RotationEstimator):
             "overshoot_deg": total_meas / med - 360.0,
             "closure_error_deg": total_meas - total_meas / med,  # measured minus corrected (scale error)
             "note": "views one true turn apart matched; corrected yaw = measured / median scale",
+            "correction_applied": bool(self.sp.loop_correction),
         }
+        if self.sp.loop_correction:
+            self.loop_correction = {
+                "applied": True,
+                "frame_seq": frame_seq,
+                "scale_measured_over_true": med,
+                "error_deg": total_meas - total_meas / med,
+                "pairs": len(self.loop_pairs),
+                "method": "reported yaw = measured yaw / median loop scale (views one true turn apart)",
+            }
 
     def step_summary(self) -> dict:
         d = [x for x in self.step_deltas_deg if abs(x) >= 5.0]

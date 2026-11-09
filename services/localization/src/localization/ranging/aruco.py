@@ -90,6 +90,9 @@ class ArucoRanger:
         return out
 
 
+REVISIT_GAP_FRAMES = 16  # ~2 s at 8 fps
+
+
 @dataclass
 class LandmarkTrack:
     landmark_id: str
@@ -98,6 +101,7 @@ class LandmarkTrack:
     distances: list[float] = field(default_factory=list)
     confidences: list[float] = field(default_factory=list)
     last_seen_seq: int = 0
+    visits: int = 0  # separate sightings (gap > REVISIT_GAP_FRAMES): >= 2 means re-observed later
     ground_truth_distance_m: float | None = None  # entered by the operator (tape measure)
 
     def add(self, obs: MarkerObservation, seq: int) -> None:
@@ -106,6 +110,8 @@ class LandmarkTrack:
         if obs.distance_m is not None:
             self.distances.append(obs.distance_m)
         self.confidences.append(obs.confidence)
+        if self.visits == 0 or seq - self.last_seen_seq > REVISIT_GAP_FRAMES:
+            self.visits += 1
         self.last_seen_seq = seq
 
     def summary(self) -> dict:
@@ -119,6 +125,11 @@ class LandmarkTrack:
             "landmark_id": self.landmark_id,
             "marker_id": self.marker_id,
             "observations": len(self.confidences),
+            "visits": self.visits,
+            # spread of the bearing over all sightings: large when the yaw drifted between visits (or two
+            # physical markers share an id - ids are assumed unique)
+            "bearing_spread_deg": (math.degrees(float(np.ptp(np.unwrap(self.bearings))))
+                                   if len(self.bearings) > 1 else None),
             "bearing_rad": b,
             "bearing_deg": math.degrees(b) if b is not None else None,
             "distance_m": d,
