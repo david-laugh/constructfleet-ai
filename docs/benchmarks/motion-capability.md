@@ -5,7 +5,7 @@
 | 담당 모듈 | `services/robot-gateway`, `firmware/mechdog` |
 | 주관 | Member 01 |
 | 기록 스키마 | [`metrics/motion-metrics.v1`](../../contracts/schemas/metrics/motion-metrics.v1.schema.json), [`robot-command.v1`](../../contracts/schemas/robot-command.v1.schema.json), [`command-result.v1`](../../contracts/schemas/command-result.v1.schema.json) |
-| 상태 | Step 7 규격 · Step 8 직진/후진 · Step 9 회전 측정 완료 (2026-11-09) |
+| 상태 | Step 7 규격 · Step 8 직진/후진 · Step 9 회전 · Step 10 반응 지연(로봇 내부) 측정 완료 (2026-11-09) |
 
 ## 1. 검증 목적
 
@@ -95,6 +95,16 @@
 - 전진 옆 밀림은 출발 자세 보정(두 뒷발을 선에 나란히 맞춰 몸이 오른쪽 2.8° 틀어짐) 후 값.
 - 배터리: 전진 7.1–7.5 V, 후진 7.7–8.1 V, 회전 8.0–8.5 V.
 - 보정표: [`firmware/mechdog/config/calibration.json`](../../firmware/mechdog/config/calibration.json)
+
+### 반응 지연 (Step 10, 로봇 내부, 2026-11-09)
+
+| 항목 | 값 | 비고 |
+|---|---|---|
+| `move()` 호출 반환 | 0–1 ms | 비차단 |
+| 출발 지연 (명령 → 움직임 시작) | 약 80 ms (76–118) | step 50 / 100 동일, IMU 10 ms 간격 판정 |
+| 정지 반응 (정지 명령 → 기본 자세 복귀 동작) | 0–50 ms | 순간 흔들림 약 250 °/s |
+| 정지 후 안정 | 약 0.5 s (0.36–0.56) | 이후 yaw 읽기·다음 명령 권장 |
+| PC 경유 지연 | 미측정 | Step 11 이후 |
 
 ### 로봇 규격 (Step 7, 기본 서기 자세 `set_default_pose()`)
 
