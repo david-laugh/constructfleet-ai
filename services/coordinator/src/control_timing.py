@@ -1,0 +1,410 @@
+"""P0-3 인식-판단-제어 주기: PC 측 MQTT 명령 송신·왕복 시간 측정 CLI (v0.1).
+
+로봇(firmware/mechdog/control_timing/mqtt_robot.py)에 RobotCommand(v1)를 보내고,
+CommandResult(v1)의 accepted(=ack), completed 등 최종 상태(=done)가 돌아오는 시간을 PC 시계로 잰다.
+로봇과 PC 시계는 맞지 않으므로 지연은 모두 PC 기준 왕복 시간이다.
+
+서브커맨드:
+  send ACTION [VALUE]     명령 하나 (forward/backward VALUE=cm, left/right VALUE=deg, stop)
+  ping                    명령을 N번 보내며 ack 왕복 시간 측정 (하나씩, 응답 받고 다음)
+  interval                정해진 간격으로 연속 전송 (응답 안 기다림) → 누락·지연·중첩 기록
+  estop                   all/emergency-stop 발행 (모든 로봇 즉시 정지)
+
+실행 중에는 1초마다 all/heartbeat 를 자동 발행한다 (로봇은 2초간 없으면 스스로 정지).
+결과 CSV: <repo>/data/control_timing/<날짜>/<서브커맨드>-<시각>.csv  (data/ 는 Git 제외)
+
+예:
+  python control_timing.py send forward 10
+  python control_timing.py ping -n 20
+  python control_timing.py interval --intervals 0.5 1 2 -n 10
+  python control_timing.py ping -n 50 --action left --value 10 --host 192.168.0.10
+  (공통 옵션 --host, --robot 등은 서브커맨드 뒤에 쓴다)
+
+필요 패키지: paho-mqtt (2.x)
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import statistics
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+try:
+    import paho.mqtt.client as mqtt
+except ImportError:  # pragma: no cover
+    sys.exit("paho-mqtt 가 필요합니다:  pip install paho-mqtt")
+
+VERSION = "0.1"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ACTIONS = ("forward", "backward", "left", "right", "stop")
+DEFAULT_VALUE = {"forward": 10.0, "backward": 10.0, "left": 30.0, "right": 30.0, "stop": None}
+FINAL = {"completed", "failed", "cancelled", "superseded", "rejected", "expired"}
+ACK = {"accepted", "rejected"}
+
+CSV_FIELDS = [
+    "pc_time", "robot_id", "mode", "interval_s", "action", "value", "command_id", "sequence",
+    "sent_at", "ack_at", "done_at", "ack_rtt_ms", "done_ms", "ack_status", "final_status",
+    "ack_missing", "done_missing", "extra_results", "error_code", "error_message", "robot_timestamp",
+]
+
+
+def utc_iso(dt: datetime | None = None) -> str:
+    dt = dt or datetime.now(timezone.utc)
+    return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+@dataclass
+class Record:
+    command_id: str
+    sequence: int
+    action: str
+    value: float | None
+    mode: str
+    interval_s: float | None
+    sent_perf: float = 0.0
+    sent_wall: datetime | None = None
+    ack_perf: float | None = None
+    done_perf: float | None = None
+    ack_status: str = ""
+    final_status: str = ""
+    error_code: str = ""
+    error_message: str = ""
+    robot_timestamp: str = ""
+    extra_results: int = 0          # 최종 상태 뒤에 또 온 응답 수 (중복 검출)
+    acked: threading.Event = field(default_factory=threading.Event)
+    done: threading.Event = field(default_factory=threading.Event)
+
+    def wall_at(self, perf: float | None) -> str:
+        if perf is None or self.sent_wall is None:
+            return ""
+        return utc_iso(self.sent_wall + timedelta(seconds=perf - self.sent_perf))
+
+    def ms(self, perf: float | None) -> str:
+        return "" if perf is None else f"{(perf - self.sent_perf) * 1000:.1f}"
+
+    def row(self, robot_id: str) -> dict:
+        return {
+            "pc_time": utc_iso(self.sent_wall), "robot_id": robot_id, "mode": self.mode,
+            "interval_s": "" if self.interval_s is None else self.interval_s,
+            "action": self.action, "value": "" if self.value is None else self.value,
+            "command_id": self.command_id, "sequence": self.sequence,
+            "sent_at": utc_iso(self.sent_wall), "ack_at": self.wall_at(self.ack_perf),
+            "done_at": self.wall_at(self.done_perf),
+            "ack_rtt_ms": self.ms(self.ack_perf), "done_ms": self.ms(self.done_perf),
+            "ack_status": self.ack_status, "final_status": self.final_status,
+            "ack_missing": int(self.ack_perf is None), "done_missing": int(self.done_perf is None),
+            "extra_results": self.extra_results,
+            "error_code": self.error_code, "error_message": self.error_message,
+            "robot_timestamp": self.robot_timestamp,
+        }
+
+
+class Session:
+    """브로커 연결, 하트비트, 명령 송신, 결과 수신."""
+
+    def __init__(self, a: argparse.Namespace):
+        self.a = a
+        self.robot_id = a.robot
+        self.t_cmd = f"{a.prefix}/{a.robot}/command"
+        self.t_res = f"{a.prefix}/{a.robot}/command/result"
+        self.t_hb = f"{a.prefix}/all/heartbeat"
+        self.t_estop = f"{a.prefix}/all/emergency-stop"
+        self.pending: dict[str, Record] = {}
+        self.lock = threading.Lock()
+        self.unknown_results = 0
+        self.seq = int(time.time()) * 1000   # 실행마다 커지도록 (로봇이 이전 순번 이하를 거부함)
+        self.run_tag = datetime.now().strftime("%H%M%S")
+        self.n = 0
+        self._stop = threading.Event()
+        self._connected = threading.Event()
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                                  client_id=f"ct-pc-{a.robot}-{self.run_tag}")
+        self.client.on_connect = self._on_connect
+        self.client.on_message = self._on_message
+
+    # -- 연결 --
+    def __enter__(self):
+        try:
+            self.client.connect(self.a.host, self.a.port, keepalive=30)
+        except OSError as e:
+            sys.exit(f"브로커 {self.a.host}:{self.a.port} 에 연결 실패: {e}\n"
+                     f"  Mosquitto 가 실행 중인지, 주소·포트가 맞는지 확인하세요.")
+        self.client.loop_start()
+        if not self._connected.wait(5):
+            self.client.loop_stop()
+            sys.exit("브로커 연결 응답(CONNACK)이 5초 안에 오지 않았습니다.")
+        if not self.a.no_heartbeat:
+            threading.Thread(target=self._heartbeat, daemon=True).start()
+            time.sleep(0.3)  # 로봇이 첫 하트비트를 받은 뒤에 명령 (하트비트 전 move/turn 은 거부됨)
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        time.sleep(0.05)
+        self.client.loop_stop()
+        self.client.disconnect()
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        if reason_code.is_failure:
+            print(f"브로커 연결 거부: {reason_code}", file=sys.stderr)
+            return
+        client.subscribe(self.t_res, qos=1)
+        self._connected.set()
+
+    def _heartbeat(self):
+        k = 0
+        while not self._stop.is_set():
+            self.client.publish(self.t_hb, json.dumps({"timestamp": utc_iso(), "seq": k}), qos=0)
+            k += 1
+            self._stop.wait(1.0)
+
+    def _on_message(self, client, userdata, msg):
+        t = time.perf_counter()
+        try:
+            res = json.loads(msg.payload)
+        except ValueError:
+            return
+        status = res.get("status", "")
+        with self.lock:
+            r = self.pending.get(res.get("command_id"))
+            if r is None:
+                self.unknown_results += 1
+                return
+            if r.done.is_set():
+                r.extra_results += 1
+                return
+            if status in ACK and r.ack_perf is None:
+                r.ack_perf, r.ack_status = t, status
+                r.acked.set()
+            if status in FINAL:
+                r.done_perf, r.final_status = t, status
+                err = res.get("error") or {}
+                r.error_code, r.error_message = err.get("code", ""), err.get("message", "")
+                r.robot_timestamp = res.get("timestamp", "")
+                r.done.set()
+
+    # -- 명령 --
+    def command(self, action: str, value: float | None) -> dict:
+        self.seq += 1
+        self.n += 1
+        if action in ("forward", "backward"):
+            d = (value or 0) / 100.0
+            body = ("move", {"distance_m": d if action == "forward" else -d})
+        elif action in ("left", "right"):
+            r = math.radians(value or 0)
+            body = ("turn", {"angle_rad": r if action == "left" else -r})
+        else:
+            body = ("stop", {})
+        return {
+            "schema_version": "robot-command.v1",
+            "command_id": f"cmd-{self.robot_id}-{self.run_tag}-{self.n:05d}",
+            "robot_id": self.robot_id,
+            "action": body[0],
+            "parameters": body[1],
+            "timestamp": utc_iso(),
+            "ttl_ms": self.a.ttl_ms,
+            "trace_id": None,
+            "sequence": self.seq,
+            "replace_active": True,
+        }
+
+    def send(self, action: str, value: float | None, mode: str, interval_s=None) -> Record:
+        cmd = self.command(action, value)
+        r = Record(cmd["command_id"], cmd["sequence"], action, value, mode, interval_s)
+        payload = json.dumps(cmd)
+        with self.lock:
+            self.pending[r.command_id] = r
+            r.sent_wall = datetime.now(timezone.utc)
+            r.sent_perf = time.perf_counter()
+        self.client.publish(self.t_cmd, payload, qos=self.a.qos)
+        return r
+
+    def estop(self):
+        self.client.publish(self.t_estop, json.dumps({"timestamp": utc_iso()}), qos=1).wait_for_publish(2)
+
+
+# ---- 출력 -----------------------------------------------------------------------
+def csv_path(a: argparse.Namespace, mode: str) -> Path:
+    if a.out:
+        return Path(a.out)
+    now = datetime.now()
+    return REPO_ROOT / "data" / "control_timing" / now.strftime("%Y-%m-%d") / f"{mode}-{now:%H%M%S}.csv"
+
+
+def write_csv(path: Path, rows: list[dict]):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+    print(f"CSV 저장: {path}  ({len(rows)}행)")
+
+
+def pct(xs: list[float], p: float) -> float:
+    xs = sorted(xs)
+    k = (len(xs) - 1) * p / 100
+    lo, hi = math.floor(k), math.ceil(k)
+    return xs[lo] + (xs[hi] - xs[lo]) * (k - lo)
+
+
+def summarize(label: str, recs: list[Record]):
+    ack = [(r.ack_perf - r.sent_perf) * 1000 for r in recs if r.ack_perf is not None]
+    done = [(r.done_perf - r.sent_perf) * 1000 for r in recs if r.done_perf is not None]
+    n = len(recs)
+    statuses: dict[str, int] = {}
+    for r in recs:
+        statuses[r.final_status or "(없음)"] = statuses.get(r.final_status or "(없음)", 0) + 1
+    print(f"[{label}] 보냄 {n}, ack 누락 {n - len(ack)}, done 누락 {n - len(done)}, "
+          f"최종 상태 {statuses}")
+    for name, xs in (("ack 왕복", ack), ("done", done)):
+        if xs:
+            print(f"    {name} ms: 평균 {statistics.mean(xs):.1f}, p50 {pct(xs, 50):.1f}, "
+                  f"p95 {pct(xs, 95):.1f}, 최소 {min(xs):.1f}, 최대 {max(xs):.1f}")
+    dup = sum(r.extra_results for r in recs)
+    if dup:
+        print(f"    최종 상태 뒤 추가 응답(중복 의심) {dup}건")
+
+
+# ---- 서브커맨드 -------------------------------------------------------------------
+def resolve_value(action: str, value: float | None) -> float | None:
+    if action == "stop":
+        return None
+    return DEFAULT_VALUE[action] if value is None else value
+
+
+def cmd_send(a) -> int:
+    value = resolve_value(a.action, a.value)
+    with Session(a) as s:
+        r = s.send(a.action, value, "send")
+        print(f"보냄 {r.command_id} ({a.action} {'' if value is None else value})")
+        if not r.acked.wait(a.ack_timeout):
+            print(f"ack 없음 ({a.ack_timeout}s)")
+        else:
+            print(f"ack: {r.ack_status}  {r.ms(r.ack_perf)} ms")
+        if r.ack_status != "rejected" and not r.done.wait(a.done_timeout):
+            print(f"done 없음 ({a.done_timeout}s)")
+        elif r.done.is_set():
+            err = f"  [{r.error_code}] {r.error_message}" if r.error_code else ""
+            print(f"done: {r.final_status}  {r.ms(r.done_perf)} ms{err}")
+    write_csv(csv_path(a, "send"), [r.row(a.robot)])
+    return 0 if r.final_status == "completed" else 1
+
+
+def cmd_ping(a) -> int:
+    value = resolve_value(a.action, a.value)
+    recs: list[Record] = []
+    with Session(a) as s:
+        for i in range(a.count):
+            r = s.send(a.action, value, "ping")
+            recs.append(r)
+            ok = r.acked.wait(a.ack_timeout)
+            if ok and not a.no_wait_done:
+                r.done.wait(a.done_timeout)
+            print(f"{i + 1:>4}/{a.count}  ack {r.ms(r.ack_perf) or '누락':>8} ms"
+                  f"  done {r.ms(r.done_perf) or '-':>8} ms  {r.final_status or r.ack_status}")
+            time.sleep(a.gap)
+        # 늦게 도착하는 응답까지 반영
+        time.sleep(min(a.done_timeout, 1.0))
+    summarize(f"ping {a.action}", recs)
+    write_csv(csv_path(a, "ping"), [r.row(a.robot) for r in recs])
+    return 0
+
+
+def cmd_interval(a) -> int:
+    value = resolve_value(a.action, a.value)
+    all_recs: list[Record] = []
+    groups: list[tuple[float, list[Record]]] = []
+    with Session(a) as s:
+        for iv in a.intervals:
+            recs: list[Record] = []
+            print(f"간격 {iv}s × {a.count}회 전송 ({a.action} {'' if value is None else value})")
+            t_next = time.perf_counter()
+            for _ in range(a.count):
+                recs.append(s.send(a.action, value, "interval", iv))
+                t_next += iv
+                time.sleep(max(0.0, t_next - time.perf_counter()))
+            # 마지막 명령의 응답을 기다린 뒤 다음 간격으로
+            deadline = time.perf_counter() + a.done_timeout
+            for r in recs:
+                r.done.wait(max(0.0, deadline - time.perf_counter()))
+            if a.action != "stop":
+                s.send("stop", None, "interval-stop", iv).done.wait(a.done_timeout)
+            time.sleep(a.pause)
+            groups.append((iv, recs))
+            all_recs += recs
+    for iv, recs in groups:
+        summarize(f"interval {iv}s", recs)
+    write_csv(csv_path(a, "interval"), [r.row(a.robot) for r in all_recs])
+    return 0
+
+
+def cmd_estop(a) -> int:
+    a.no_heartbeat = True
+    with Session(a) as s:
+        s.estop()
+    print(f"발행: {s.t_estop}")
+    return 0
+
+
+# ---- CLI -------------------------------------------------------------------------
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    g = common.add_argument_group("공통 옵션")
+    g.add_argument("--host", default="127.0.0.1", help="MQTT 브로커 주소 (기본 127.0.0.1)")
+    g.add_argument("--port", type=int, default=1883)
+    g.add_argument("--robot", default="mechdog-01", help="로봇 ID (기본 mechdog-01)")
+    g.add_argument("--prefix", default="dogistics/v1/robots", help="토픽 prefix")
+    g.add_argument("--qos", type=int, choices=(0, 1, 2), default=1, help="명령 QoS (기본 1)")
+    g.add_argument("--ttl-ms", type=int, default=1000, help="RobotCommand.ttl_ms (로봇은 아직 검사 안 함)")
+    g.add_argument("--ack-timeout", type=float, default=2.0, help="ack 대기 [s]")
+    g.add_argument("--done-timeout", type=float, default=15.0, help="done 대기 [s]")
+    g.add_argument("--out", help="CSV 경로 (기본 data/control_timing/<날짜>/...)")
+    g.add_argument("--no-heartbeat", action="store_true", help="하트비트를 보내지 않음 (정지 시험용)")
+
+    # 공통 옵션은 서브커맨드 뒤에 쓴다 (상위 파서에도 붙이면 서브파서 기본값이 덮어씀)
+    ap = argparse.ArgumentParser(prog="control_timing", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="sub", required=True)
+
+    p = sub.add_parser("send", parents=[common], help="명령 하나 보내기")
+    p.add_argument("action", choices=ACTIONS)
+    p.add_argument("value", nargs="?", type=float, help="forward/backward: cm (기본 10), left/right: deg (기본 30)")
+    p.set_defaults(fn=cmd_send)
+
+    p = sub.add_parser("ping", parents=[common], help="N번 보내고 ack 왕복 시간 측정")
+    p.add_argument("-n", "--count", type=int, default=20)
+    p.add_argument("--action", choices=ACTIONS, default="stop", help="보낼 명령 (기본 stop: 로봇이 안 움직임)")
+    p.add_argument("--value", type=float)
+    p.add_argument("--gap", type=float, default=0.2, help="응답 후 다음 전송까지 쉬는 시간 [s]")
+    p.add_argument("--no-wait-done", action="store_true",
+                   help="done 을 기다리지 않고 ack 만 받으면 다음 전송 (기본: done 까지 기다림)")
+    p.set_defaults(fn=cmd_ping)
+
+    p = sub.add_parser("interval", parents=[common], help="정해진 간격으로 연속 전송")
+    p.add_argument("--intervals", type=float, nargs="+", default=[0.5, 1.0, 2.0])
+    p.add_argument("-n", "--count", type=int, default=10, help="간격마다 보낼 횟수")
+    p.add_argument("--action", choices=ACTIONS, default="stop")
+    p.add_argument("--value", type=float)
+    p.add_argument("--pause", type=float, default=1.0, help="간격 사이 쉬는 시간 [s]")
+    p.set_defaults(fn=cmd_interval)
+
+    p = sub.add_parser("estop", parents=[common], help="all/emergency-stop 발행")
+    p.set_defaults(fn=cmd_estop)
+    return ap
+
+
+def main(argv=None) -> int:
+    a = build_parser().parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
