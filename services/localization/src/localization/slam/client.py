@@ -88,9 +88,16 @@ class SlamEngineClient:
 
     # ------------------------------------------------------------------ api
     def hello(self, config_yaml: str, name: str, snapshot_every: int = 15, annotated_every: int = 1,
-              loop_detector: bool = True, timeout: float = 60.0) -> dict:
-        body = json.dumps({"config_yaml": config_yaml, "name": name, "snapshot_every": snapshot_every,
-                           "annotated_every": annotated_every, "loop_detector": loop_detector}).encode()
+              loop_detector: bool = True, timeout: float = 60.0, map_in: str | None = None,
+              map_out: str | None = None, mapping: bool = True) -> dict:
+        """map_in / map_out: engine-side paths under /maps (stella_vslam map database); mapping False = localise only."""
+        msg = {"config_yaml": config_yaml, "name": name, "snapshot_every": snapshot_every,
+               "annotated_every": annotated_every, "loop_detector": loop_detector, "mapping": mapping}
+        if map_in:
+            msg["map_in"] = map_in
+        if map_out:
+            msg["map_out"] = map_out
+        body = json.dumps(msg).encode()
         self._send(b"H", body)
         self._wait(lambda: self._ready is not None, timeout, "engine ready (vocabulary load)")
         return self._ready  # type: ignore[return-value]

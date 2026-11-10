@@ -39,6 +39,10 @@ class RunOptions:
     config_overrides: dict | None = None  # {"Section.key": value} for stella_vslam (experiments)
     calibration_file: str | None = None  # explicit CameraCalibration file (MechDog); default: settings' file
     label: str | None = None  # free experiment label stored in run.json (e.g. "B/calibrated/default")
+    map_in: str | None = None  # file name in data/slam_maps (engine: /maps/<name>) to load -> relocalisation mode
+    map_out: str | None = None  # file name in data/slam_maps to save the final map to
+    mapping: bool = True  # False: localisation only (the loaded map is not extended)
+    start_frame: int = 1  # recordings: skip frames before this seq (frame numbers and timestamps are kept)
 
 
 class Rate:
@@ -116,12 +120,19 @@ class SlamRun:
         self.settings = settings
         self.engine_address = engine_address
         self.opts = opts
-        self.run_id = "slam-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + _safe(opts.source)[:40]
+        self.run_id = "slam-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + _safe(opts.source)[:72]
         self.out_dir = Path(settings.outputs_dir) / "slam" / self.run_id
+        # reserve the directory atomically: several processes may start runs of the same source in the same second
+        # (parallel experiment batches). A check-then-create race made two runs share one directory (README §16).
+        self.out_dir.parent.mkdir(parents=True, exist_ok=True)
         n = 2
-        while self.out_dir.exists():  # two runs started within the same second (experiment batches)
-            self.out_dir = Path(settings.outputs_dir) / "slam" / f"{self.run_id}-{n}"
-            n += 1
+        while True:
+            try:
+                self.out_dir.mkdir()
+                break
+            except FileExistsError:
+                self.out_dir = Path(settings.outputs_dir) / "slam" / f"{self.run_id}-{n}"
+                n += 1
         self.run_id = self.out_dir.name
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -157,6 +168,8 @@ class SlamRun:
         self.summary: dict | None = None
         self._frames_fh = None
         self._events_fh = None
+        self._maphist_fh = None
+        self.loaded_map_meta: dict | None = None  # sidecar of a loaded map (who built it, was it a valid map)
 
     # ------------------------------------------------------------------ engine messages (reader thread)
     def _on_message(self, msg: dict) -> None:
@@ -173,6 +186,12 @@ class SlamRun:
                 if self._events_fh:
                     self._events_fh.write(json.dumps(ev) + "\n")
             elif t == "map":
+                if self._maphist_fh:
+                    g = map_geometry(msg)
+                    self._maphist_fh.write(json.dumps({
+                        "seq": msg.get("seq"), "epoch": self.map_epoch, "final": bool(msg.get("final")),
+                        "n_kf": len(msg.get("keyframes") or []), "n_lm": (msg.get("landmarks") or {}).get("count", 0),
+                        "geometry": g}) + "\n")
                 self.map_snapshot = msg
                 self.map_version += 1
                 self.geometry = map_geometry(msg)
@@ -235,6 +254,8 @@ class SlamRun:
             info = frames.recording_source_info(root)
             intr = self._mechdog_intrinsics(info.image_size or (320, 240), info.nominal_fps or 8.0)
             it = frames.iter_recording(root)
+            if self.opts.start_frame > 1:
+                it = (f for f in it if f.seq >= self.opts.start_frame)
         elif spec == frames.LIVE:
             info = frames.SourceInfo(spec=spec, kind="mechdog_live", path=self.settings.camera_url,
                                      timestamp_source="PC receive time (monotonic) of this process",
@@ -277,7 +298,7 @@ class SlamRun:
                 self._save()
             except Exception:
                 traceback.print_exc()
-            for fh in (self._frames_fh, self._events_fh):
+            for fh in (self._frames_fh, self._events_fh, self._maphist_fh):
                 if fh:
                     fh.close()
 
@@ -288,6 +309,11 @@ class SlamRun:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._frames_fh = (self.out_dir / "frames.jsonl").open("w", encoding="utf-8")
         self._events_fh = (self.out_dir / "events.jsonl").open("w", encoding="utf-8")
+        self._maphist_fh = (self.out_dir / "map_history.jsonl").open("w", encoding="utf-8")
+        if self.opts.map_in:
+            from localization.slam.validity import read_map_sidecar
+
+            self.loaded_map_meta = read_map_sidecar(Path(self.settings.data_dir) / "slam_maps" / self.opts.map_in)
         cfg_yaml = configs.build_config_yaml(intr, self.opts.config_overrides)
         (self.out_dir / "engine_config.yaml").write_text(cfg_yaml, encoding="utf-8")
 
@@ -295,7 +321,9 @@ class SlamRun:
         try:
             self.engine_ready = client.hello(cfg_yaml, self.run_id, snapshot_every=self.opts.snapshot_every,
                                              annotated_every=self.opts.annotated_every,
-                                             loop_detector=self.opts.loop_detector)
+                                             loop_detector=self.opts.loop_detector,
+                                             map_in=_engine_map_path(self.opts.map_in),
+                                             map_out=_engine_map_path(self.opts.map_out), mapping=self.opts.mapping)
             self.status = "running"
             if self.live is not None:
                 self.live.start()
@@ -370,6 +398,7 @@ class SlamRun:
                                     counters.get("map_resets", 0), lf.get("num_keyframes") or 0,
                                     lf.get("num_landmarks") or 0, self.geometry) if lf else None,
                 "map_geometry": self.geometry,
+                "map_validity": _validity_now(lf, self.geometry, self.loaded_map_meta, self.map_epoch),
                 "out_dir": str(self.out_dir),
             }
         return d
@@ -409,6 +438,9 @@ class SlamRun:
             **st,
             "format": "dogistics-slam-run.v1",
             "label": self.opts.label,
+            "start_frame": self.opts.start_frame,
+            "map_reuse": {"map_in": self.opts.map_in, "map_out": self.opts.map_out, "mapping": self.opts.mapping,
+                          "engine_ready": self.engine_ready} if (self.opts.map_in or self.opts.map_out) else None,
             "config_overrides": self.opts.config_overrides,
             "started_utc": utc_iso(self.started_wall),
             "ended_utc": utc_iso(self.ended_wall),
@@ -421,6 +453,28 @@ class SlamRun:
                                      "keyframe_trajectory_final.txt holds the optimised keyframe poses of the final map",
         }
         write_json(self.out_dir / "run.json", self.summary)
+        if self.opts.map_out and (self.done_msg or {}).get("map_saved"):
+            from localization.slam.validity import write_map_sidecar
+
+            write_map_sidecar(Path(self.settings.data_dir) / "slam_maps" / self.opts.map_out, self.summary)
+
+
+def _validity_now(last_frame: dict | None, geometry: dict | None, loaded: dict | None, epoch: int) -> dict:
+    """Own map validity, separate from the engine's tracking state (README §18)."""
+    from localization.slam.validity import frame_validity
+
+    st = (last_frame or {}).get("state")
+    v, why = frame_validity(st, geometry, (last_frame or {}).get("num_keyframes"), loaded_valid=(loaded or {}).get("valid") if epoch == 0 else None)
+    return {"state": v, "reason": why, "engine_state": st}
+
+
+def _engine_map_path(name: str | None) -> str | None:
+    """Map files live in data/slam_maps on the host, mounted at /maps in the engine container."""
+    if not name:
+        return None
+    if "/" in name or "\\" in name or ".." in name:
+        raise ValueError("map name must be a plain file name in data/slam_maps")
+    return f"/maps/{name}"
 
 
 def _safe(s: str) -> str:

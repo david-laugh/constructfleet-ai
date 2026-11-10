@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:localization:range-observation:v1",
+  "title": "RangeObservation v1 (localization-local draft)",
+  "description": "One distance reading of a robot range sensor (ultrasonic). Local to the localization service until agreed in the shared contracts/. A reading is the nearest echo inside a cone, not a ray. Producer: robot log adapter. Consumer: spatial/ranges.py (occupancy grid).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "robot_id", "sensor_id", "t_s", "range_m", "valid", "range_sigma_m", "beam_half_angle_deg"],
+  "properties": {
+    "schema_version": { "const": "range-observation.v1" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+    "sensor_id": { "type": "string", "description": "e.g. ultrasonic_front. Mounting pose in the body frame comes from the extrinsics, not from this message" },
+    "t_s": { "type": ["number", "null"], "description": "[s] on the clock used to pair with poses (PC monotonic or run time). null = paired upstream (e.g. robot scan still-frame matching)" },
+    "range_m": { "type": ["number", "null"], "minimum": 0, "description": "[m]. null when there was no reading" },
+    "valid": { "type": "boolean" },
+    "invalid_reason": { "type": ["string", "null"], "description": "no_echo | out_of_range | ... ; null when valid" },
+    "range_sigma_m": { "type": "number", "minimum": 0, "description": "1 sigma distance uncertainty [m]" },
+    "beam_half_angle_deg": { "type": "number", "exclusiveMinimum": 0, "maximum": 90, "description": "half width of the sensing cone" },
+    "min_range_m": { "type": "number", "minimum": 0 },
+    "max_range_m": { "type": "number", "exclusiveMinimum": 0 },
+    "source": { "type": "string" }
+  }
+}

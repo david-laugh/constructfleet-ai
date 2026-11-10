@@ -129,7 +129,7 @@ def test_config_uses_measured_small_image_defaults_and_overrides():
     cfg = json.loads(configs.build_config_yaml(intr, {"Preprocessing.min_size": 150, "Initializer.num_ransac_iterations": 200}))
     assert cfg["Camera"]["cols"] == 320 and cfg["Camera"]["setup"] == "monocular" and cfg["Camera"]["color_order"] == "BGR"
     assert cfg["Preprocessing"] == {"min_size": 150}  # no keys that stella_vslam ignores
-    assert cfg["Feature"]["ini_fast_threshold"] == 12
+    assert cfg["Feature"]["ini_fast_threshold"] == 7  # profile qvga_v2 (README §17)
     assert cfg["Initializer"]["num_ransac_iterations"] == 200
     with pytest.raises(ValueError):
         configs.build_config_yaml(intr, {"no_section": 1})

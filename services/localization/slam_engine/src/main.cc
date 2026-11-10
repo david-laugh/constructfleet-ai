@@ -4,7 +4,10 @@
 //
 // Client -> server  : frames  [u32 big-endian length L][u8 type][L-1 bytes payload]
 //   'H' hello     JSON {"config_yaml": str, "name": str, "snapshot_every": int, "annotated_every": int,
-//                       "loop_detector": bool}
+//                       "loop_detector": bool, "map_in": "/maps/..", "map_out": "/maps/..", "mapping": bool}
+//                 map_in : load a stella_vslam map database and start in relocalisation mode (startup(false))
+//                 map_out: save the map database after shutdown (reported in "done": map_saved)
+//                 mapping: false = localisation only (disable_mapping_module)
 //   'F' frame     [f64 little-endian timestamp_s][u32 little-endian seq][JPEG bytes]
 //   'S' snapshot  (empty) -> send a map snapshot now
 //   'E' end       (empty) -> wait for loop BA, final snapshot, shutdown, "done"
@@ -184,6 +187,7 @@ struct Session {
     int map_resets = 0;
     int relocalizations = 0;
     int loop_closures = 0;
+    std::string map_out;
 
     void event(const std::string& kind, const std::string& extra = "") {
         std::string s = "{\"type\":\"event\",\"kind\":\"" + kind + "\",\"seq\":" + std::to_string(last_seq);
@@ -407,11 +411,55 @@ void serve_session(int fd, const std::string& vocab_path) {
                 sess->snapshot_every = hello["snapshot_every"].as<int>(15);
                 sess->annotated_every = hello["annotated_every"].as<int>(0);
                 sess->slam.reset(new stella_vslam::system(cfg, vocab_path));
-                sess->slam->startup();
+                // optional map reuse (stella_vslam map database, msgpack). Paths are confined to /maps.
+                const std::string map_in = hello["map_in"].as<std::string>("");
+                const std::string map_out = hello["map_out"].as<std::string>("");
+                const bool mapping = hello["mapping"].as<bool>(true);
+                auto safe_path = [](const std::string& p) {
+                    return p.rfind("/maps/", 0) == 0 && p.find("..") == std::string::npos;
+                };
+                if ((!map_in.empty() && !safe_path(map_in)) || (!map_out.empty() && !safe_path(map_out))) {
+                    throw std::runtime_error("map paths must be under /maps/");
+                }
+                bool map_loaded = false;
+                if (!map_in.empty()) {
+                    if (!sess->slam->load_map_database(map_in)) {
+                        throw std::runtime_error("load_map_database failed: " + map_in);
+                    }
+                    map_loaded = true;
+                    // a loaded map starts in relocalisation mode (tracker state Lost), not with initialisation
+                    sess->slam->startup(false);
+                    sess->prev_state = "Lost";
+                    // loop edges that already exist in the loaded map are not new loop closures
+                    std::vector<std::shared_ptr<stella_vslam::data::keyframe>> kfs0;
+                    sess->slam->get_map_publisher()->get_keyframes(kfs0);
+                    for (const auto& kf : kfs0) {
+                        if (!kf) continue;
+                        for (const auto& o : kf->graph_node_->get_loop_edges()) {
+                            if (!o) continue;
+                            auto key = std::minmax(kf->id_, o->id_);
+                            sess->loop_edges_seen.insert({key.first, key.second});
+                        }
+                    }
+                }
+                else {
+                    sess->slam->startup();
+                }
+                if (!mapping) {
+                    sess->slam->disable_mapping_module();
+                }
+                sess->map_out = map_out;
                 if (!hello["loop_detector"].as<bool>(true)) {
                     sess->slam->disable_loop_detector();
                 }
-                conn.send_line(std::string("{\"type\":\"ready\",\"engine\":\"stella_vslam\",\"loop_detector\":") + (sess->slam->loop_detector_is_enabled() ? "true" : "false") + "}");
+                std::vector<std::shared_ptr<stella_vslam::data::keyframe>> kfs1;
+                std::vector<std::shared_ptr<stella_vslam::data::landmark>> lms1;
+                std::set<std::shared_ptr<stella_vslam::data::landmark>> loc1;
+                const unsigned int nkf0 = sess->slam->get_map_publisher()->get_keyframes(kfs1);
+                const unsigned int nlm0 = sess->slam->get_map_publisher()->get_landmarks(lms1, loc1);
+                conn.send_line(std::string("{\"type\":\"ready\",\"engine\":\"stella_vslam\",\"loop_detector\":") + (sess->slam->loop_detector_is_enabled() ? "true" : "false")
+                               + ",\"map_loaded\":" + (map_loaded ? "true" : "false") + ",\"map_keyframes\":" + std::to_string(nkf0)
+                               + ",\"map_landmarks\":" + std::to_string(nlm0) + ",\"mapping\":" + (mapping ? "true" : "false") + "}");
             }
             catch (const std::exception& e) {
                 conn.send_line("{\"type\":\"error\",\"message\":\"" + json_escape(std::string("session start failed: ") + e.what()) + "\"}");
@@ -447,7 +495,12 @@ void serve_session(int fd, const std::string& vocab_path) {
         const bool ba_timeout = sess->slam->loop_BA_is_running();
         sess->send_snapshot(true);
         sess->slam->shutdown();
-        conn.send_line(std::string("{\"type\":\"done\",\"frames\":") + std::to_string(sess->frames) + ",\"loop_ba_timeout\":" + (ba_timeout ? "true" : "false") + "}");
+        bool map_saved = false;
+        if (!sess->map_out.empty()) {
+            map_saved = sess->slam->save_map_database(sess->map_out);
+        }
+        conn.send_line(std::string("{\"type\":\"done\",\"frames\":") + std::to_string(sess->frames) + ",\"loop_ba_timeout\":" + (ba_timeout ? "true" : "false")
+                       + ",\"map_out\":\"" + json_escape(sess->map_out) + "\",\"map_saved\":" + (map_saved ? "true" : "false") + "}");
         sess.reset();
     }
 }

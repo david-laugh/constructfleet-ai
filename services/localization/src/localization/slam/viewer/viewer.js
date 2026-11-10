@@ -48,8 +48,23 @@ async function showSavedRun(runId) {
   mapData = { snapshot: snap, trajectory: traj, trajectory_kind: "final keyframes", current_pose_wc: null };
   $("mapInfo").innerHTML = `저장된 실행 ${esc(runId)} — ${snap?.final ? "최종 지도" : "마지막 스냅샷"} ` +
     `(${d.run.outcome?.label ?? "N/A"}) <button class="secondary" id="backLive">실시간 보기</button>`;
-  $("backLive").onclick = () => { savedRun = null; lastMapVersion = -1; mapData = null; history.replaceState(null, "", "/slam/"); pollMap(); pollStatus(); };
+  $("backLive").onclick = () => showLive();
   fitView(); draw();
+  if (window.onRunSelected) window.onRunSelected(runId);
+}
+function showLive() {
+  savedRun = null; lastMapVersion = -1; mapData = null; history.replaceState(null, "", "/slam/");
+  $("mapInfo").textContent = "";
+  pollMap(); pollStatus();
+  if (window.onRunSelected) window.onRunSelected("live");
+}
+// a robot scan has range data but no SLAM map: the 3D view shows a notice, the 2D view the occupancy grid
+function showScan(scanId) {
+  savedRun = `scan:${scanId}`; mapData = null;
+  status = { tracking_state: "로봇 스캔 (SLAM 아님)", status: "saved scan", run_id: scanId, events_tail: [] };
+  renderStatus();
+  $("mapInfo").textContent = `로봇 스캔 ${scanId}: SLAM 지도 없음`;
+  draw();
 }
 
 $("btnStart").onclick = async () => {
@@ -70,10 +85,12 @@ function renderStatus() {
   const s = status || {};
   const st = s.tracking_state || "NotStarted";
   const big = $("stateBig"); big.textContent = st; big.className = `statebig st-${savedRun ? "NotStarted" : st}`;
+  // (saved run / scan: the big state shows the saved label, never a live colour)
   const oc = s.outcome;
   $("kvRun").innerHTML = kv([
     ["실행 상태", esc(s.status ?? "idle") + (s.run_id ? ` <span class="note">${esc(s.run_id)}</span>` : "")],
     ["판정", oc ? `<b class="outcome-${esc(oc.label)}">${esc(oc.label)}</b> <span class="note">${esc(oc.reason)}</span>` : "N/A"],
+    ["Map Validity (자체 판정)", s.map_validity ? `<b class="outcome-${s.map_validity.state === "valid" ? "OK" : s.map_validity.state === "unvalidated" ? "SUSPECT" : "FAILED"}">${esc({ valid: "유효", unvalidated: "미검증 (엔진만 Tracking)", not_tracking: "추적 안 됨" }[s.map_validity.state] || s.map_validity.state)}</b> <span class="note">${esc(s.map_validity.reason)} · 엔진 상태 ${esc(s.map_validity.engine_state)}</span>` : "N/A"],
     ["프레임 (보냄 / 마지막 seq)", `${fmt(s.frames_sent, 0)} / ${fmt(s.last_seq, 0)}`],
     ["상태별 프레임", esc(JSON.stringify(s.state_counts || {}))],
     ["첫 초기화 프레임", fmt(s.first_init_seq, 0)],
@@ -113,6 +130,7 @@ function renderStatus() {
     : `<div class="note">이벤트 없음</div>`;
 
   const lost = !savedRun && (st === "Lost");
+  if (window.onStatus) window.onStatus(s);
   $("lostBanner").classList.toggle("hidden", !lost);
   lastTrackedPose = s.current_pose_wc || s.last_tracked_pose_wc || null;
 
@@ -260,7 +278,8 @@ function draw() {
   }
   if (!snap) {
     ctx.fillStyle = "#8b95a3"; ctx.font = `${14 * dpr}px system-ui`;
-    ctx.fillText(status?.status && status.status !== "idle" ? `지도 없음 — ${status.tracking_state || ""} (초기화 전에는 Map Point 가 없다)` : "실행 중인 SLAM 없음", 16 * dpr, 40 * dpr);
+    ctx.fillText(String(savedRun || "").startsWith("scan:") ? "선택한 로봇 스캔에는 SLAM 지도가 없다 (초음파 Occupancy Grid 는 오른쪽 2D 지도)"
+      : status?.status && status.status !== "idle" ? `지도 없음 — ${status.tracking_state || ""} (초기화 전에는 Map Point 가 없다)` : "실행 중인 SLAM 없음", 16 * dpr, 72 * dpr);
     return;
   }
 
@@ -315,6 +334,8 @@ function draw() {
   const gaps = kfSorted.slice(1).map((k, i) => Math.hypot(...sub(center(k), center(kfSorted[i])))).filter((g) => g > 0).sort((a, b) => a - b);
   const ks = gaps.length ? Math.max(0.5 * gaps[Math.floor(gaps.length / 2)], scale * 0.02) : scale * 0.05;
   for (const k of snap.keyframes) drawFrustum(P, k.pose_wc, ks, "#4ea1ff", false, 1 * dpr);
+  // keyframe selected in the shared slider (same id in the 2D view)
+  if (window.selectedKfId != null && kById.has(window.selectedKfId)) drawFrustum(P, kById.get(window.selectedKfId).pose_wc, ks * 2.4, "#ffd23f", false, 2.6 * dpr);
 
   // current pose / last tracked pose
   if (!savedRun) {

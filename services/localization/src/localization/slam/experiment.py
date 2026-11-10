@@ -55,6 +55,7 @@ class Variant:
     hfov_deg: float | None = None  # assumed camera (mutually exclusive with calibration_file)
     calibration_file: str | None = None
     overrides: dict = field(default_factory=dict)
+    map_opts: dict = field(default_factory=dict)  # map_in / map_out / mapping (see RunOptions)
 
     @property
     def camera(self) -> str:
@@ -117,7 +118,7 @@ def run_one(settings, engine_address: str, source: str, v: Variant, speed: float
 
     run = SlamRun(settings, engine_address, RunOptions(
         source=source, speed=speed, max_frames=max_frames, hfov_deg=v.hfov_deg, calibration_file=v.calibration_file,
-        config_overrides=dict(v.overrides) or None, annotated_every=0, label=v.name))
+        config_overrides=dict(v.overrides) or None, annotated_every=0, label=v.name, snapshot_every=5, **v.map_opts))
     t0 = time.monotonic()
     run.start()
     run.join()

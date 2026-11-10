@@ -106,6 +106,10 @@ def make_router(settings) -> tuple[APIRouter, SlamManager]:
     def viewer_js():
         return FileResponse(VIEWER_DIR / "viewer.js", media_type="application/javascript")
 
+    @r.get("/slam/spatial.js")
+    def spatial_js():
+        return FileResponse(VIEWER_DIR / "spatial.js", media_type="application/javascript")
+
     @r.get("/api/slam/sources")
     def sources():
         return frames.list_sources(Path(settings.data_dir))

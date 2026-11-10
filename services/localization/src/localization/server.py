@@ -16,6 +16,7 @@ from localization.engine import Engine
 from localization.scan.robot_control import RobotControlUnavailable
 from localization.scan.state import ScanError
 from localization.slam.api import make_router as make_slam_router
+from localization.spatial.api import make_spatial_router
 
 DASHBOARD_DIR = Path(__file__).parent / "dashboard"
 
@@ -83,6 +84,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     slam_router, slam_mgr = make_slam_router(settings)
     app.state.slam = slam_mgr
     app.include_router(slam_router)
+    app.include_router(make_spatial_router(settings, slam_mgr))
 
     @app.get("/healthz")
     def healthz():

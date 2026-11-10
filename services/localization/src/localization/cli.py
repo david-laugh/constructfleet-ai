@@ -125,6 +125,25 @@ def cmd_record(args) -> int:
     from localization.engine import Engine
 
     s = _settings(args)
+    if args.preview_port:
+        # direct stream + local preview page (the camera serves only one client, README §18.4)
+        from localization.camera.preview import run_live
+
+        res = run_live(s, preview_port=args.preview_port, preview_s=args.preview_s, record_s=args.seconds,
+                       prefix=args.prefix, before_start=lambda: _countdown(args.countdown, args.beep),
+                       tick=lambda: _beep("tick", args.beep), reference=args.reference, reference_until=args.reference_until)
+        _beep("done", args.beep)
+        summary = res["recording"]
+        if not summary or not summary.get("frames"):
+            print("camera delivered no frames", file=sys.stderr)
+            return 1
+        if args.type:
+            from localization.slam.experiment import write_label
+
+            summary["experiment"] = write_label(s.recordings_dir / summary["name"], args.type, args.note or "", args.motion or "")
+        summary["preview_last"] = res["last_preview"]
+        print(json.dumps(summary, indent=2, default=str))
+        return 0
     eng = Engine(s)
     eng.start_live()
     t_wait = time.time() + 10
@@ -153,6 +172,15 @@ def cmd_record(args) -> int:
                                             args.motion or "")
     eng.shutdown()
     print(json.dumps(summary, indent=2))
+    return 0
+
+
+def cmd_preview(args) -> int:
+    from localization.camera.preview import run_live
+
+    s = _settings(args)
+    res = run_live(s, preview_port=args.port, preview_s=args.seconds, reference=args.reference, reference_until=args.reference_until)
+    print(json.dumps(res, indent=2, default=str))
     return 0
 
 
@@ -459,6 +487,12 @@ def _parse_variant(spec: str):
             v.hfov_deg = float(val)
         elif k == "calib":
             v.calibration_file = val
+        elif k in ("map_in", "map_out"):
+            v.map_opts[k] = val
+        elif k == "start":
+            v.map_opts["start_frame"] = int(val)
+        elif k == "mapping":
+            v.map_opts["mapping"] = val.lower() not in ("0", "false", "no")
         else:
             v.overrides.update(_parse_sets([part]) or {})
     return v
@@ -557,7 +591,19 @@ def main(argv=None) -> int:
     sp.add_argument("--type", choices=["A", "B", "C"], help="experiment type label written into the recording")
     sp.add_argument("--note")
     sp.add_argument("--motion")
+    sp.add_argument("--preview-port", type=int, default=8091, help="local preview page while recording (0 = old path, no preview)")
+    sp.add_argument("--preview-s", type=float, default=0.0, help="preview-only time before the countdown")
+    sp.add_argument("--reference", help="recording whose place the live view should match (shown in the preview)")
+    sp.add_argument("--reference-until", type=int, help="use only the reference frames up to this seq (e.g. its start view)")
     sp.set_defaults(fn=cmd_record)
+
+    sp = sub.add_parser("preview", help="LIVE camera preview page for the operator (no recording, read-only)")
+    sp.add_argument("--url")
+    sp.add_argument("--port", type=int, default=8091)
+    sp.add_argument("--seconds", type=float, default=600.0)
+    sp.add_argument("--reference", help="recording whose place the live view should match (e.g. the map pass)")
+    sp.add_argument("--reference-until", type=int, help="use only the reference frames up to this seq (e.g. its start view)")
+    sp.set_defaults(fn=cmd_preview)
 
     sp = sub.add_parser("analyze")
     sp.add_argument("recording")

@@ -25,6 +25,9 @@ services:
       - robot-lan  # only so that the 127.0.0.1 port below is reachable (backend is internal)
     ports:
       - "127.0.0.1:${LOC_SLAM_ENGINE_PORT:-7100}:7100"
+    volumes:
+      # stella_vslam map databases (map reuse: hello.map_in / map_out = /maps/<name>), README §17.3
+      - ./services/localization/data/slam_maps:/maps
 
   localization:
     environment:

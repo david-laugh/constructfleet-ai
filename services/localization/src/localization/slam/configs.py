@@ -65,6 +65,25 @@ def from_camera_model(model, fps: float) -> Intrinsics:
                       p1=float(d[2]), p2=float(d[3]), k3=float(d[4]), source=model.source, note=model.note)
 
 
+# Feature profiles for small (<= 320x240) images. qvga_v2 is the default since README §17:
+#   same-data comparison qvga_v1 vs qvga_v2, calibrated, real time:
+#     TUM fr1 QVGA OK 5/5 vs 3/3, TUM fr3 QVGA OK 4/4 vs 2/2, MechDog B OK 5/7 vs 5/5,
+#     MechDog C (walking) tracking median 18 % vs 55 %; engine 2.4-3.8 vs 4.0-6.1 ms/frame (input interval 130-140 ms).
+QVGA_V1 = {"Preprocessing.min_size": 200, "Feature.ini_fast_threshold": 12, "Feature.min_fast_threshold": 5}
+QVGA_V2 = {"Preprocessing.min_size": 120, "Feature.ini_fast_threshold": 7, "Feature.min_fast_threshold": 3}
+
+
+def feature_profile(cfg: dict) -> str | None:
+    """Name of the feature profile an effective engine config corresponds to (None = something else)."""
+    vals = {"Preprocessing.min_size": (cfg.get("Preprocessing") or {}).get("min_size"),
+            "Feature.ini_fast_threshold": (cfg.get("Feature") or {}).get("ini_fast_threshold"),
+            "Feature.min_fast_threshold": (cfg.get("Feature") or {}).get("min_fast_threshold")}
+    for name, prof in (("qvga_v1", QVGA_V1), ("qvga_v2", QVGA_V2)):
+        if vals == prof:
+            return name
+    return None
+
+
 def build_config_yaml(intr: Intrinsics, overrides: dict | None = None) -> str:
     """`overrides`: {"Section.key": value} applied last (recorded in the run's engine_config.yaml).
     Note: stella_vslam has no max-keypoint setting; keypoint density is controlled by Preprocessing.min_size."""
@@ -79,11 +98,12 @@ def build_config_yaml(intr: Intrinsics, overrides: dict | None = None) -> str:
             # the engine decodes with cv::imdecode -> BGR
             "color_order": "BGR",
         },
-        # 320x240: min_size 200 + lower FAST thresholds. Measured on the derived 320x240 / 7.5 fps TUM fr1_xyz copy:
-        # min_size 400 -> init failed or late (frame 43..never), 200 + FAST 12/5 -> init at frame 2-3 (README §14.4).
-        "Preprocessing": {"min_size": 200 if small else 800},
+        # 320x240: profile qvga_v2 (min_size 120, FAST 7/3), see QVGA_V2 above (README §17). History: min_size 400 ->
+        # init failed or late on the 320x240 TUM copy; qvga_v1 (200, FAST 12/5) -> README §14.4 / §15 / §16.
+        "Preprocessing": {"min_size": QVGA_V2["Preprocessing.min_size"] if small else 800},
         "Feature": {"name": "dogistics ORB", "scale_factor": 1.2, "num_levels": 6 if small else 8,
-                    "ini_fast_threshold": 12 if small else 20, "min_fast_threshold": 5 if small else 7},
+                    "ini_fast_threshold": QVGA_V2["Feature.ini_fast_threshold"] if small else 20,
+                    "min_fast_threshold": QVGA_V2["Feature.min_fast_threshold"] if small else 7},
         "Mapping": {"baseline_dist_thr_ratio": 0.02, "redundant_obs_ratio_thr": 0.9,
                     "num_covisibilities_for_landmark_generation": 20,
                     "num_covisibilities_for_landmark_fusion": 20},

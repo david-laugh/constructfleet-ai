@@ -6,9 +6,10 @@
 <title>SLAM Map Viewer</title>
 <link rel="stylesheet" href="/static/style.css">
 <style>
-  .slamgrid { display: grid; grid-template-columns: 320px minmax(0, 1fr) 340px; gap: 12px; padding: 12px 16px 24px; }
-  @media (max-width: 1200px) { .slamgrid { grid-template-columns: 1fr; } }
-  #map3d { width: 100%; height: 640px; background: #0b0e12; border-radius: 6px; display: block; cursor: grab; touch-action: none; }
+  .slamgrid { display: grid; grid-template-columns: 300px minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px 16px 0; }
+  .slamgrid2 { display: grid; grid-template-columns: 300px minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; padding: 12px 16px 24px; }
+  @media (max-width: 1300px) { .slamgrid, .slamgrid2 { grid-template-columns: 1fr; } }
+  #map3d, #map2d { width: 100%; height: 560px; background: #0b0e12; border-radius: 6px; display: block; cursor: grab; touch-action: none; }
   .mapwrap { position: relative; }
   .overlay { position: absolute; left: 12px; top: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
   .lostbanner { position: absolute; left: 50%; top: 44px; transform: translateX(-50%); padding: 10px 18px; border-radius: 8px;
@@ -33,6 +34,12 @@
   .outcome-OK { color: var(--ok); } .outcome-PARTIAL, .outcome-SUSPECT { color: var(--warn); } .outcome-FAILED { color: var(--bad); }
   select { width: 100%; }
   .kv td { overflow-wrap: anywhere; }
+  #map2d { cursor: grab; }
+  #timeline { width: 100%; height: 380px; background: #0b0e12; border-radius: 6px; display: block; }
+  .layerbox { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; margin-left: 4px; }
+  .pill.gen { background: #133d24; color: var(--ok); } .pill.not { background: #3d3113; color: var(--warn); }
+  .pill.proj { background: #1d2b3d; color: #8fc1ff; }
 </style>
 </head>
 <body>
@@ -60,8 +67,27 @@
         <button id="btnStart">SLAM 시작</button>
         <button id="btnStop" class="danger">정지</button>
       </div>
-      <div class="note">REPLAY 속도 0 = 엔진이 받을 수 있는 최대 속도. LIVE 는 최신 프레임만 처리하고 밀린 프레임은 버린다(드롭 수 표시).</div>
+      <div class="note">REPLAY 속도 1 = 실시간 (권장). 0 = 엔진이 받는 대로 최대 속도: 지도 작성이 못 따라가 정상 데이터도 Lost 될 수 있음 (README §15.2). LIVE 는 최신 프레임만 처리하고 밀린 프레임은 버린다(드롭 수 표시).</div>
       <div id="err" class="warnbox hidden"></div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <h2>지도 데이터 · 동기화</h2>
+      <div class="row"><label style="width:100%">표시 대상
+        <select id="dataSel"><option value="live">LIVE / 실행 중 (REPLAY 포함)</option></select></label></div>
+      <div class="row"><label style="width:100%">비교 실행 (2D 궤적 겹치기)
+        <select id="cmpSel"><option value="">없음</option></select></label></div>
+      <div class="row"><label style="width:100%">Keyframe 선택 <span id="kfLabel" class="note"></span>
+        <input type="range" id="kfSlider" min="0" max="0" value="0" style="width:100%"></label></div>
+      <div class="layerbox">
+        <label><input type="checkbox" id="lPoints" checked> Map Points</label>
+        <label><input type="checkbox" id="lOcc" checked> Occupancy Grid</label>
+        <label><input type="checkbox" id="lObs" checked> Sensor Observations</label>
+        <label><input type="checkbox" id="lCam" checked> Camera Trajectory</label>
+        <label><input type="checkbox" id="lRobot"> Robot Trajectory</label>
+        <label><input type="checkbox" id="lKf" checked> Keyframes</label>
+      </div>
+      <div class="note" id="syncNote"></div>
     </section>
 
     <section class="card" style="margin-top:12px">
@@ -103,13 +129,39 @@
         <div class="lostbanner hidden" id="lostBanner">TRACKING LOST<small>현재 포즈 없음 — 엔진이 마지막으로 추적한 포즈를 회색 점선으로 표시 (추정·보간 안 함)</small></div>
       </div>
     </section>
-    <section class="card" style="margin-top:12px">
-      <h2>저장된 실행 <small class="note">data/outputs/slam/</small></h2>
-      <table class="list"><thead><tr><th>run</th><th>source</th><th>status</th><th>outcome</th><th>KF / MP</th><th></th></tr></thead><tbody id="runs"></tbody></table>
-    </section>
   </div>
 
-  <!-- right: engine frame + events -->
+  <!-- right: 2D spatial map -->
+  <div>
+    <section class="card">
+      <h2>2D Spatial Map <small class="note" id="map2dInfo"></small></h2>
+      <div class="row">
+        <button class="secondary" id="v2Top">Top (X-Y)</button>
+        <button class="secondary" id="v2Side">Side (X-Z)</button>
+        <button class="secondary" id="v2Fit">전체 보기</button>
+        <span id="layerState"></span>
+      </div>
+      <div class="row legend">
+        <span><i class="sw" style="background:#9aa4b1"></i>Projected SLAM Points</span>
+        <span><i class="sw" style="background:#3ccf6e"></i>Camera Traj.</span>
+        <span><i class="sw" style="background:#38d0d0"></i>Robot Traj.</span>
+        <span><i class="sw" style="background:#4ea1ff"></i>Keyframe</span>
+        <span><i class="sw" style="background:#ffd23f"></i>선택 KF</span>
+        <span><i class="sw" style="background:#d07bff"></i>비교 실행</span>
+        <span><i class="sw" style="background:#e8edf3"></i>Free</span>
+        <span><i class="sw" style="background:#ff5a5a"></i>Occupied</span>
+        <span><i class="sw" style="background:#2a313b"></i>Unknown</span>
+      </div>
+      <div class="mapwrap">
+        <canvas id="map2d"></canvas>
+        <div class="overlay" id="axis2d"></div>
+      </div>
+      <div class="warnbox" id="scaleBox"></div>
+    </section>
+  </div>
+</div>
+
+<div class="slamgrid2">
   <div>
     <section class="card">
       <h2>엔진 프레임 <small class="note">stella_vslam frame_publisher</small></h2>
@@ -119,6 +171,21 @@
     <section class="card" style="margin-top:12px">
       <h2>이벤트 <small class="note">Lost / Relocalization / Loop Closure / Map reset</small></h2>
       <div class="events" id="events"></div>
+    </section>
+  </div>
+  <div>
+    <section class="card">
+      <h2>실행 분석 · 비교 <small class="note">선택 실행(A) vs 비교 실행(B): 상태 · 초기화/Lost/재위치/리셋 · Keyframe·Map Point 추이 · 처리 시간 vs 입력 간격 · 프레임 간 회전·이동</small></h2>
+      <canvas id="timeline"></canvas>
+      <div class="note" id="tlLegend"></div>
+      <table class="kv"><tbody id="tlInfo"></tbody></table>
+      <table class="kv"><tbody id="kvAnalysis"></tbody></table>
+    </section>
+  </div>
+  <div>
+    <section class="card">
+      <h2>저장된 실행 <small class="note">data/outputs/slam/</small></h2>
+      <table class="list"><thead><tr><th>run</th><th>source</th><th>status</th><th>outcome</th><th>KF / MP</th><th></th></tr></thead><tbody id="runs"></tbody></table>
     </section>
     <section class="card" style="margin-top:12px">
       <h2>판정 규칙</h2>
@@ -130,5 +197,6 @@
   </div>
 </div>
 <script src="/slam/viewer.js"></script>
+<script src="/slam/spatial.js"></script>
 </body>
 </html>
