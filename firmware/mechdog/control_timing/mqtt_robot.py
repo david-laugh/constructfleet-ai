@@ -54,8 +54,16 @@ DEFAULTS = {
     "max_angle_deg": 180.0,
     "min_action_ms": 200,
     "max_action_ms": 10000,
+    # run_preset_action 로 실행할 수 있는 내장 동작 (P0-2 SDK 분석 목록 중 운반에 쓸 만한 것)
+    "presets": ["left_foot_kick", "right_foot_kick", "stand_four_legs"],
+    "preset_max_ms": 6000,      # action_is_over() 가 끝을 알려주지 않을 때의 상한
+    "preset_min_ms": 300,       # 시작 직후 action_is_over() 오판 방지
     # 정지 후 흔들림이 가라앉는 시간 (P0-2 Step 10: 약 0.5 s). 이 시간 뒤 completed 발행
     "settle_ms": 500,
+    # 회전: "imu" = 자이로 z 적분으로 목표 각도에서 정지, "time" = 보정표 속도로 시간 계산
+    "turn_mode": "imu",
+    "turn_lead_deg": 2.0,       # 정지 지연·관성으로 더 도는 만큼 먼저 정지 (P0-2 Member 01 값)
+    "gyro_bias_ms": 1000,       # 시작 시 정지 상태에서 자이로 영점 측정 시간
     "heartbeat_timeout_ms": 2000,
     "loop_sleep_ms": 5,
     "mqtt_keepalive_s": 30,
@@ -85,6 +93,35 @@ T_HB = "%s/all/heartbeat" % PREFIX
 T_ESTOP = "%s/all/emergency-stop" % PREFIX
 
 dog = MechDog()
+
+
+# ---- 자이로 (yaw) ---------------------------------------------------------------
+# P0-2 (Member 01) 확인: IMU = QMI8658, read_angle() 은 yaw 없음, read_gyro_data()[2] = z [deg/s], 좌회전 +.
+# MechDog() 가 이미 IMU 를 쓰므로 새 QMI8658() 대신 공유 객체 Hiwonder_IIC.MPU() 를 쓴다.
+imu = None
+gyro_bias = 0.0
+
+
+def gyro_z():
+    return imu.read_gyro_data()[2] - gyro_bias
+
+
+def gyro_init():
+    """정지 상태에서 영점(bias) 측정. 실패하면 회전은 시간 방식으로."""
+    global imu, gyro_bias
+    try:
+        import Hiwonder_IIC
+        imu = Hiwonder_IIC.MPU()
+        s, n, t0 = 0.0, 0, time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), t0) < CFG["gyro_bias_ms"]:
+            s += imu.read_gyro_data()[2]
+            n += 1
+            time.sleep_ms(10)
+        gyro_bias = s / n
+        print("gyro: bias %.3f deg/s (%d samples)" % (gyro_bias, n))
+    except Exception as e:
+        imu = None
+        print("gyro: unavailable (%s) -> turn_mode time" % e)
 
 
 def now():
@@ -197,6 +234,10 @@ class Active:
         self.run_ms = run_ms
         self.t0 = now()
         self.t_stop = None  # 정지 명령을 보낸 시각 (이후 settle 대기)
+        self.target_deg = None   # imu 회전: 목표 |각도|
+        self.yaw = 0.0           # imu 회전: 누적 yaw [deg]
+        self.yaw_at_stop = None
+        self.t_gyro = self.t0
 
 
 active = None
@@ -311,6 +352,28 @@ def handle_command(raw):
         publish_result(cmd_id, "completed", trace_id=trace_id)
         return
 
+    if action == "run_preset_action":
+        name = p.get("preset_name")
+        if name not in CFG["presets"]:
+            publish_result(cmd_id, "rejected", "invalid_parameters",
+                           "preset_name must be one of %s" % CFG["presets"], trace_id)
+            return
+        if last_hb is None or hb_lost:
+            publish_result(cmd_id, "rejected", "safety_stop", "no PC heartbeat", trace_id)
+            return
+        publish_result(cmd_id, "accepted", trace_id=trace_id)
+        if active is not None:
+            end_active("superseded" if active.t_stop is None else "completed")
+            stop_motion()
+        try:
+            dog.action_run(name)
+        except Exception as e:
+            publish_result(cmd_id, "failed", "sdk_error", "action_run: %s" % e, trace_id)
+            return
+        active = Active(cmd_id, trace_id, "preset", CFG["preset_max_ms"])
+        print("run", cmd_id, "preset", name)
+        return
+
     if action not in ("move", "turn"):
         publish_result(cmd_id, "rejected", "unsupported_action",
                        "action %s not supported" % action, trace_id)
@@ -340,7 +403,12 @@ def handle_command(raw):
             gap = " gap_ms=%d" % time.ticks_diff(t, last_stop)   # 멈춰 있던 시간 (USB 로그용)
     dog.move(step, turn)
     active = Active(cmd_id, trace_id, kind, run_ms)
-    print("run", cmd_id, kind, "step=%d turn=%d run_ms=%d%s" % (step, turn, run_ms, gap))
+    if action == "turn" and imu is not None and CFG["turn_mode"] == "imu":
+        active.target_deg = abs(p["angle_rad"]) * 180.0 / math.pi
+        active.run_ms = run_ms * 2 + 1000      # 자이로 방식의 안전 상한 (시간 계산값의 2배 + 1 s)
+    print("run", cmd_id, kind, "step=%d turn=%d run_ms=%d%s%s" % (
+        step, turn, run_ms, gap,
+        "" if active.target_deg is None else " imu_target=%.1f" % active.target_deg))
 
 
 def on_message(topic, msg):
@@ -373,17 +441,52 @@ def tick():
     if a is None:
         return
     if a.t_stop is None:
-        if time.ticks_diff(t, a.t0) >= a.run_ms:
+        if a.kind == "preset":
+            # 내장 동작: action_is_over() 가 True 가 되면 끝 (미검증 API → preset_max_ms 상한)
+            el = time.ticks_diff(t, a.t0)
+            over = False
+            if el >= CFG["preset_min_ms"]:
+                try:
+                    over = bool(dog.action_is_over())
+                except Exception:
+                    over = False
+            if over or el >= a.run_ms:
+                print("preset done after %d ms (%s)" % (el, "action_is_over" if over else "max"))
+                a.t_stop = t   # 내장 동작은 스스로 끝나므로 move(0,0) 하지 않음
+        elif a.target_deg is not None:
+            integrate_yaw(a, t)
+            if abs(a.yaw) >= a.target_deg - CFG["turn_lead_deg"] or time.ticks_diff(t, a.t0) >= a.run_ms:
+                stop_motion()
+                a.t_stop = t
+                a.yaw_at_stop = a.yaw
+        elif time.ticks_diff(t, a.t0) >= a.run_ms:
             stop_motion()
             a.t_stop = t
-    elif time.ticks_diff(t, a.t_stop) >= CFG["settle_ms"]:
-        end_active("completed")
+    else:
+        if a.target_deg is not None:
+            integrate_yaw(a, t)     # 정지 후 흔들림으로 더 돈 각도까지 잰다
+        if time.ticks_diff(t, a.t_stop) >= CFG["settle_ms"]:
+            if a.target_deg is not None:
+                print("turn %s target=%.1f yaw_at_stop=%.1f yaw_final=%.1f time_ms=%d" % (
+                    a.cmd_id, a.target_deg, a.yaw_at_stop, a.yaw, time.ticks_diff(a.t_stop, a.t0)))
+            end_active("completed")
+
+
+def integrate_yaw(a, t):
+    dt = time.ticks_diff(t, a.t_gyro)
+    a.t_gyro = t
+    try:
+        a.yaw += gyro_z() * dt / 1000.0
+    except Exception:
+        pass
 
 
 def main():
     global client
     print("mqtt_robot v%s, robot_id=%s, config=%s" % (VERSION, RID, CFG_SRC))
     stop_motion()
+    time.sleep_ms(500)      # 정지 자세가 가라앉은 뒤 자이로 영점
+    gyro_init()
     ble_off()
     wifi_connect()
     sync_clock()

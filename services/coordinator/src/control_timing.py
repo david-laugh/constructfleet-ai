@@ -29,6 +29,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import statistics
 import sys
 import threading
@@ -44,8 +45,11 @@ except ImportError:  # pragma: no cover
 
 VERSION = "0.1"
 REPO_ROOT = Path(__file__).resolve().parents[3]
-ACTIONS = ("forward", "backward", "left", "right", "stop")
-DEFAULT_VALUE = {"forward": 10.0, "backward": 10.0, "left": 30.0, "right": 30.0, "stop": None}
+ACTIONS = ("forward", "backward", "left", "right", "stop", "kick-left", "kick-right")
+DEFAULT_VALUE = {"forward": 10.0, "backward": 10.0, "left": 30.0, "right": 30.0, "stop": None,
+                 "kick-left": None, "kick-right": None}
+PRESETS = {"kick-left": "left_foot_kick", "kick-right": "right_foot_kick"}   # SDK 내장 동작 이름
+UNITS = {"forward": "cm", "backward": "cm", "left": "deg", "right": "deg"}
 FINAL = {"completed", "failed", "cancelled", "superseded", "rejected", "expired"}
 ACK = {"accepted", "rejected"}
 
@@ -53,7 +57,7 @@ CSV_FIELDS = [
     "pc_time", "robot_id", "mode", "interval_s", "action", "value", "command_id", "sequence",
     "sent_at", "ack_at", "done_at", "ack_rtt_ms", "done_ms", "ack_status", "final_status",
     "ack_missing", "done_missing", "extra_results", "error_code", "error_message", "robot_timestamp",
-    "frames_per_cmd", "frame_seq",
+    "frames_per_cmd", "frame_seq", "trial", "measured", "unit", "note",
 ]
 
 
@@ -82,6 +86,10 @@ class Record:
     extra_results: int = 0          # 최종 상태 뒤에 또 온 응답 수 (중복 검출)
     frames_per_cmd: int | None = None   # frame-cmd: 몇 프레임마다 보냈는지
     frame_seq: int | None = None        # frame-cmd: 이 명령을 보낸 프레임 번호
+    trial: int | None = None            # trial: 회차
+    measured: str = ""                  # trial: 사람이 잰 값 (줄자 등)
+    unit: str = ""
+    note: str = ""
     acked: threading.Event = field(default_factory=threading.Event)
     done: threading.Event = field(default_factory=threading.Event)
 
@@ -109,6 +117,8 @@ class Record:
             "robot_timestamp": self.robot_timestamp,
             "frames_per_cmd": "" if self.frames_per_cmd is None else self.frames_per_cmd,
             "frame_seq": "" if self.frame_seq is None else self.frame_seq,
+            "trial": "" if self.trial is None else self.trial,
+            "measured": self.measured, "unit": self.unit, "note": self.note,
         }
 
 
@@ -206,6 +216,8 @@ class Session:
         elif action in ("left", "right"):
             r = math.radians(value or 0)
             body = ("turn", {"angle_rad": r if action == "left" else -r})
+        elif action in PRESETS:
+            body = ("run_preset_action", {"preset_name": PRESETS[action]})
         else:
             body = ("stop", {})
         return {
@@ -280,7 +292,7 @@ def summarize(label: str, recs: list[Record]):
 
 # ---- 서브커맨드 -------------------------------------------------------------------
 def resolve_value(action: str, value: float | None) -> float | None:
-    if action == "stop":
+    if DEFAULT_VALUE[action] is None:   # stop, kick
         return None
     return DEFAULT_VALUE[action] if value is None else value
 
@@ -471,6 +483,66 @@ def cmd_frame_cmd(a) -> int:
     return 0
 
 
+def leading_number(s: str) -> float | None:
+    """'10도', '30도(눈대중)', '9.5cm' 처럼 단위·메모가 붙어 있어도 앞의 숫자를 읽는다."""
+    m = re.match(r"\s*([-+]?\d+(?:\.\d+)?)", s or "")
+    return float(m.group(1)) if m else None
+
+
+def cmd_trial(a) -> int:
+    """반복 측정: 매 회차 사람이 로봇을 출발 위치에 두고 Enter → 명령 1개 → 완료 후 잰 값을 입력.
+    값을 여러 개 주면(--values) 명령값 정상 범위(최소·최대) 확인에도 쓴다."""
+    values = a.values if a.values else [resolve_value(a.action, None)]
+    if DEFAULT_VALUE[a.action] is None:
+        values = [None]
+    unit = a.unit or UNITS.get(a.action, "")
+    recs: list[Record] = []
+    print(f"[trial] {a.action}, 값 {values}, 값마다 {a.count}회. 측정 단위: {unit or '(자유)'}")
+    print("  매 회차: 로봇을 출발 위치에 두고 Enter.  완료 후 잰 값 입력 (예: 9.5 / 9.5 옆으로밀림).")
+    print("  빈칸 Enter = 값 없음,  q = 종료.  위험하면 로봇 스위치를 끄세요.\n")
+    with Session(a) as s:
+        try:
+            for v in values:
+                for k in range(1, a.count + 1):
+                    label = f"{a.action} {'' if v is None else v} #{k}"
+                    if input(f"{label}: 준비되면 Enter (q 종료) > ").strip().lower() == "q":
+                        raise KeyboardInterrupt
+                    r = s.send(a.action, v, "trial")
+                    r.trial, r.unit = k, unit
+                    recs.append(r)
+                    r.acked.wait(a.ack_timeout)
+                    r.done.wait(a.done_timeout)
+                    err = f" [{r.error_code}] {r.error_message}" if r.error_code else ""
+                    print(f"    ack {r.ms(r.ack_perf) or '누락'} ms, done {r.ms(r.done_perf) or '누락'} ms, "
+                          f"{r.final_status or r.ack_status or '응답 없음'}{err}")
+                    ans = input(f"    잰 값 [{unit}] (메모 가능) > ").strip()
+                    if ans.lower() == "q":
+                        raise KeyboardInterrupt
+                    parts = ans.split(maxsplit=1)
+                    r.measured = parts[0] if parts else ""
+                    r.note = parts[1] if len(parts) > 1 else ""
+        except (KeyboardInterrupt, EOFError):
+            print("\n  중단")
+            s.send("stop", None, "trial-stop").done.wait(2)
+    if not recs:
+        return 1
+    print()
+    for v in values:
+        rs = [r for r in recs if r.value == v]
+        nums = [x for x in (leading_number(r.measured) for r in rs) if x is not None]
+        done = [(r.done_perf - r.sent_perf) * 1000 for r in rs if r.done_perf is not None]
+        line = f"[{a.action} {'' if v is None else v}] {len(rs)}회"
+        if done:
+            line += f", done 평균 {statistics.mean(done):.0f} ms"
+        if nums:
+            sd = statistics.stdev(nums) if len(nums) > 1 else 0.0
+            line += (f", 잰 값 평균 {statistics.mean(nums):.2f} {unit} (표준편차 {sd:.2f}, "
+                     f"최소 {min(nums)}, 최대 {max(nums)}, n={len(nums)})")
+        print(line)
+    write_csv(csv_path(a, f"trial-{a.action}"), [r.row(a.robot) for r in recs])
+    return 0
+
+
 def cmd_estop(a) -> int:
     a.no_heartbeat = True
     with Session(a) as s:
@@ -523,6 +595,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("estop", parents=[common], help="all/emergency-stop 발행")
     p.set_defaults(fn=cmd_estop)
+
+    p = sub.add_parser("trial", parents=[common],
+                       help="반복 측정: 매 회차 Enter → 명령 → 잰 값 입력 (동작별 이동량·편차, 명령값 범위)")
+    p.add_argument("action", choices=ACTIONS)
+    p.add_argument("--values", type=float, nargs="+",
+                   help="명령값 목록 (forward/backward cm, left/right deg). 생략하면 기본값 1개")
+    p.add_argument("-n", "--count", type=int, default=5, help="값마다 반복 횟수")
+    p.add_argument("--unit", help="잰 값 단위 (기본: forward/backward cm, left/right deg)")
+    p.set_defaults(fn=cmd_trial)
 
     p = sub.add_parser("frame-cmd", parents=[common],
                        help="카메라 N프레임마다 명령 1개 → 동작 끊김 비율 측정")

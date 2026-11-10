@@ -40,9 +40,13 @@ PC 측 CLI: [`services/coordinator/src/control_timing.py`](../../../services/coo
 |---|---|---|
 | `forward <cm>` | `move`, `distance_m` + | `move(step_forward, 0)` 를 거리 ÷ `speed_forward_cm_s` 초 동안 |
 | `backward <cm>` | `move`, `distance_m` − | `move(step_backward, 0)` 를 거리 ÷ `speed_backward_cm_s` 초 동안 |
-| `left <deg>` | `turn`, `angle_rad` + | `move(0, turn_left)` 를 각도 ÷ `rate_left_deg_s` 초 동안 |
-| `right <deg>` | `turn`, `angle_rad` − | `move(0, turn_right)` 를 각도 ÷ `rate_right_deg_s` 초 동안 |
+| `left <deg>` | `turn`, `angle_rad` + | `move(0, turn_left)` 를 **자이로 각도가 목표 − 2° 가 될 때까지** (`turn_mode: "imu"`, 기본) 또는 각도 ÷ `rate_left_deg_s` 초 동안 (`"time"`) |
+| `right <deg>` | `turn`, `angle_rad` − | 위와 같음, `turn_right` |
 | `stop` | `stop` | `move(0, 0)` |
+| `kick-left` / `kick-right` | `run_preset_action`, `preset_name` | `action_run("left_foot_kick")` 등, 끝은 `action_is_over()` 로 감지 (`presets` 목록만 허용) |
+
+자이로 방식: 시작할 때 1 s 동안 정지 상태로 영점을 잰다 (**시작 직후 로봇을 움직이지 말 것**). 회전이 끝나면 USB 로그에
+`turn <id> target=.. yaw_at_stop=.. yaw_final=..` 를 남긴다 (실제 회전량 확인용).
 
 속도 기본값은 Member 01 의 P0-2 보정표 v0.1 (`firmware/mechdog/config/calibration.json`, 다른 로봇에서 측정) 값이다. 로봇마다 다를 수 있다.
 
@@ -77,6 +81,9 @@ python -m mpremote connect COM4 resume cp main_idle.py :main.py
 python -m mpremote connect COM4 resume run mqtt_robot.py
 ```
 
+같은 부팅에서 여러 번 실행하면 메모리가 조각나 `MemoryError` 가 날 수 있다 → `python -m mpremote connect COM4 reset` 후 다시 실행.
+배터리가 약 7 V 아래로 읽히거나 3.x V 로 읽히면 충전하거나 전원 순서(스위치 ON → USB)를 확인한다 (경고음이 난다).
+
 PC 브로커: Windows 의 Mosquitto 서비스는 기본 설정이 `localhost` 전용이라 로봇이 붙을 수 없다. 실험 중에만 별도로 실행한다.
 ```powershell
 # mosquitto_lan.conf (Git 밖에 둔다):  listener 1884 0.0.0.0  /  allow_anonymous true
@@ -101,6 +108,8 @@ python control_timing.py send forward 10       # 10 cm 전진
 python control_timing.py ping -n 20            # stop 20번, ack 왕복 시간
 python control_timing.py interval --intervals 0.5 1 2 -n 10
 python control_timing.py estop                 # 전체 정지
+python control_timing.py trial forward --values 2 5 10 20 -n 3    # 반복 측정: 매 회차 Enter -> 명령 -> 잰 값 입력
+python control_timing.py trial kick-left -n 5
 
 # 카메라 (PC 가 카메라 AP HW_ESP32S3CAM 에 연결돼 있어야 함, 비밀번호 없음)
 python control_timing.py camera-fps --seconds 30                      # 카메라 수신 FPS

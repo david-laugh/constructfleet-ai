@@ -23,6 +23,12 @@
   "max_action_ms": 10000,
 
   "settle_ms": 500,
+  "turn_mode": "imu",
+  "turn_lead_deg": 2.0,
+  "gyro_bias_ms": 1000,
+  "presets": ["left_foot_kick", "right_foot_kick", "stand_four_legs"],
+  "preset_max_ms": 6000,
+  "preset_min_ms": 300,
   "heartbeat_timeout_ms": 2000,
   "loop_sleep_ms": 5,
   "mqtt_keepalive_s": 30
