@@ -53,6 +53,7 @@ CSV_FIELDS = [
     "pc_time", "robot_id", "mode", "interval_s", "action", "value", "command_id", "sequence",
     "sent_at", "ack_at", "done_at", "ack_rtt_ms", "done_ms", "ack_status", "final_status",
     "ack_missing", "done_missing", "extra_results", "error_code", "error_message", "robot_timestamp",
+    "frames_per_cmd", "frame_seq",
 ]
 
 
@@ -79,6 +80,8 @@ class Record:
     error_message: str = ""
     robot_timestamp: str = ""
     extra_results: int = 0          # 최종 상태 뒤에 또 온 응답 수 (중복 검출)
+    frames_per_cmd: int | None = None   # frame-cmd: 몇 프레임마다 보냈는지
+    frame_seq: int | None = None        # frame-cmd: 이 명령을 보낸 프레임 번호
     acked: threading.Event = field(default_factory=threading.Event)
     done: threading.Event = field(default_factory=threading.Event)
 
@@ -104,6 +107,8 @@ class Record:
             "extra_results": self.extra_results,
             "error_code": self.error_code, "error_message": self.error_message,
             "robot_timestamp": self.robot_timestamp,
+            "frames_per_cmd": "" if self.frames_per_cmd is None else self.frames_per_cmd,
+            "frame_seq": "" if self.frame_seq is None else self.frame_seq,
         }
 
 
@@ -346,6 +351,126 @@ def cmd_interval(a) -> int:
     return 0
 
 
+def iter_mjpeg(url: str, timeout: float):
+    """MJPEG 스트림에서 JPEG 한 장씩 (수신 perf 시각, 바이트 수) 를 낸다. JPEG SOI/EOI 마커로 자른다."""
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        buf = b""
+        while True:
+            chunk = r.read(4096)
+            if not chunk:
+                return
+            buf += chunk
+            while True:
+                s = buf.find(b"\xff\xd8")
+                if s < 0:
+                    buf = buf[-1:]
+                    break
+                e = buf.find(b"\xff\xd9", s + 2)
+                if e < 0:
+                    buf = buf[s:]
+                    break
+                yield time.perf_counter(), e + 2 - s
+                buf = buf[e + 2:]
+
+
+def cmd_camera_fps(a) -> int:
+    rows, t_first, t_prev = [], None, None
+    wall0, perf0 = datetime.now(timezone.utc), time.perf_counter()
+    print(f"수신: {a.url}  ({a.seconds}s)")
+    try:
+        for t, size in iter_mjpeg(a.url, a.timeout):
+            if t_first is None:
+                t_first = t
+            rows.append({
+                "frame_seq": len(rows),
+                "pc_time": utc_iso(wall0 + timedelta(seconds=t - perf0)),
+                "interval_ms": "" if t_prev is None else f"{(t - t_prev) * 1000:.1f}",
+                "bytes": size,
+            })
+            t_prev = t
+            if t - t_first >= a.seconds:
+                break
+    except OSError as e:
+        print(f"스트림 오류: {e}\n  PC 가 카메라 와이파이(HW_ESP32S3CAM)에 연결돼 있는지 확인하세요.")
+        if not rows:
+            return 1
+    if len(rows) < 2:
+        print("프레임이 2장 미만입니다.")
+        return 1
+    iv = [float(r["interval_ms"]) for r in rows[1:]]
+    span = (t_prev - t_first)
+    print(f"[camera-fps] 프레임 {len(rows)}장 / {span:.1f}s = {(len(rows) - 1) / span:.2f} fps")
+    print(f"    프레임 간격 ms: 평균 {statistics.mean(iv):.1f}, p50 {pct(iv, 50):.1f}, "
+          f"p95 {pct(iv, 95):.1f}, 최소 {min(iv):.1f}, 최대 {max(iv):.1f}")
+    print(f"    프레임 크기: 평균 {statistics.mean(r['bytes'] for r in rows) / 1024:.1f} KB")
+    path = Path(a.out) if a.out else (REPO_ROOT / "data" / "control_timing" /
+                                      datetime.now().strftime("%Y-%m-%d") /
+                                      f"camera-fps-{datetime.now():%H%M%S}.csv")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["frame_seq", "pc_time", "interval_ms", "bytes"])
+        w.writeheader()
+        w.writerows(rows)
+    print(f"CSV 저장: {path}  ({len(rows)}행)")
+    return 0
+
+
+def cmd_frame_cmd(a) -> int:
+    """카메라 프레임 N장마다 명령 1개. 명령마다 walk_ms 동안 움직이게 한다.
+    다음 명령이 앞 명령이 끝나기 전에 오면 로봇은 멈추지 않고 이어서 움직인다 (앞 명령 superseded).
+    늦게 오면 로봇이 한 번 멈춘다 (앞 명령 completed) -> 끊김."""
+    if a.action in ("left", "right"):
+        value = a.rate * a.walk_ms / 1000.0          # deg
+    elif a.action in ("forward", "backward"):
+        value = a.speed * a.walk_ms / 1000.0         # cm
+    else:
+        sys.exit("frame-cmd 는 forward/backward/left/right 만 지원합니다")
+    all_recs: list[Record] = []
+    summary = []
+    with Session(a) as s:
+        for n in a.every:
+            recs: list[Record] = []
+            frame_iv: list[float] = []
+            frames, t_prev, t_end = 0, None, time.perf_counter() + a.seconds
+            print(f"{n}프레임마다 {a.action} {value:.1f} ({a.walk_ms} ms 분량), {a.seconds}s")
+            try:
+                for t, _size in iter_mjpeg(a.url, a.timeout):
+                    if t_prev is not None:
+                        frame_iv.append((t - t_prev) * 1000)
+                    t_prev = t
+                    if frames % n == 0:
+                        r = s.send(a.action, value, "frame-cmd")
+                        r.frames_per_cmd, r.frame_seq = n, frames
+                        recs.append(r)
+                    frames += 1
+                    if t >= t_end:
+                        break
+            except OSError as e:
+                print(f"  스트림 오류: {e}")
+            deadline = time.perf_counter() + a.done_timeout
+            for r in recs:
+                r.done.wait(max(0.0, deadline - time.perf_counter()))
+            s.send("stop", None, "frame-cmd-stop").done.wait(a.done_timeout)
+            time.sleep(a.pause)
+            all_recs += recs
+            # 마지막 명령은 다음 명령이 없으니 끊김 판정에서 뺀다
+            judged = recs[:-1]
+            cont = sum(1 for r in judged if r.final_status == "superseded")
+            stop = sum(1 for r in judged if r.final_status == "completed")
+            other = len(judged) - cont - stop
+            fps = (1000.0 / statistics.mean(frame_iv)) if frame_iv else 0.0
+            summary.append((n, len(recs), cont, stop, other, fps, recs))
+    print()
+    for n, sent, cont, stop, other, fps, recs in summary:
+        judged = max(1, sent - 1)
+        print(f"[{n}프레임마다] 명령 {sent}개, 이어짐 {cont} / 끊김(멈춤) {stop} / 기타 {other}"
+              f"  → 끊김 {stop / judged * 100:.0f}%,  카메라 {fps:.2f} fps")
+        summarize(f"{n}프레임마다", recs)
+    write_csv(csv_path(a, "frame-cmd"), [r.row(a.robot) for r in all_recs])
+    return 0
+
+
 def cmd_estop(a) -> int:
     a.no_heartbeat = True
     with Session(a) as s:
@@ -398,10 +523,38 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("estop", parents=[common], help="all/emergency-stop 발행")
     p.set_defaults(fn=cmd_estop)
+
+    p = sub.add_parser("frame-cmd", parents=[common],
+                       help="카메라 N프레임마다 명령 1개 → 동작 끊김 비율 측정")
+    p.add_argument("--every", type=int, nargs="+", default=[1, 2, 4, 8, 16], help="N 목록 (프레임)")
+    p.add_argument("--action", choices=("forward", "backward", "left", "right"), default="left",
+                   help="기본 left: 제자리 회전이라 공간이 덜 필요")
+    p.add_argument("--walk-ms", type=int, default=500, help="명령 하나가 움직이게 하는 시간 [ms]")
+    p.add_argument("--rate", type=float, default=11.0, help="회전 속도 [deg/s] (로봇 설정과 같게)")
+    p.add_argument("--speed", type=float, default=9.1, help="전진 속도 [cm/s] (로봇 설정과 같게)")
+    p.add_argument("--seconds", type=float, default=8.0, help="N 마다 시험 시간 [s]")
+    p.add_argument("--pause", type=float, default=1.5, help="N 사이 쉬는 시간 [s]")
+    p.add_argument("--url", default="http://192.168.5.1:81/stream")
+    p.add_argument("--timeout", type=float, default=5.0, help="스트림 수신 타임아웃 [s]")
+    p.set_defaults(fn=cmd_frame_cmd)
+
+    p = sub.add_parser("camera-fps", help="로봇 카메라 MJPEG 수신 FPS 측정 (MQTT 불필요)")
+    p.add_argument("--url", default="http://192.168.5.1:81/stream",
+                   help="MJPEG 주소 (기본: 카메라 AP 192.168.5.1:81/stream, Member 03 확인값)")
+    p.add_argument("--seconds", type=float, default=30.0)
+    p.add_argument("--timeout", type=float, default=5.0, help="수신 타임아웃 [s]")
+    p.add_argument("--out", help="CSV 경로")
+    p.set_defaults(fn=cmd_camera_fps)
     return ap
 
 
 def main(argv=None) -> int:
+    # 한국어 Windows 콘솔(cp949)에 없는 문자가 있어도 멈추지 않게
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except AttributeError:
+            pass
     a = build_parser().parse_args(argv)
     return a.fn(a)
 

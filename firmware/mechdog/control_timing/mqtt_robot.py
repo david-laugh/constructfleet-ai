@@ -206,8 +206,13 @@ last_seq = -1
 recent_ids = []         # QoS 1 재전달 중복 무시용
 
 
+last_stop = None        # 마지막으로 move(0,0) 한 시각 (끊김 시간 기록용)
+
+
 def stop_motion():
+    global last_stop
     dog.move(0, 0)
+    last_stop = now()
 
 
 def end_active(status, code=None, message=""):
@@ -293,12 +298,16 @@ def handle_command(raw):
         last_seq = seq
 
     if action in ("stop", "emergency_stop"):
+        was_moving = active is not None and active.t_stop is None
         stop_motion()
         publish_result(cmd_id, "accepted", trace_id=trace_id)
         if active is not None:
-            end_active("superseded" if action == "stop" else "cancelled",
-                       None if action == "stop" else "safety_stop",
-                       "" if action == "stop" else "emergency_stop")
+            if action == "emergency_stop":
+                end_active("cancelled", "safety_stop", "emergency_stop")
+            elif was_moving:
+                end_active("superseded")      # 걷는 중에 stop 으로 끊음
+            else:
+                end_active("completed")       # 이미 멈춰 안정 대기 중이었음
         publish_result(cmd_id, "completed", trace_id=trace_id)
         return
 
@@ -318,11 +327,20 @@ def handle_command(raw):
         return
 
     publish_result(cmd_id, "accepted", trace_id=trace_id)   # ack: 동작 시작 전에 보낸다
-    if active is not None:
+    t = now()
+    gap = ""
+    if active is not None and active.t_stop is None:
+        # 아직 걷는 중에 다음 명령이 옴 -> 멈추지 않고 이어서 동작 (끊김 없음)
         end_active("superseded")
+    else:
+        if active is not None:
+            # 이미 멈춰서 안정 대기 중이었음 -> 이전 명령은 끝난 것 (끊김 있음)
+            end_active("completed")
+        if last_stop is not None:
+            gap = " gap_ms=%d" % time.ticks_diff(t, last_stop)   # 멈춰 있던 시간 (USB 로그용)
     dog.move(step, turn)
     active = Active(cmd_id, trace_id, kind, run_ms)
-    print("run", cmd_id, kind, "step=%d turn=%d run_ms=%d" % (step, turn, run_ms))
+    print("run", cmd_id, kind, "step=%d turn=%d run_ms=%d%s" % (step, turn, run_ms, gap))
 
 
 def on_message(topic, msg):

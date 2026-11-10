@@ -101,6 +101,15 @@ python control_timing.py send forward 10       # 10 cm 전진
 python control_timing.py ping -n 20            # stop 20번, ack 왕복 시간
 python control_timing.py interval --intervals 0.5 1 2 -n 10
 python control_timing.py estop                 # 전체 정지
+
+# 카메라 (PC 가 카메라 AP HW_ESP32S3CAM 에 연결돼 있어야 함, 비밀번호 없음)
+python control_timing.py camera-fps --seconds 30                      # 카메라 수신 FPS
+python control_timing.py frame-cmd --every 1 2 4 8 16 --host 192.168.5.2 --port 1884
+#   N 프레임마다 명령 1개 (기본: left, 명령 하나 = 0.5 s 회전). 앞 명령이 끝나기 전에 다음 명령이 오면
+#   이어서 움직이고(superseded), 늦으면 한 번 멈춘다(completed) -> N 별 끊김 비율
 ```
+
+카메라 영상과 명령을 같이 쓰려면 **PC 와 로봇이 모두 카메라 AP 에** 붙어야 한다 (`ct_config.json`: `wifi_ssid` = `HW_ESP32S3CAM`, `wifi_password` = `""`, `broker_host` = PC 의 `192.168.5.x`).
+카메라 AP 에는 **인터넷이 없다.** Windows 가 인터넷 되는 와이파이로 자동 전환할 수 있으니, 그 와이파이 프로필을 잠시 수동 연결로 바꾼다.
 
 결과 CSV: `data/control_timing/<날짜>/` (Git 제외).
