@@ -483,6 +483,190 @@ def cmd_frame_cmd(a) -> int:
     return 0
 
 
+# ---- 공 다가가기 / 운반 (③, 예시 상황 C) -----------------------------------------
+# 좌표: 로봇 기준. dx = 로봇 코(카메라 앞면)에서 앞쪽 [cm], dy = 몸 가운데 선에서 왼쪽 + [cm].
+# 회전은 몸 중심 기준으로 가정한다. 코 ~ 몸 중심 약 12 cm (전체 길이 약 237 mm, Member 01 실측의 절반).
+NOSE_TO_CENTER_CM = 12.0
+
+
+def plan_approach(dx: float, dy: float, min_dist: float, stop_offset: float,
+                  aim_dy: float = 0.0, min_turn: float = 3.0) -> list[tuple[str, float]]:
+    """공이 (dx, dy) 에 있을 때 공 바로 앞(코 앞 stop_offset cm)까지 가는 동작 목록.
+    1) 공이 코에서 min_dist 보다 가까우면 먼저 뒤로 (회전할 공간 확보)
+    2) 몸 중심 기준으로 공 쪽으로 회전 (aim_dy: 공을 몸 가운데가 아니라 왼쪽 aim_dy cm 에 두고 싶을 때, 예: 왼발 차기)
+    3) 공 앞 stop_offset 까지 전진"""
+    steps: list[tuple[str, float]] = []
+    if dx < min_dist:
+        back = min_dist - dx
+        steps.append(("backward", round(back, 1)))
+        dx = min_dist
+    cx = dx + NOSE_TO_CENTER_CM
+    r = math.hypot(cx, dy)
+    # 회전 후 공이 몸 가운데 선에서 aim_dy 만큼 왼쪽에 오도록
+    theta = math.degrees(math.atan2(dy, cx) - math.asin(max(-1.0, min(1.0, aim_dy / r))))
+    if abs(theta) >= min_turn:
+        steps.append(("left" if theta > 0 else "right", round(abs(theta), 1)))
+    along = math.sqrt(max(0.0, r * r - aim_dy * aim_dy))
+    fwd = along - NOSE_TO_CENTER_CM - stop_offset
+    if fwd >= 1.0:
+        steps.append(("forward", round(fwd, 1)))
+    return steps
+
+
+def run_steps(s: "Session", steps: list[tuple[str, float | None]], mode: str, a) -> tuple[bool, list[Record]]:
+    """동작을 하나씩: 앞 동작의 완료(completed) 보고를 받은 뒤 다음 동작 (④ 규칙)."""
+    recs: list[Record] = []
+    for act, val in steps:
+        r = s.send(act, val, mode)
+        r.note = f"{act} {'' if val is None else val}".strip()
+        recs.append(r)
+        r.done.wait(a.done_timeout)
+        print(f"    {r.note:<16} -> {r.final_status or '응답 없음'} ({r.ms(r.done_perf) or '-'} ms)"
+              + (f" [{r.error_code}] {r.error_message}" if r.error_code else ""))
+        if r.final_status != "completed":
+            return False, recs
+    return True, recs
+
+
+def ask(prompt: str) -> str:
+    ans = input(prompt).strip()
+    if ans.lower() == "q":
+        raise KeyboardInterrupt
+    return ans
+
+
+def ask_xy(prompt: str) -> tuple[float, float] | str:
+    """'dx dy' 숫자 두 개, 또는 다른 키워드(g 등) 를 그대로 돌려준다."""
+    while True:
+        ans = ask(prompt)
+        parts = ans.replace(",", " ").split()
+        if len(parts) == 2:
+            try:
+                return float(parts[0]), float(parts[1])
+            except ValueError:
+                pass
+        if len(parts) == 1 and leading_number(parts[0]) is None:
+            return parts[0].lower()
+        print("    '앞cm 왼cm' 숫자 두 개로 입력 (오른쪽은 음수). 예: 5 -3")
+
+
+def cmd_approach(a) -> int:
+    then = {"none": [], "push": [("forward", a.push_cm)], "kick-left": [("kick-left", None)],
+            "kick-right": [("kick-right", None)]}[a.then]
+    steps = plan_approach(a.dx, a.dy, a.min_dist, a.stop_offset, a.aim_dy) + then
+    print(f"공 위치: 코 앞 {a.dx} cm, 왼쪽 {a.dy} cm  ->  계획: "
+          + " -> ".join(f"{k} {'' if v is None else v}".strip() for k, v in steps))
+    if a.dry_run or not steps:
+        return 0
+    t0 = time.perf_counter()
+    with Session(a) as s:
+        ok, recs = run_steps(s, steps, "approach", a)
+    print(f"{'완료' if ok else '중단'}: 동작 {len(recs)}개, 총 {(time.perf_counter() - t0) * 1000:.0f} ms")
+    write_csv(csv_path(a, "approach"), [r.row(a.robot) for r in recs])
+    return 0 if ok else 1
+
+
+TRANSPORT_FIELDS = ["pc_time", "robot_id", "method", "trial", "round", "ball_dx_cm", "ball_dy_cm",
+                    "back_cm", "turn_deg", "forward_cm", "action", "round_ms", "round_ok",
+                    "trial_total_ms", "success", "lost_count", "error_cm", "note"]
+
+
+def cmd_transport(a) -> int:
+    """③ 운반 비교. push: 공을 코 앞에 두고 목표 거리만큼 밀며 전진 (공 위치 확인 없이 한 번에).
+    kick: 차기 -> 사람이 공 위치(로봇 B 역할)를 입력 -> 공 앞으로 다가가기 -> 차기 ... 목표선 넘으면 'g'."""
+    rows: list[dict] = []
+    all_recs: list[Record] = []
+    kick = "kick-left" if a.method == "kick" else None
+    print(f"[transport] {a.method}, 목표 {a.goal_cm} cm, {a.count}회. 'q' 종료.")
+    if a.method == "push":
+        print("  매 회차: 공을 로봇 코 바로 앞(가운데)에 두고 Enter. 로봇이 목표 거리만큼 공을 밀며 전진합니다.")
+    else:
+        print("  매 회차: 공을 로봇 왼발 앞에 두고 Enter. 찬 뒤 공 위치를 '앞cm 왼cm' 로 입력 (오른쪽은 음수).")
+        print("  공이 목표선을 넘었으면 g, 공을 놓쳐 포기하면 x.")
+    with Session(a) as s:
+        try:
+            for k in range(1, a.count + 1):
+                ask(f"\n#{k}: 준비되면 Enter > ")
+                t0 = time.perf_counter()
+                rnd, ok_all, gave_up = 0, True, False
+                if a.method == "push":
+                    rnd = 1
+                    tr = time.perf_counter()
+                    ok, recs = run_steps(s, [("forward", a.goal_cm)], "transport", a)
+                    all_recs += recs
+                    ok_all = ok
+                    rows.append({"method": "push", "trial": k, "round": 1, "ball_dx_cm": 0, "ball_dy_cm": 0,
+                                 "back_cm": "", "turn_deg": "", "forward_cm": a.goal_cm, "action": "push",
+                                 "round_ms": f"{(time.perf_counter() - tr) * 1000:.0f}", "round_ok": int(ok)})
+                else:
+                    steps: list[tuple[str, float | None]] = [(kick, None)]
+                    ball = (0.0, 0.0)
+                    while True:
+                        rnd += 1
+                        tr = time.perf_counter()
+                        ok, recs = run_steps(s, steps, "transport", a)
+                        all_recs += recs
+                        ok_all = ok_all and ok
+                        plan = {kk: vv for kk, vv in steps if kk != kick}
+                        rows.append({"method": "kick", "trial": k, "round": rnd,
+                                     "ball_dx_cm": ball[0], "ball_dy_cm": ball[1],
+                                     "back_cm": plan.get("backward", ""),
+                                     "turn_deg": plan.get("left", -plan["right"] if "right" in plan else ""),
+                                     "forward_cm": plan.get("forward", ""), "action": kick,
+                                     "round_ms": f"{(time.perf_counter() - tr) * 1000:.0f}", "round_ok": int(ok)})
+                        if not ok or rnd >= a.max_rounds:
+                            break
+                        ans = ask_xy("    공 위치 (앞cm 왼cm / g=목표 도착 / x=포기) > ")
+                        if ans == "g":
+                            break
+                        if ans == "x" or isinstance(ans, str):
+                            gave_up = True
+                            break
+                        ball = ans
+                        steps = plan_approach(ball[0], ball[1], a.min_dist, a.stop_offset, a.aim_dy) + [(kick, None)]
+                        print("    계획: " + " -> ".join(f"{kk} {'' if vv is None else vv}".strip() for kk, vv in steps))
+                total = (time.perf_counter() - t0) * 1000
+                print(f"  #{k} 동작 끝: {total / 1000:.1f} s, 라운드 {rnd}")
+                succ = "" if gave_up else ask("    목표 도착? (y/n) > ").lower()[:1]
+                lost = ask("    공을 놓친 횟수 (엉뚱한 데로 감, 로봇이 공을 지나침 등) > ") or "0"
+                err = ask("    목표 지점에서 공까지 거리 cm (모르면 Enter) > ")
+                note = ask("    메모 (Enter 생략) > ")
+                for row in rows:
+                    if row.get("trial") == k and "success" not in row:
+                        row.update({"trial_total_ms": f"{total:.0f}",
+                                    "success": "n" if gave_up else succ, "lost_count": lost,
+                                    "error_cm": err, "note": note})
+        except (KeyboardInterrupt, EOFError):
+            print("\n  중단")
+            s.send("stop", None, "transport-stop").done.wait(2)
+    if not rows:
+        return 1
+    now = utc_iso()
+    for row in rows:
+        row.setdefault("pc_time", now)
+        row["robot_id"] = a.robot
+    trials = {}
+    for row in rows:
+        trials.setdefault(row["trial"], row)
+    succ = sum(1 for t in trials.values() if t.get("success") == "y")
+    times = [float(t["trial_total_ms"]) for t in trials.values() if t.get("trial_total_ms")]
+    errs = [x for x in (leading_number(t.get("error_cm", "")) for t in trials.values()) if x is not None]
+    lost = [x for x in (leading_number(t.get("lost_count", "")) for t in trials.values()) if x is not None]
+    print(f"\n[transport {a.method}] {len(trials)}회, 성공 {succ}"
+          + (f", 평균 시간 {statistics.mean(times) / 1000:.1f} s" if times else "")
+          + (f", 놓친 횟수 합 {sum(lost):.0f}" if lost else "")
+          + (f", 도착 오차 평균 {statistics.mean(errs):.1f} cm" if errs else ""))
+    path = csv_path(a, f"transport-{a.method}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=TRANSPORT_FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+    print(f"CSV 저장: {path}  ({len(rows)}행, 라운드별)")
+    write_csv(path.with_name(path.stem + "-commands.csv"), [r.row(a.robot) for r in all_recs])
+    return 0
+
+
 def leading_number(s: str) -> float | None:
     """'10도', '30도(눈대중)', '9.5cm' 처럼 단위·메모가 붙어 있어도 앞의 숫자를 읽는다."""
     m = re.match(r"\s*([-+]?\d+(?:\.\d+)?)", s or "")
@@ -604,6 +788,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", "--count", type=int, default=5, help="값마다 반복 횟수")
     p.add_argument("--unit", help="잰 값 단위 (기본: forward/backward cm, left/right deg)")
     p.set_defaults(fn=cmd_trial)
+
+    approach_opts = argparse.ArgumentParser(add_help=False)
+    g2 = approach_opts.add_argument_group("공 다가가기 옵션")
+    g2.add_argument("--min-dist", type=float, default=8.0,
+                    help="공이 코에서 이보다 가까우면 먼저 뒤로 [cm] (회전 공간 확보)")
+    g2.add_argument("--stop-offset", type=float, default=2.0, help="다가간 뒤 코와 공 사이 간격 [cm]")
+    g2.add_argument("--aim-dy", type=float, default=0.0,
+                    help="공을 몸 가운데 선에서 왼쪽 몇 cm 에 두고 멈출지 (왼발 차기면 3 정도)")
+
+    p = sub.add_parser("approach", parents=[common, approach_opts],
+                       help="공 위치(로봇 B 역할)를 받아 뒤로/회전/전진/밀기·차기 연속 동작 (예시 상황 C)")
+    p.add_argument("--dx", type=float, required=True, help="공: 로봇 코에서 앞쪽 [cm] (음수 = 코보다 뒤)")
+    p.add_argument("--dy", type=float, required=True, help="공: 몸 가운데 선에서 왼쪽 + [cm]")
+    p.add_argument("--then", choices=("none", "push", "kick-left", "kick-right"), default="none")
+    p.add_argument("--push-cm", type=float, default=20.0, help="--then push 일 때 밀며 전진할 거리")
+    p.add_argument("--dry-run", action="store_true", help="계획만 출력 (로봇에 안 보냄)")
+    p.set_defaults(fn=cmd_approach)
+
+    p = sub.add_parser("transport", parents=[common, approach_opts],
+                       help="③ 공 운반 비교: push(밀며 전진) / kick(차기 + 다가가기 반복)")
+    p.add_argument("method", choices=("push", "kick"))
+    p.add_argument("--goal-cm", type=float, default=50.0, help="출발 위치에서 목표선까지 [cm]")
+    p.add_argument("-n", "--count", type=int, default=5)
+    p.add_argument("--max-rounds", type=int, default=8, help="kick: 회차당 최대 차기 횟수")
+    p.set_defaults(fn=cmd_transport)
 
     p = sub.add_parser("frame-cmd", parents=[common],
                        help="카메라 N프레임마다 명령 1개 → 동작 끊김 비율 측정")
