@@ -6,6 +6,7 @@
 | 주관 | Member 01 |
 | 기록 스키마 | [`metrics/motion-metrics.v1`](../../contracts/schemas/metrics/motion-metrics.v1.schema.json), [`robot-command.v1`](../../contracts/schemas/robot-command.v1.schema.json), [`command-result.v1`](../../contracts/schemas/command-result.v1.schema.json) |
 | 상태 | Step 7–12 완료: 규격, 직진/후진, 회전, 반응 지연, 게이트웨이 v0.1, 명령 대비 오차 (2026-11-10) |
+| 요약 (팀 공유용) | [MechDog 능력 명세표 v0.1](mechdog-capability-spec.md) (2026-11-11) |
 
 ## 1. 검증 목적
 
