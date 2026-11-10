@@ -18,6 +18,8 @@
 #   <seq> stop
 #   <seq> move <distance_m> [step=50|100] [hold=1|0]   + 전진, - 후진
 #   <seq> turn <angle_rad>            + 좌회전(반시계)
+#   <seq> exit                        프로그램 종료 → REPL (파일을 올릴 때: 그 뒤 mpremote resume cp ...)
+#   <seq> set KEY=VALUE ...           조정값 변경 (CTRL_MS, HOLD_KP, HOLD_TMAX, HOLD_MIN_DT, TURN_LEAD_DEG, SAFETY_CM, TURN_CMD)
 # 응답 (로봇 → PC):  @<seq> <상태> key=value ...
 #   상태: ok, accepted, completed, failed, cancelled, superseded, rejected
 #   '@' 로 시작하지 않는 줄(펌웨어 출력 등)은 PC 가 무시한다.
@@ -39,7 +41,8 @@ from logger import YawTracker
 
 # ---- 설정 -----------------------------------------------------------------------
 LOOP_MS = 10
-CTRL_MS = 50              # 방향 유지 명령 재전송 주기
+CTRL_MS = 300             # 방향 유지 명령 재전송 주기 (50 ms 로 바꿔 보내면 보드가 멈춤, 2026-11-10)
+HOLD_MIN_DT = 2           # turn 값이 이만큼 이상 바뀔 때만 move() 재전송
 SETTLE_MS = 500           # 정지 후 안정 대기 (Step 10: 약 0.5 s)
 HOLD_KP = 2.0             # 방향 유지: turn = -KP * yaw 오차[deg]
 HOLD_TMAX = 20            # 방향 유지 turn 최대값
@@ -183,7 +186,7 @@ def report(a):
     reply(a.seq, a.result, **kv)
 
 
-def end_active(status=None):
+def end_active(status=None, cut=False):
     """현재 명령을 끝내고 보고한다. status 를 주면 그 상태로 덮어쓴다 (cancelled/superseded)."""
     global act
     if act is None:
@@ -193,7 +196,7 @@ def end_active(status=None):
         act.t_stop = time.ticks_ms()
         if status:
             act.result = status
-    else:
+    elif cut:
         act.extra["settle_cut"] = 1   # 정지 후 안정 대기 중에 다음 명령이 옴
     report(act)
     act = None
@@ -216,7 +219,7 @@ def start_move(seq, args):
     v = lin["speed_cm_s"]
     loss = lin.get("start_stop_loss_cm", 0.0)
     ms = int(max(MIN_MOVE_MS, (d_cm - loss) / v * 1000.0))
-    end_active("superseded")
+    end_active("superseded", cut=True)
     a = Active(seq, "move")
     a.step = lin["step"]
     a.hold = opts.get("hold", "1" if dist >= 0 else "0") == "1"
@@ -235,7 +238,7 @@ def start_turn(seq, args):
         reply(seq, "completed", kind="turn", run_ms=0, yaw_deg=0.0, note="below_1deg")
         return
     rate = CAL["turn"]["left30" if ang > 0 else "right30"]["rate_deg_s"]
-    end_active("superseded")
+    end_active("superseded", cut=True)
     a = Active(seq, "turn")
     a.turn = TURN_CMD if ang > 0 else -TURN_CMD
     a.target = ang
@@ -248,7 +251,7 @@ def start_turn(seq, args):
 
 
 def do_calib(seq):
-    end_active("cancelled")
+    end_active("cancelled", cut=True)
     led(255, 160, 0)
     b = yaw.calibrate(1000)
     led(0, 0, 255)
@@ -268,7 +271,7 @@ def handle(line):
                   yaw=yaw.yaw, bias=yaw.bias, batt=battery(),
                   sonar=sonar_cm if sonar_cm is not None else -1, cal=CAL_SRC)
         elif cmd == "stop":
-            end_active("cancelled")
+            end_active("cancelled", cut=True)
             stop_motion()
             reply(seq, "completed", kind="stop")
         elif cmd == "move":
@@ -277,6 +280,20 @@ def handle(line):
             start_turn(seq, args)
         elif cmd == "calib":
             do_calib(seq)
+        elif cmd == "exit":
+            end_active("cancelled", cut=True)
+            stop_motion()
+            reply(seq, "ok", exit=1)
+            raise SystemExit
+        elif cmd == "set":
+            g = globals()
+            for kv in args:
+                k, v = kv.split("=")
+                if k not in ("CTRL_MS", "HOLD_KP", "HOLD_TMAX", "HOLD_MIN_DT", "TURN_LEAD_DEG", "SAFETY_CM", "TURN_CMD"):
+                    raise ValueError("unknown_" + k)
+                g[k] = float(v) if "." in v else int(v)
+            reply(seq, "ok", CTRL_MS=CTRL_MS, HOLD_KP=HOLD_KP, HOLD_TMAX=HOLD_TMAX, HOLD_MIN_DT=HOLD_MIN_DT,
+                  TURN_LEAD_DEG=TURN_LEAD_DEG, SAFETY_CM=SAFETY_CM, TURN_CMD=TURN_CMD)
         else:
             reply(seq, "rejected", error="unsupported_action", msg=cmd)
     except Exception as e:
@@ -306,7 +323,10 @@ def tick():
                 t_ctrl = now
                 err = yaw.yaw - a.y0
                 t = int(max(-HOLD_TMAX, min(HOLD_TMAX, -HOLD_KP * err)))
-                dog.move(a.step, t)
+                if abs(t - a.turn) >= HOLD_MIN_DT:
+                    a.turn = t
+                    a.extra["n_ctrl"] = a.extra.get("n_ctrl", 0) + 1
+                    dog.move(a.step, t)
         else:  # turn
             done = (yaw.yaw - a.y0) * (1 if a.target > 0 else -1)
             if done >= abs(a.target) - TURN_LEAD_DEG:
@@ -330,11 +350,15 @@ def main():
     bias = yaw.calibrate(2000)       # 로봇을 가만히 둘 것
     led(0, 0, 255)
     reply(0, "ready", cal=CAL_SRC, bias=bias, batt=battery())
-    while True:
-        for line in read_lines():
-            handle(line)
-        tick()
-        time.sleep_ms(LOOP_MS)
+    try:
+        while True:
+            for line in read_lines():
+                handle(line)
+            tick()
+            time.sleep_ms(LOOP_MS)
+    except SystemExit:
+        led(0, 0, 0)
+        print("gw_robot exit")
 
 
 main()

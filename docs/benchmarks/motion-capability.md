@@ -5,7 +5,7 @@
 | 담당 모듈 | `services/robot-gateway`, `firmware/mechdog` |
 | 주관 | Member 01 |
 | 기록 스키마 | [`metrics/motion-metrics.v1`](../../contracts/schemas/metrics/motion-metrics.v1.schema.json), [`robot-command.v1`](../../contracts/schemas/robot-command.v1.schema.json), [`command-result.v1`](../../contracts/schemas/command-result.v1.schema.json) |
-| 상태 | Step 7 규격 · Step 8 직진/후진 · Step 9 회전 · Step 10 반응 지연(로봇 내부) 측정 완료 (2026-11-09) |
+| 상태 | Step 7–12 완료: 규격, 직진/후진, 회전, 반응 지연, 게이트웨이 v0.1, 명령 대비 오차 (2026-11-10) |
 
 ## 1. 검증 목적
 
@@ -17,10 +17,10 @@
 | 항목 | 값 |
 |---|---|
 | 로봇 | Hiwonder MechDog (대상 개체: mechdog-01 ~ 04) |
-| 펌웨어 / SDK 버전 | **미확인** |
-| 명령 송신 방식 | **미확인** (SDK API, Wi-Fi, BLE, Serial 등) |
-| SDK 제공 동작 (전진/후진/회전/자세/내장 동작) | **미확인** |
-| 상태 보고 가능 항목 (동작 상태, 배터리, 완료 신호) | **미확인** |
+| 펌웨어 / SDK 버전 | MicroPython (Hiwonder 펌웨어, `HW_MechDog`) — 버전 문자열 미확인 |
+| 명령 송신 방식 | v0.1: USB 시리얼 (gateway ↔ `gw_robot.py`). Wi-Fi(`network`) 사용 가능, 미구현 |
+| SDK 제공 동작 (전진/후진/회전/자세/내장 동작) | `move(step, turn)` 속도 명령, `set_default_pose`, `transform`, Action Group 15개 ([sdk/README](../../firmware/mechdog/sdk/README.md)) |
+| 상태 보고 가능 항목 (동작 상태, 배터리, 완료 신호) | 배터리 mV, IMU yaw(적분)·roll/pitch, 초음파 cm, 완료 신호는 gateway 가 생성 (`gw_robot.py` 보고) |
 | 배터리 상태 | 실험마다 기록 |
 
 ## 3. 검증 환경
@@ -90,6 +90,10 @@
 | 2026-11-09 | s8-left30-4s | mechdog-01 | `move(0,30)` | 4 s | 관찰상 제자리 | +45.5° | 2 (1회 제외: 기록 정지로 7.1 s 실행) | 2/2 | 이성민 | [보고서](../reports/member-01/2026-11-09-p0-2-speed-and-turn.md) |
 | 2026-11-09 | s8-right30-2s | mechdog-01 | `move(0,-30)` | 2 s | 왼쪽으로 밀림 (관찰) | −16.4° | 3 | 3/3 | 이성민 | [보고서](../reports/member-01/2026-11-09-p0-2-speed-and-turn.md) |
 | 2026-11-09 | s8-right30-4s(-drift) | mechdog-01 | `move(0,-30)` | 4 s | **몸 중심 왼쪽 13~15 cm** | −36.7° / −34.7° (재측정) | 3 + 3 | 측정 3/3, 제자리 회전 0/3 | 이성민 | [보고서](../reports/member-01/2026-11-09-p0-2-speed-and-turn.md) |
+| 2026-11-10 | s12-forward30 | mechdog-01 | gateway `forward(30 cm)` | 0.30 m | 30.1 cm (±0.2), 옆 −2.9 cm | +2.8° | 3 | 3/3 | 이성민 | [보고서](../reports/member-01/2026-11-10-p0-2-gateway-and-error.md) |
+| 2026-11-10 | s12-forward100 | mechdog-01 | gateway `forward(100 cm)` | 1.00 m | 107.4 cm (106.3–109.0), 옆 −15.9 cm | +3.9° | 3 | 3/3 (거리 +7%) | 이성민 | [보고서](../reports/member-01/2026-11-10-p0-2-gateway-and-error.md) |
+| 2026-11-10 | s12-turn+90 | mechdog-01 | gateway `turn(+90°)` | 1.571 rad | 거의 제자리 (관찰) | +90.9° (89.5–92.0) | 3 | 3/3 | 이성민 | [보고서](../reports/member-01/2026-11-10-p0-2-gateway-and-error.md) |
+| 2026-11-10 | s12-turn-90 | mechdog-01 | gateway `turn(−90°)` | −1.571 rad | **왼쪽 약 27 cm** (관찰) | −89.8° (89.7–90.0) | 3 | 각도 3/3, 위치 0/3 | 이성민 | [보고서](../reports/member-01/2026-11-10-p0-2-gateway-and-error.md) |
 
 - 실측 변위: 줄자 (0 m 선 → 같은 발, 두 발 평균). 옆 밀림은 로봇 기준 왼쪽 −. 실측 방향: 로봇 IMU gyro z 적분 yaw, 반시계(좌) +.
 - 전진 옆 밀림은 출발 자세 보정(두 뒷발을 선에 나란히 맞춰 몸이 오른쪽 2.8° 틀어짐) 후 값.
@@ -104,7 +108,7 @@
 | 출발 지연 (명령 → 움직임 시작) | 약 80 ms (76–118) | step 50 / 100 동일, IMU 10 ms 간격 판정 |
 | 정지 반응 (정지 명령 → 기본 자세 복귀 동작) | 0–50 ms | 순간 흔들림 약 250 °/s |
 | 정지 후 안정 | 약 0.5 s (0.36–0.56) | 이후 yaw 읽기·다음 명령 권장 |
-| PC 경유 지연 | 미측정 | Step 11 이후 |
+| PC 경유 왕복 (gateway ↔ 로봇 USB 시리얼, `ping` 30회) | 중앙값 85 ms (67–104) | 2026-11-10. PC 명령 → 움직임 시작 약 0.12 s 추정 |
 
 ### 로봇 규격 (Step 7, 기본 서기 자세 `set_default_pose()`)
 
