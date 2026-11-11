@@ -21,14 +21,19 @@ BACK_SPEED_CM_S = 6.8          # P0-2 보정표 back50
 # (이름, 높이 z [mm, 음수 = 낮춤], 앞뒤 기울기 pitch [deg], step)
 # 1차 (2026-11-10 실기, 2 s 전진): base 15.4 / z-10 16.4 / z-15 12.3 / z-20 3.5 / z-25 0.8 / z-25 step100 0.7 cm
 #   -> 15 mm 까지는 걸을 수 있다. 하지만 몸 바닥(약 5.7 cm)이 공(약 5 cm)보다 높다.
-# 2차: 몸은 덜 낮추고 앞뒤로 기울인다 (pitch 부호 = 머리 숙임 방향 미확인 -> IMU pitch 로 기록)
+# 2차 (2026-11-11 실기): base 18.3 / z-15 p+10 10.7 / z-15 p-10 -7.0 / z-10 p+15 7.1 / z-10 p-15 7.4 cm
+#   pitch + = 머리 숙임 (관찰 확인). z-15 p+10 은 걸을 수 있지만 공 위로 지나감.
+# 3차: 덜 낮추고 머리를 더 숙인다. 17° 는 출고 앱 한계, 22° 는 그 밖 (사용자 승인, 넘어짐 감지 시 중단)
 CONFIGS = [
     ("base", 0, 0, 50),
-    ("z-15 p+10", -15, 10, 50),
-    ("z-15 p-10", -15, -10, 50),
-    ("z-10 p+15", -10, 15, 50),
-    ("z-10 p-15", -10, -15, 50),
+    ("z0 p+12", 0, 12, 50),
+    ("z0 p+17", 0, 17, 50),
+    ("z0 p+22", 0, 22, 50),
+    ("z-10 p+12", -10, 12, 50),
+    ("z-10 p+17", -10, 17, 50),
+    ("z-10 p+22", -10, 22, 50),
 ]
+TIP_LIMIT_DEG = 35      # IMU roll/pitch 가 이보다 크면 넘어지는 중으로 보고 중단
 
 dog = MechDog()
 sonar = Hiwonder_IIC.I2CSonar(Hiwonder_IIC.IIC(1))
@@ -66,16 +71,36 @@ def run():
             print("STOP: front object too close or not seen (d0=%s)" % d0)
             break
         if z or pitch:
-            dog.transform([0, 0, z], [0, pitch, 0], 800)
+            try:
+                dog.transform([0, 0, z], [0, pitch, 0], 800)
+            except Exception as e:
+                print("%-14s transform error: %s -> skip" % (name, e))
+                continue
             time.sleep_ms(1000)
             try:
                 ang = imu.read_angle()   # [roll, pitch] (Member 01 확인)
-                print("%-14s posture imu roll=%.1f pitch=%.1f sonar=%s" % (name, ang[0], ang[1], dist_cm()))
+                print("%-14s posture imu roll=%.1f pitch=%.1f servo=%s" % (name, ang[0], ang[1], dog.read_all_servo()))
+                if abs(ang[0]) > TIP_LIMIT_DEG or abs(ang[1]) > TIP_LIMIT_DEG:
+                    print("TIP: tilt too large -> abort")
+                    break
             except Exception as e:
                 print("imu read failed:", e)
         dog.move(step, 0)
-        time.sleep_ms(WALK_MS)
+        tipped = False
+        t_end = time.ticks_add(time.ticks_ms(), WALK_MS)
+        while time.ticks_diff(t_end, time.ticks_ms()) > 0:
+            try:
+                ang = imu.read_angle()
+                if abs(ang[0]) > TIP_LIMIT_DEG or abs(ang[1]) > TIP_LIMIT_DEG:
+                    tipped = True
+                    break
+            except Exception:
+                pass
+            time.sleep_ms(50)
         dog.move(0, 0)
+        if tipped:
+            print("%-14s TIP while walking -> abort" % name)
+            break
         time.sleep_ms(600)
         default_pose()
         d1 = dist_cm()
