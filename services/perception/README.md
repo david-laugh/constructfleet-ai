@@ -44,8 +44,15 @@ perception/
 ├── model-pipeline.md  # 사전학습 모델 → MechDog 적용 → Edge Impulse 업로드 절차
 ├── requirements.txt   # ball_bench.py 의존성
 └── src/
-    └── ball_bench.py  # P0-1 공 검출 성능 측정
+    ├── ball_bench.py      # P0-1 공 검출 성능 측정, MQTT 검출 결과 전송
+    ├── cam_session.py     # 카메라 AP 자동 접속 → ball_bench → 원래 Wi-Fi 복귀
+    └── measure_series.py  # 거리·가림·보행·공 없음 조건을 안내하며 연속 측정
 ```
+
+## MQTT 출력
+
+`--mqtt-host` 를 주면 `dogistics/v1/robots/{robot_id}/detections` (ObjectDetection, 공마다) 와
+`dogistics/v1/metrics/pipeline-timing` (PipelineTiming, 프레임마다) 을 보낸다. 자세한 내용: [`model-pipeline.md`](model-pipeline.md) ⑦
 
 ## P0-1 측정 도구 `src/ball_bench.py`
 

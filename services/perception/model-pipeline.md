@@ -72,19 +72,24 @@ python services/perception/src/ball_bench.py run --session screen-soccer --obsta
 
 ## ⑤ 실제 공 측정 (팀 요청 항목)
 
-세션 1개 = 조건 1개, 100 프레임(약 10 s). 끝나면 `summary` 로 표를 만든다.
-
-| 측정 항목 | 조건 | 명령 예 |
-|---|---|---|
-| 공 검출률 | 1.0 m, 정면, 가림 없음 | `run --session d100 --distance-m 1.0` |
-| 검출 가능 거리 | 0.3 / 0.6 / 0.9 / 1.2 / 1.5 / 1.8 m | `run --session d030 --distance-m 0.3` … → 검출률 ≥ 80 % 인 최대 거리 |
-| 앞에 물체가 있을 때 | 공 앞에 상자로 25 / 50 / 75 % 가림 | `run --session o50 --distance-m 1.0 --occlusion 50 --obstacle box` |
-| 오검출 | 공 없음, 둥근 물체(컵·사과 등) | `run --session empty --no-ball` |
-| 보행 중 | 1.0 m, 걷기/회전 | `run --session walk --distance-m 1.0 --robot-state walking` |
+`src/measure_series.py` 가 카메라 AP 에 **한 번만** 접속해 아래 조건을 차례로 안내한다.
+조건마다 공을 옮기고 Enter (s = 건너뛰기, q = 그만). 끝나면 원래 Wi-Fi 로 복귀하고 요약표를 출력한다.
+공 3개(파랑·빨강·초록)를 나란히 놓고 측정하며, `공별 검출률` = 프레임마다 찾은 공 수(최대 3) / 3 의 평균이다.
 
 ```bash
-python services/perception/src/ball_bench.py summary   # 보고서에 붙일 Markdown 표
+python services/perception/src/measure_series.py --classes 32,47,49              # 전체
+python services/perception/src/measure_series.py --only dist --classes 32,47,49  # 거리만
 ```
+
+| 그룹 | 세션 | 조건 |
+|---|---|---|
+| `dist` 검출 가능 거리 | d030 / d060 / d090 / d120 | 줄자로 렌즈에서 30 / 60 / 90 / 120 cm → 공별 검출률 ≥ 80 % 인 최대 거리 |
+| `occl` 가림 | o25 / o50 / o75 | 60 cm, 상자로 공 아래쪽 25 / 50 / 75 % 가림 |
+| `move` 보행·회전 | walk / turn | 90 cm 앞 공으로 천천히 걷기, 60 cm 앞 공을 두고 제자리 회전 |
+| `empty` 오검출 | empty | 공 없는 바닥 |
+
+조건 하나만 따로 측정할 때는 `cam_session.py --session d030 --distance-m 0.3 --balls 3`.
+요약표만 다시 보려면 `python services/perception/src/ball_bench.py summary`.
 
 ## ⑥ Edge Impulse 업로드 (BYOM) 및 배포
 
@@ -103,6 +108,27 @@ python services/perception/src/ball_bench.py summary   # 보고서에 붙일 Mar
    - **ESP32-S3 온보드**: Deployment → Arduino library / Espressif ESP-IDF. 비전 모듈 펌웨어를 바꿔야 하고 그동안 MJPEG 영상이 끊긴다(P0-4 위치 추정이 사용 중). 모델 크기·속도도 ESP32-S3 에서는 부담이 클 것으로 예상하므로, 프로파일링 결과(RAM·Flash·지연)를 보고 팀과 결정한다
 
 > 3–6 단계의 Studio 메뉴 이름은 Edge Impulse 문서 기준이며 실제 화면에서 다를 수 있다.
+
+## ⑦ 검출 결과 MQTT 전송 (P0-3 E2E 측정용)
+
+`--mqtt-host` 를 주면 `ball_bench.py run`(그리고 `cam_session.py`, `measure_series.py`)이 검출 결과를 보낸다.
+
+| Topic | Message | QoS | 언제 |
+|---|---|---|---|
+| `dogistics/v1/robots/{robot_id}/detections` | `object-detection.v1` | 1 | 공 1개마다 |
+| `dogistics/v1/metrics/pipeline-timing` | `pipeline-timing.v1` (`receive_timestamp`, `perception_completed_timestamp`, `trace_id`) | 0 | 프레임마다 (공이 없어도) |
+
+```bash
+# 브로커가 같은 PC 에 있을 때 (coordinator control_timing.py 기본값과 같음). --frames 0 = ESC 까지 계속
+python services/perception/src/cam_session.py --session e2e --frames 0 --classes 32,47,49 --mqtt-host 127.0.0.1
+# 받는 쪽 확인
+mosquitto_sub -h 127.0.0.1 -t 'dogistics/v1/#' -v
+```
+
+- `capture_timestamp` 는 null 이다 (카메라가 UTC 촬영 시각을 주지 않음). `timestamp` 는 서버 수신 시각(`timestamp_source: server_receive`).
+- 무선랜 1개 PC 는 카메라 AP 에 붙는 동안 다른 네트워크의 브로커에 닿지 않는다 → 브로커를 **같은 PC** 에서 띄운다.
+- 확인 (2026-11-11): 로컬 테스트 브로커로 detections 20개·pipeline-timing 20개 수신, 둘 다 `contracts/schemas` 검증 통과.
+- 인증 리스너(`infra/mqtt` robot-lan, 1884)는 ACL 에 detections 토픽이 아직 없다. 쓰려면 `--mqtt-user/--mqtt-pass` 와 ACL 추가가 필요하다.
 
 ## 결과 기록
 
