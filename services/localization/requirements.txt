@@ -1,0 +1,9 @@
+# Runtime dependencies (pinned). Verified with Python 3.12 on Windows 11 and python:3.12-slim.
+opencv-python-headless==5.0.0.93
+numpy==2.5.4
+requests==2.34.2
+fastapi==0.162.2
+uvicorn==0.54.0
+pyserial==3.5
+# robot bridge upload: compiles firmware/mechdog/dogistics_bridge to bytecode matching robot MicroPython v1.21
+mpy-cross==1.21.0

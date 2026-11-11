@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dogistics Localization</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>Dogistics · Localization <small id="robotId"></small></h1>
+  <div class="badges">
+    <span id="modeBadge" class="badge">NO INPUT</span>
+    <span id="synthBadge" class="badge danger hidden">SYNTHETIC — 시뮬레이션 데이터</span>
+    <span id="connBadge" class="badge">stopped</span>
+    <span id="loadedBadge" class="badge warn hidden"></span>
+  </div>
+</header>
+
+<section class="controls card">
+  <div class="row">
+    <label><input type="radio" name="mode" value="live" checked> LIVE</label>
+    <input id="liveUrl" type="text" size="34" placeholder="http://192.168.5.1:81/stream">
+    <label><input type="radio" name="mode" value="replay"> REPLAY</label>
+    <select id="replaySel"></select>
+    <select id="replaySpeed">
+      <option value="0.5">0.5x</option><option value="1" selected>1x</option>
+      <option value="2">2x</option><option value="4">4x</option>
+    </select>
+    <label><input id="replayLoop" type="checkbox"> 반복</label>
+    <label><input id="replayAutoScan" type="checkbox"> 시작 시 자동 스캔</label>
+  </div>
+  <div class="row">
+    <button id="btnStart">입력 시작</button>
+    <button id="btnStop" class="secondary">정지</button>
+    <button id="btnPause" class="secondary">일시정지</button>
+    <button id="btnResume" class="secondary">재개</button>
+    <span class="sep"></span>
+    <button id="btnRecStart">● 녹화 (LIVE)</button>
+    <button id="btnRecStop" class="secondary">녹화 종료</button>
+    <span id="recInfo" class="muted"></span>
+  </div>
+  <div id="msg" class="msg"></div>
+</section>
+
+<main class="grid">
+  <section class="card">
+    <h2>Camera View</h2>
+    <img id="cam" alt="annotated camera frame (입력 없음)">
+    <p class="legend">초록 점: ORB 특징점 · 노란 선: 키프레임↔현재 프레임 회전 모델 인라이어 · 분홍 사각형: ArUco 마커</p>
+    <table class="kv" id="camTable"></table>
+  </section>
+
+  <section class="card">
+    <h2>360° Scan View</h2>
+    <div class="scanwrap">
+      <canvas id="scanCanvas" width="300" height="300"></canvas>
+      <table class="kv" id="scanTable"></table>
+    </div>
+    <div id="countdown" class="countdown hidden"></div>
+    <div class="row">
+      <label id="useRobotWrap" class="hidden"><input id="useRobot" type="checkbox"> 로봇 자동 회전 (15초 카운트다운 후 시작)</label>
+    </div>
+    <div class="row">
+      <button id="btnScanStart">360° 스캔 시작</button>
+      <button id="btnScanPause" class="secondary">일시정지</button>
+      <button id="btnScanResume" class="secondary">재개</button>
+      <button id="btnScanAbort" class="danger">중단 (SAFE_STOP)</button>
+      <button id="btnScanSave" class="secondary">결과 저장</button>
+    </div>
+    <p class="note" id="scanModeNote"></p>
+    <details><summary>상태 전이 로그</summary><ol id="events" class="events"></ol></details>
+  </section>
+
+  <section class="card wide">
+    <h2>Panoramic View <small class="muted">(방향 기반 원통 파노라마 — 추정 yaw 로 배치, 3D 복원 아님)</small></h2>
+    <div class="panowrap"><img id="pano" alt="panorama"></div>
+    <p class="legend">가운데 주황 선 = 스캔 시작 방향(0°), 좌측 = +(반시계), 빨간 선 = 현재 방향, 빗금 = 미관측 영역, 초록 점 = 주요 특징점.
+      <span id="covText"></span></p>
+  </section>
+
+  <section class="card">
+    <h2>Surrounding Map <small class="muted" id="polarKind"></small></h2>
+    <canvas id="polarCanvas" width="360" height="360"></canvas>
+    <p class="legend">실선 점 = 거리 측정됨(ArUco PnP) · 점선 방향선 = <b>bearing_only</b>(거리 미측정, 위치를 임의로 표시하지 않음) ·
+      바깥 고리 = 관측 완료 방위. 원점 = 스캔 위치(실험 기준 좌표, 절대 위치 아님).<br>
+      로봇 스캔 후: 파란 점 = 초음파 원시 샘플(정지 순간 측정), 부채꼴 띠 = <b>통합된 장애물</b> (방위 ±σ × 거리 ±σ, 색 = 카메라가 본 색, ×N = 통합된 샘플 수,
+      빨간 테두리 = 같은 방향 다른 거리 충돌). 같은 방향·같은 거리의 반복 관측은 새 점으로 추가하지 않고 통합한다.
+      방위 크기가 검증되지 않은 경우(가정 화각 + 루프 폐합 없음)는 통합하지 않고 점선으로만 표시한다.
+      초음파 빔이 넓어(약 15–30°, 가정) 콘 안의 가장 가까운 물체 거리이며, 로봇이 걸으며 도는 동안의 이동은 추정하지 않는다 (위치 불확실성으로만 표시).
+      <span id="rangeStatus" class="muted"></span></p>
+    <div class="row"><button class="secondary" id="btnRangeFetch">로봇 거리 로그 가져오기 (USB 재연결 후)</button>
+      <label>실제 총 회전 <input id="trueRot" type="text" size="5" placeholder="°"></label>
+      <button class="secondary" id="btnTrueRot" title="눈으로 본 실제 총 회전각. 방위를 스텝 번호 × (총각 ÷ 스텝 수)로 다시 계산한다">스텝 기준 방위 적용</button></div>
+    <table class="list" id="lmTable"></table>
+  </section>
+
+  <section class="card">
+    <h2>Localization Metrics</h2>
+    <canvas id="chartYaw" class="chart" width="460" height="130"></canvas>
+    <canvas id="chartFeat" class="chart" width="460" height="130"></canvas>
+    <canvas id="chartTime" class="chart" width="460" height="110"></canvas>
+    <table class="kv" id="metricTable"></table>
+  </section>
+
+  <section class="card">
+    <h2>Localization Diagnostics <small class="muted" id="diagSrc"></small></h2>
+    <table class="kv" id="diagTable"></table>
+    <p class="note">Raw Yaw = 키프레임 사슬 누적(보정 없음) · 보정 Yaw = 루프 폐합 보정 적용 후 (보정 전에는 N/A).
+      정지 drift = 영상이 정지한 동안의 Yaw 변화 (실제 Yaw 는 일정). 회전 누적 오차는 외부 기준(루프 폐합·실측 총 회전) 없이는 알 수 없다.
+      내부 파라미터가 <b>assumed</b> 이면 Yaw 크기는 초점거리 오차만큼 틀릴 수 있다 (보정값 아님).</p>
+  </section>
+
+  <section class="card">
+    <h2>Intrinsics · Ranging</h2>
+    <table class="kv" id="intrTable"></table>
+    <h2>Robot Control <small class="muted" id="robotPort"></small></h2>
+    <table class="kv" id="robotTable"></table>
+    <div class="row params">
+      <label>회전각 param <input id="rpAngle" type="number" value="25" min="-30" max="30"></label>
+      <label>보폭 mm <input id="rpStep" type="number" value="10" min="1" max="30"></label>
+      <label>이동 ms <input id="rpMove" type="number" value="1200" min="200" max="3000" step="100"></label>
+      <label>정지 ms <input id="rpSettle" type="number" value="1200" min="0" max="5000" step="100"></label>
+      <label>360° 스텝 수 <input id="rpSteps" type="number" value="54" min="1" max="60"></label>
+    </div>
+    <div class="row">
+      <button id="btnRobotTest">1스텝 시험 (15초 후)</button>
+      <button id="btnRobotStop" class="danger">로봇 정지 (USB 연결 시)</button>
+      <button id="btnRobotProbe" class="secondary">연결 확인</button>
+    </div>
+    <p class="note" id="robotReason"></p>
+    <p class="note">카운트다운 15초 동안 USB 선을 빼고 로봇에서 물러난다 (초음파 LED 노랑 깜빡임 = 카운트다운, 파랑 = 회전, 초록 = 완료, 빨강 = 중단).
+      USB 를 뺀 뒤에는 PC 에서 정지시킬 수 없다 → 비상 시 로봇 전원 스위치 OFF. 명령 회전각은 측정값이 아니며 실제 회전은 카메라로 측정한다.</p>
+  </section>
+
+  <section class="card">
+    <h2>Visual SLAM <small>stella_vslam · 자체 회전 추정과 별개 · <a href="/slam/" style="color:var(--accent)">SLAM Map Viewer 열기</a></small></h2>
+    <p class="note" id="slamNote"></p>
+    <table class="kv"><tbody id="slamKv"></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2>구현 상태</h2>
+    <table class="list" id="capTable"></table>
+  </section>
+
+  <section class="card">
+    <h2>저장된 스캔</h2>
+    <div class="row"><button id="btnScansRefresh" class="secondary">목록 새로고침</button>
+      <button id="btnUnload" class="secondary">불러온 결과 닫기</button></div>
+    <table class="list" id="scanList"></table>
+    <pre id="loadedJson" class="json hidden"></pre>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

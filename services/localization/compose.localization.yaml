@@ -1,0 +1,36 @@
+# =============================================================================
+# Dogistics — localization override (local development with the real MechDog camera)
+#
+# Usage (from the repository root):
+#   docker compose -f compose.yaml -f services/localization/compose.localization.yaml up -d --build localization
+#   -> dashboard: http://localhost:8090/
+#
+# What this adds to the `localization` service ONLY (other services are untouched):
+#   - network `robot-lan` (existing bridge network of compose.yaml) so the container can reach the
+#     camera AP (192.168.5.1) through the host. `backend` stays attached (internal MQTT network).
+#   - dashboard port bound to 127.0.0.1 only (not exposed to the LAN)
+#   - data volume for recordings / calibrations / scan outputs
+#
+# compose.yaml itself is not changed: the default stack keeps "no host ports" and the
+# localization container there runs the server without camera access.
+# Values come from the root `.env` (git-ignored); see services/localization/.env.example.
+# Relative paths below resolve against the project directory (repository root).
+# =============================================================================
+
+services:
+  localization:
+    environment:
+      LOC_ROBOT_ID: ${LOC_ROBOT_ID:-mechdog-01}
+      LOC_AUTOSTART: ${LOC_AUTOSTART:-live}
+      LOC_CAMERA_URL: ${LOC_CAMERA_URL:-http://192.168.5.1:81/stream}
+      LOC_CAMERA_BACKEND: ${LOC_CAMERA_BACKEND:-mjpeg}
+      LOC_ASSUMED_HFOV_DEG: ${LOC_ASSUMED_HFOV_DEG:-60}
+      LOC_ARUCO_DICT: ${LOC_ARUCO_DICT:-DICT_4X4_50}
+      LOC_ARUCO_MARKER_SIZE_M: ${LOC_ARUCO_MARKER_SIZE_M:-}
+    networks:
+      - backend
+      - robot-lan
+    ports:
+      - "127.0.0.1:${LOC_DASHBOARD_PORT:-8090}:8090"
+    volumes:
+      - ./services/localization/data:/app/data

@@ -1,0 +1,22 @@
+# Dogistics - overlay that lets real robots on the LAN reach the EXISTING mqtt service (authenticated).
+#
+#   MQTT_LAN_BIND=172.30.1.89 docker compose -f compose.yaml -f infra/mqtt/compose.robot-lan.yaml up -d mqtt
+#
+# * MQTT_LAN_BIND = the PC's LAN address (check with ipconfig before every run). Required: no default, so the
+#   broker is never published on 0.0.0.0 by accident. Do not port-forward 1883 on the router.
+# * Users / passwords: infra/mqtt/secrets/passwd (hashes, git-ignored), made by
+#   services/localization: python -m localization.robot mqtt-secrets   (plain passwords stay in
+#   services/localization/data/secrets/mqtt.json, git-ignored)
+# * The internal anonymous listener (1883 inside "backend") is unchanged for the other services.
+services:
+  mqtt:
+    restart: unless-stopped   # robots reconnect by themselves; the broker must come back after a PC / Docker restart
+    volumes:
+      - ./infra/mqtt/mosquitto.robot-lan.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./infra/mqtt/acl.robot-lan:/mosquitto/config/acl:ro
+      - ./infra/mqtt/secrets:/mosquitto/secrets:ro
+    networks:
+      - backend
+      - robot-lan
+    ports:
+      - "${MQTT_LAN_BIND:?set MQTT_LAN_BIND to the PC LAN IP}:1883:1884"

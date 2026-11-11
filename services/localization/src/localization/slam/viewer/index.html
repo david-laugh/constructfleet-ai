@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLAM Map Viewer</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  .slamgrid { display: grid; grid-template-columns: 300px minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px 16px 0; }
+  .slamgrid2 { display: grid; grid-template-columns: 300px minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; padding: 12px 16px 24px; }
+  @media (max-width: 1300px) { .slamgrid, .slamgrid2 { grid-template-columns: 1fr; } }
+  #map3d, #map2d { width: 100%; height: 560px; background: #0b0e12; border-radius: 6px; display: block; cursor: grab; touch-action: none; }
+  .mapwrap { position: relative; }
+  .overlay { position: absolute; left: 12px; top: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+  .lostbanner { position: absolute; left: 50%; top: 44px; transform: translateX(-50%); padding: 10px 18px; border-radius: 8px;
+                background: rgba(122, 29, 29, .92); color: #fff; font-weight: 700; font-size: 18px; pointer-events: none; text-align: center; }
+  .lostbanner small { display: block; font-weight: 400; font-size: 12px; }
+  .statebig { font-size: 22px; font-weight: 700; padding: 6px 10px; border-radius: 6px; text-align: center; margin-bottom: 8px; }
+  .st-Tracking { background: #133d24; color: var(--ok); }
+  .st-Initializing { background: #3d3113; color: var(--warn); }
+  .st-Lost, .st-DecodeError { background: #7a1d1d; color: #fff; }
+  .st-NotStarted, .st-Unknown { background: #222831; color: var(--muted); }
+  #engimg:not([src]) { visibility: hidden; }
+  #engimg { width: 100%; background: #000; border-radius: 4px; display: block; aspect-ratio: 4/3; object-fit: contain; }
+  .events { max-height: 260px; overflow-y: auto; font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+  .events div { padding: 1px 0; border-bottom: 1px solid #232932; }
+  .ev-tracking_lost, .ev-map_reset { color: var(--bad); }
+  .ev-relocalized, .ev-initialized { color: var(--ok); }
+  .ev-loop_closure { color: #d07bff; }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: 12px; color: var(--muted); }
+  .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .note { font-size: 12px; color: var(--muted); }
+  .warnbox { border: 1px solid var(--warn); color: var(--warn); border-radius: 6px; padding: 6px 8px; font-size: 12px; margin: 6px 0; }
+  .outcome-OK { color: var(--ok); } .outcome-PARTIAL, .outcome-SUSPECT { color: var(--warn); } .outcome-FAILED { color: var(--bad); }
+  select { width: 100%; }
+  .kv td { overflow-wrap: anywhere; }
+  #map2d { cursor: grab; }
+  #timeline { width: 100%; height: 380px; background: #0b0e12; border-radius: 6px; display: block; }
+  .layerbox { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; margin-left: 4px; }
+  .pill.gen { background: #133d24; color: var(--ok); } .pill.not { background: #3d3113; color: var(--warn); }
+  .pill.proj { background: #1d2b3d; color: #8fc1ff; }
+  .explgrid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; padding: 12px 16px 0; }
+  @media (max-width: 1300px) { .explgrid { grid-template-columns: 1fr; } }
+  #explmap { width: 100%; height: 600px; background: #0b0e12; border-radius: 6px; display: block; }
+  .xbtns button { margin: 2px 2px 2px 0; }
+  .xstate { font-size: 20px; font-weight: 700; padding: 6px 10px; border-radius: 6px; text-align: center; margin: 8px 0; background: #222831; color: var(--muted); }
+  .xs-move, .xs-turn, .xs-observe, .xs-running, .xs-init_slam { background: #133d24; color: var(--ok); }
+  .xs-relocalize, .xs-blocked_safety, .xs-halted_link, .xs-blocked, .xs-completed_candidate { background: #3d3113; color: var(--warn); }
+  .xs-failed, .xs-estop { background: #7a1d1d; color: #fff; }
+  .xs-completed { background: #13363d; color: #7fe3f0; }
+  button.estop { background: #b3261e; color: #fff; font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dogistics · Visual SLAM Map Viewer <small>stella_vslam (monocular) — 자체 Localization 과 별개</small></h1>
+  <div class="badges">
+    <span class="badge" id="bEngine">engine ?</span>
+    <span class="badge warn">지도 단위: 임의 스케일 (미터 아님)</span>
+    <span class="badge danger hidden" id="bSynthetic">SYNTHETIC — 시뮬레이션 데이터</span>
+    <a class="badge" href="/" style="color:inherit;text-decoration:none">← Localization Dashboard</a>
+  </div>
+</header>
+
+<div class="slamgrid">
+  <!-- left: control + metrics -->
+  <div>
+    <section class="card">
+      <h2>입력 / 실행</h2>
+      <div class="row"><select id="srcSel"></select></div>
+      <div class="row">
+        <label>재생 속도 <input type="text" id="speed" value="1" size="3"></label>
+        <label title="보정 파일이 없을 때만 사용. 가정값이다">HFOV(가정) <input type="text" id="hfov" placeholder="기본" size="4"></label>
+      </div>
+      <div class="row">
+        <button id="btnStart">SLAM 시작</button>
+        <button id="btnStop" class="danger">정지</button>
+      </div>
+      <div class="note">REPLAY 속도 1 = 실시간 (권장). 0 = 엔진이 받는 대로 최대 속도: 지도 작성이 못 따라가 정상 데이터도 Lost 될 수 있음 (README §15.2). LIVE 는 최신 프레임만 처리하고 밀린 프레임은 버린다(드롭 수 표시).</div>
+      <div id="err" class="warnbox hidden"></div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <h2>지도 데이터 · 동기화</h2>
+      <div class="row"><label style="width:100%">표시 대상
+        <select id="dataSel"><option value="live">LIVE / 실행 중 (REPLAY 포함)</option></select></label></div>
+      <div class="row"><label style="width:100%">비교 실행 (2D 궤적 겹치기)
+        <select id="cmpSel"><option value="">없음</option></select></label></div>
+      <div class="row"><label style="width:100%">Keyframe 선택 <span id="kfLabel" class="note"></span>
+        <input type="range" id="kfSlider" min="0" max="0" value="0" style="width:100%"></label></div>
+      <div class="layerbox">
+        <label><input type="checkbox" id="lPoints" checked> Map Points</label>
+        <label><input type="checkbox" id="lOcc" checked> Occupancy Grid</label>
+        <label><input type="checkbox" id="lObs" checked> Sensor Observations</label>
+        <label><input type="checkbox" id="lCam" checked> Camera Trajectory</label>
+        <label><input type="checkbox" id="lRobot"> Robot Trajectory</label>
+        <label><input type="checkbox" id="lKf" checked> Keyframes</label>
+      </div>
+      <div class="note" id="syncNote"></div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <h2>Tracking State</h2>
+      <div id="stateBig" class="statebig st-NotStarted">NotStarted</div>
+      <table class="kv"><tbody id="kvRun"></tbody></table>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <h2>입력 · 카메라</h2>
+      <table class="kv"><tbody id="kvSrc"></tbody></table>
+      <div id="intrWarn" class="warnbox hidden"></div>
+    </section>
+  </div>
+
+  <!-- center: 3d map -->
+  <div>
+    <section class="card">
+      <h2>SLAM 지도 <small class="note" id="mapInfo"></small></h2>
+      <div class="row legend">
+        <span><i class="sw" style="background:#9aa4b1"></i>Map Points</span>
+        <span><i class="sw" style="background:#ff7a45"></i>현재 추적 중 Map Points (local)</span>
+        <span><i class="sw" style="background:#4ea1ff"></i>Keyframes</span>
+        <span><i class="sw" style="background:#3ccf6e"></i>Camera Trajectory (online)</span>
+        <span><i class="sw" style="background:#ff5a5a"></i>현재 Camera Pose</span>
+        <span><i class="sw" style="background:#d07bff"></i>Loop edge</span>
+      </div>
+      <div class="row">
+        <button class="secondary" id="vTop">위에서</button>
+        <button class="secondary" id="vSide">옆에서</button>
+        <button class="secondary" id="vFit">전체 보기</button>
+        <label><input type="checkbox" id="follow"> 카메라 따라가기</label>
+        <label><input type="checkbox" id="showGraph" checked> Keyframe 그래프</label>
+        <label>점 크기 <input type="range" id="ptSize" min="1" max="4" value="2"></label>
+      </div>
+      <div class="mapwrap">
+        <canvas id="map3d"></canvas>
+        <div class="overlay" id="axisNote">좌표: SLAM 지도 좌표계 (원점 = 첫 Keyframe, 축 = 초기화 시 카메라 축). 드래그 회전 · 휠 확대 · 우클릭/Shift 드래그 이동</div>
+        <div class="lostbanner hidden" id="lostBanner">TRACKING LOST<small>현재 포즈 없음 — 엔진이 마지막으로 추적한 포즈를 회색 점선으로 표시 (추정·보간 안 함)</small></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- right: 2D spatial map -->
+  <div>
+    <section class="card">
+      <h2>2D Spatial Map <small class="note" id="map2dInfo"></small></h2>
+      <div class="row">
+        <button class="secondary" id="v2Top">Top (X-Y)</button>
+        <button class="secondary" id="v2Side">Side (X-Z)</button>
+        <button class="secondary" id="v2Fit">전체 보기</button>
+        <span id="layerState"></span>
+      </div>
+      <div class="row legend">
+        <span><i class="sw" style="background:#9aa4b1"></i>Projected SLAM Points</span>
+        <span><i class="sw" style="background:#3ccf6e"></i>Camera Traj.</span>
+        <span><i class="sw" style="background:#38d0d0"></i>Robot Traj.</span>
+        <span><i class="sw" style="background:#4ea1ff"></i>Keyframe</span>
+        <span><i class="sw" style="background:#ffd23f"></i>선택 KF</span>
+        <span><i class="sw" style="background:#d07bff"></i>비교 실행</span>
+        <span><i class="sw" style="background:#e8edf3"></i>Free</span>
+        <span><i class="sw" style="background:#ff5a5a"></i>Occupied</span>
+        <span><i class="sw" style="background:#2a313b"></i>Unknown</span>
+      </div>
+      <div class="mapwrap">
+        <canvas id="map2d"></canvas>
+        <div class="overlay" id="axis2d"></div>
+      </div>
+      <div class="warnbox" id="scaleBox"></div>
+    </section>
+  </div>
+</div>
+
+<!-- autonomous exploration (Phase 2: SIMULATION only) -->
+<div class="explgrid">
+  <div>
+    <section class="card">
+      <h2>Autonomous Exploration <span class="pill not">SIMULATION</span></h2>
+      <div class="note">Frontier-Based Exploration (Yamauchi). 실제 로봇 모드는 비활성: <span id="xReal"></span></div>
+      <div class="row"><label style="width:100%">공간 <select id="xWorld"></select></label></div>
+      <div class="row"><label>seed <input type="text" id="xSeed" value="0" size="3"></label>
+        <label>tick(s) <input type="text" id="xTick" value="0.15" size="4"></label>
+        <button class="secondary" id="xNew">새 세션</button></div>
+      <div class="row xbtns">
+        <button id="xArm">ARM</button><button id="xStart">START</button><button class="secondary" id="xPause">PAUSE</button>
+        <button class="danger" id="xStop">STOP</button><button class="estop" id="xEstop">EMERGENCY STOP</button>
+      </div>
+      <div id="xState" class="xstate">no session</div>
+      <table class="kv"><tbody id="xKv"></tbody></table>
+      <div id="xReasons" class="warnbox hidden"></div>
+    </section>
+    <section class="card" style="margin-top:12px">
+      <h2>MechDog MQTT <span class="pill proj">READ-ONLY</span> <small class="note" id="rInfo"></small></h2>
+      <div class="note">dogistics/robots/&lt;id&gt;/telemetry · status (5 Hz). 이 화면은 명령·heartbeat 를 보내지 않는다.</div>
+      <table class="kv"><tbody id="rKv"></tbody></table>
+    </section>
+    <section class="card" style="margin-top:12px">
+      <h2>탐색 이벤트</h2>
+      <div class="events" id="xEvents"></div>
+    </section>
+  </div>
+  <div>
+    <section class="card">
+      <h2>Exploration Map <small class="note" id="xInfo"></small></h2>
+      <div class="row legend">
+        <span><i class="sw" style="background:#e8edf3"></i>Free</span>
+        <span><i class="sw" style="background:#ff5a5a"></i>Occupied</span>
+        <span><i class="sw" style="background:#2a313b"></i>Unknown</span>
+        <span><i class="sw" style="background:#1f5e3a"></i>정지·회전 가능 (Explored, 로봇 안전)</span>
+        <span><i class="sw" style="background:#ff4fd8"></i>Frontier (후보)</span>
+        <span><i class="sw" style="background:#8a5a20"></i>Frontier (도달 불가·제외)</span>
+        <span><i class="sw" style="background:#ffd23f"></i>선택 목표</span>
+        <span><i class="sw" style="background:#4ea1ff"></i>Planned Path</span>
+        <span><i class="sw" style="background:#3ccf6e"></i>Actual Trajectory (추정)</span>
+        <span><i class="sw" style="background:#9aa4b1"></i>실제 벽 (시뮬레이션 정답)</span>
+      </div>
+      <div class="row layerbox">
+        <label><input type="checkbox" id="xlTruth" checked> 정답 벽</label>
+        <label><input type="checkbox" id="xlTrue" checked> 실제 로봇 위치(정답)</label>
+        <label><input type="checkbox" id="xlCone" checked> 마지막 초음파</label>
+      </div>
+      <canvas id="explmap"></canvas>
+      <div class="warnbox">시뮬레이션: 공간·로봇 움직임·초음파·SLAM 포즈가 모두 가상이다. 이 지도는 실제 로봇 결과가 아니다. 좌표 단위 m 는 시뮬레이션이 미터 단위이기 때문이며, 실제 단안 SLAM 은 스케일 보정 전까지 미터가 아니다. 왼쪽 위 3D SLAM 지도는 시뮬레이션 동안 갱신되지 않는다.</div>
+    </section>
+  </div>
+</div>
+
+<div class="slamgrid2">
+  <div>
+    <section class="card">
+      <h2>엔진 프레임 <small class="note">stella_vslam frame_publisher</small></h2>
+      <img id="engimg" alt="engine frame">
+      <div class="note" id="imgNote"></div>
+    </section>
+    <section class="card" style="margin-top:12px">
+      <h2>이벤트 <small class="note">Lost / Relocalization / Loop Closure / Map reset</small></h2>
+      <div class="events" id="events"></div>
+    </section>
+  </div>
+  <div>
+    <section class="card">
+      <h2>실행 분석 · 비교 <small class="note">선택 실행(A) vs 비교 실행(B): 상태 · 초기화/Lost/재위치/리셋 · Keyframe·Map Point 추이 · 처리 시간 vs 입력 간격 · 프레임 간 회전·이동</small></h2>
+      <canvas id="timeline"></canvas>
+      <div class="note" id="tlLegend"></div>
+      <table class="kv"><tbody id="tlInfo"></tbody></table>
+      <table class="kv"><tbody id="kvAnalysis"></tbody></table>
+    </section>
+  </div>
+  <div>
+    <section class="card">
+      <h2>저장된 실행 <small class="note">data/outputs/slam/</small></h2>
+      <table class="list"><thead><tr><th>run</th><th>source</th><th>status</th><th>outcome</th><th>KF / MP</th><th></th></tr></thead><tbody id="runs"></tbody></table>
+    </section>
+    <section class="card" style="margin-top:12px">
+      <h2>판정 규칙</h2>
+      <div class="note">
+        OK: 전체 프레임 80% 이상 · 초기화 후 90% 이상 Tracking, 지도 리셋 0회, Keyframe 기선 비율 ≥ 5% · SUSPECT: 엔진은 Tracking 이지만 Keyframe 이 장면 깊이에 비해 거의 움직이지 않음 (정지·순수 회전 입력의 퇴화 초기화 의심, 지도 형상 신뢰 불가) · PARTIAL: 초기화됐지만 기준 미달 · FAILED: 초기화 실패 또는 최종 지도 비어 있음. Keyframe 기선 비율 = Keyframe 중심 분포 범위 ÷ 첫 Keyframe 에서 Map Point 까지 거리 중앙값 (엔진 지도에서 계산).
+        모든 값은 엔진이 보고한 상태에서 계산한다. Loop Closure 는 엔진 Keyframe 그래프의 loop edge 가 생겼을 때만 표시한다.
+      </div>
+    </section>
+  </div>
+</div>
+<script src="/slam/viewer.js"></script>
+<script src="/slam/spatial.js"></script>
+<script src="/slam/explore.js"></script>
+</body>
+</html>

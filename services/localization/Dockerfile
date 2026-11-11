@@ -1,22 +1,49 @@
-# Dogistics — localization (개발용 빈 컨테이너)
+# Dogistics — localization
 #
-# 현재 이 이미지에는 애플리케이션 코드와 추가 패키지가 없다.
-# 컨테이너는 개발 환경 확인을 위해 대기 상태(sleep)로만 실행된다.
-# 실제 구현 시 언어/런타임, 의존성 설치, 실행 명령(CMD)을 이 파일에서 교체한다.
-# Base image(python:3.12-slim)는 잠정 선택이며 모듈 담당자가 변경할 수 있다.
+# Rotation-only orientation estimation, 360° panoramic scan, ArUco bearing/range and the
+# localization dashboard (FastAPI, port 8090 inside the container).
+#
+# Stages
+#   base     dependencies + source
+#   test     runs the pytest suite (CI convention: a stage named `test` is executed by CI)
+#   runtime  default target (last stage): `python -m localization serve`
+#
+# In the default compose.yaml the service is only on the internal `backend` network and publishes
+# no port, so the camera is NOT reachable there. Use services/localization/compose.localization.yaml
+# to add the `robot-lan` network, the dashboard port (127.0.0.1 only) and the data volume.
 
-FROM python:3.12-slim
+FROM python:3.12-slim AS base
 
 LABEL org.opencontainers.image.title="dogistics-localization" \
-      org.opencontainers.image.description="Dogistics localization service (placeholder, no application code yet)"
+      org.opencontainers.image.description="Dogistics localization: rotation-only orientation, 360 scan, dashboard"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app/src \
+    LOC_HOST=0.0.0.0 \
+    LOC_PORT=8090 \
+    LOC_DATA_DIR=/app/data
 
 WORKDIR /app
 
-# 개발 시에는 compose.yaml 의 bind mount(./src -> /app/src)가 이 내용을 덮어쓴다.
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# During development compose.yaml bind-mounts ./src over this copy.
 COPY src/ ./src/
 
-# Placeholder: 기능 구현 전까지 대기 명령만 수행
-CMD ["sleep", "infinity"]
+# ---------------------------------------------------------------------------
+FROM base AS test
+COPY requirements-dev.txt ./
+RUN pip install --no-cache-dir -r requirements-dev.txt
+COPY tests/ ./tests/
+RUN python -m pytest -q -p no:cacheprovider tests
+
+# ---------------------------------------------------------------------------
+FROM base AS runtime
+RUN mkdir -p /app/data
+EXPOSE 8090
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=3)"]
+CMD ["python", "-m", "localization", "serve"]

@@ -1,0 +1,36 @@
+# =============================================================================
+# Dogistics — Visual SLAM PoC override (stella_vslam engine for the localization service)
+#
+# Usage (from the repository root, together with the localization override):
+#   docker compose -f compose.yaml -f services/localization/compose.localization.yaml \
+#                  -f services/localization/compose.slam.yaml up -d --build localization slam-engine
+#   -> dashboard http://localhost:8090/   SLAM viewer http://localhost:8090/slam/
+#
+# Adds ONE service (`slam-engine`, headless stella_vslam TCP server, see slam_engine/Dockerfile) and sets
+# LOC_SLAM_ENGINE on `localization`. compose.yaml and the other services are not changed.
+# The engine port is also published on 127.0.0.1:7100 so a host-run localization server can use it.
+# The first build compiles g2o + stella_vslam (about 10-15 min with 16 threads).
+# =============================================================================
+
+services:
+  slam-engine:
+    build:
+      context: ./services/localization/slam_engine
+      args:
+        NUM_THREADS: ${SLAM_BUILD_THREADS:-8}
+    image: dogistics/slam-engine:dev
+    restart: unless-stopped
+    networks:
+      - backend
+      - robot-lan  # only so that the 127.0.0.1 port below is reachable (backend is internal)
+    ports:
+      - "127.0.0.1:${LOC_SLAM_ENGINE_PORT:-7100}:7100"
+    volumes:
+      # stella_vslam map databases (map reuse: hello.map_in / map_out = /maps/<name>), README §17.3
+      - ./services/localization/data/slam_maps:/maps
+
+  localization:
+    environment:
+      LOC_SLAM_ENGINE: slam-engine:7100
+    depends_on:
+      - slam-engine
