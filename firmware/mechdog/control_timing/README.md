@@ -43,6 +43,7 @@ PC 측 CLI: [`services/coordinator/src/control_timing.py`](../../../services/coo
 | `left <deg>` | `turn`, `angle_rad` + | `move(0, turn_left)` 를 **자이로 각도가 목표 − 2° 가 될 때까지** (`turn_mode: "imu"`, 기본) 또는 각도 ÷ `rate_left_deg_s` 초 동안 (`"time"`) |
 | `right <deg>` | `turn`, `angle_rad` − | 위와 같음, `turn_right` |
 | `stop` | `stop` | `move(0, 0)` |
+| `posture <mm>` (`--pitch <deg>`) | `set_posture`, `height_mm`, `pitch_deg` | `set_pose([0,0,h],[0,pitch,0])`, 0/0 이면 `set_default_pose()`. 범위 −25~+15 mm, ±17° |
 | `kick-left` / `kick-right` | `run_preset_action`, `preset_name` | `action_run("left_foot_kick")` 등, 끝은 `action_is_over()` 로 감지 (`presets` 목록만 허용) |
 
 자이로 방식: 시작할 때 1 s 동안 정지 상태로 영점을 잰다 (**시작 직후 로봇을 움직이지 말 것**). 회전이 끝나면 USB 로그에
@@ -110,8 +111,18 @@ python control_timing.py interval --intervals 0.5 1 2 -n 10
 python control_timing.py estop                 # 전체 정지
 python control_timing.py trial forward --values 2 5 10 20 -n 3    # 반복 측정: 매 회차 Enter -> 명령 -> 잰 값 입력
 python control_timing.py trial kick-left -n 5
+python control_timing.py approach --dx 3 --dy 5 --then kick-left --aim-dy 3     # 공 위치 -> 뒤로/회전/전진/차기
+python control_timing.py transport push -n 5 --goal-cm 50 --posture-mm -15       # 밀기 운반 (자세 낮춤)
+python control_timing.py transport kick -n 5                                     # 차기 운반 (공 위치 입력 반복)
+```
 
-# 카메라 (PC 가 카메라 AP HW_ESP32S3CAM 에 연결돼 있어야 함, 비밀번호 없음)
+자세별 전진 거리 (로봇 단독, USB): 정면 약 50 cm 앞에 상자를 세우고
+```powershell
+python -m mpremote connect COM4 resume run posture_sweep.py
+```
+
+카메라 (PC 가 카메라 AP HW_ESP32S3CAM 에 연결돼 있어야 함, 비밀번호 없음):
+```powershell
 python control_timing.py camera-fps --seconds 30                      # 카메라 수신 FPS
 python control_timing.py frame-cmd --every 1 2 4 8 16 --host 192.168.5.2 --port 1884
 #   N 프레임마다 명령 1개 (기본: left, 명령 하나 = 0.5 s 회전). 앞 명령이 끝나기 전에 다음 명령이 오면

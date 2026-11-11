@@ -45,9 +45,9 @@ except ImportError:  # pragma: no cover
 
 VERSION = "0.1"
 REPO_ROOT = Path(__file__).resolve().parents[3]
-ACTIONS = ("forward", "backward", "left", "right", "stop", "kick-left", "kick-right")
+ACTIONS = ("forward", "backward", "left", "right", "stop", "kick-left", "kick-right", "posture")
 DEFAULT_VALUE = {"forward": 10.0, "backward": 10.0, "left": 30.0, "right": 30.0, "stop": None,
-                 "kick-left": None, "kick-right": None}
+                 "kick-left": None, "kick-right": None, "posture": 0.0}
 PRESETS = {"kick-left": "left_foot_kick", "kick-right": "right_foot_kick"}   # SDK 내장 동작 이름
 UNITS = {"forward": "cm", "backward": "cm", "left": "deg", "right": "deg"}
 FINAL = {"completed", "failed", "cancelled", "superseded", "rejected", "expired"}
@@ -218,6 +218,10 @@ class Session:
             body = ("turn", {"angle_rad": r if action == "left" else -r})
         elif action in PRESETS:
             body = ("run_preset_action", {"preset_name": PRESETS[action]})
+        elif action == "posture":
+            # value = 몸 높이 변화 [mm] (음수 = 낮춤), --pitch = 앞뒤 기울기 [deg]. 0, 0 = 기본 자세
+            pitch = getattr(self.a, "pitch", 0.0) if value else 0.0
+            body = ("set_posture", {"height_mm": value or 0, "pitch_deg": pitch})
         else:
             body = ("stop", {})
         return {
@@ -528,8 +532,13 @@ def run_steps(s: "Session", steps: list[tuple[str, float | None]], mode: str, a)
     return True, recs
 
 
+HANGUL_KEYS = {"ㅛ": "y", "ㅜ": "n", "ㅂ": "q", "ㅎ": "g", "ㅌ": "x"}   # 한글 자판 상태로 친 y/n/q/g/x
+
+
 def ask(prompt: str) -> str:
     ans = input(prompt).strip()
+    if len(ans) == 1 and ans in HANGUL_KEYS:
+        ans = HANGUL_KEYS[ans]
     if ans.lower() == "q":
         raise KeyboardInterrupt
     return ans
@@ -579,7 +588,8 @@ def cmd_transport(a) -> int:
     kick = "kick-left" if a.method == "kick" else None
     print(f"[transport] {a.method}, 목표 {a.goal_cm} cm, {a.count}회. 'q' 종료.")
     if a.method == "push":
-        print("  매 회차: 공을 로봇 코 바로 앞(가운데)에 두고 Enter. 로봇이 목표 거리만큼 공을 밀며 전진합니다.")
+        print("  매 회차: 로봇 뒷발을 출발선에, 공을 왼쪽 앞발 바로 앞(1~2 cm)에 두고 Enter. 로봇이 목표 거리만큼 걸으며 발로 공을 몰고 갑니다.")
+        print("  (공 지름 약 5 cm 는 몸 아래로 지나가서 몸으로는 밀 수 없다 - 2026-11-11 실기)")
     else:
         print("  매 회차: 공을 로봇 왼발 앞에 두고 Enter. 찬 뒤 공 위치를 '앞cm 왼cm' 로 입력 (오른쪽은 음수).")
         print("  공이 목표선을 넘었으면 g, 공을 놓쳐 포기하면 x.")
@@ -592,7 +602,11 @@ def cmd_transport(a) -> int:
                 if a.method == "push":
                     rnd = 1
                     tr = time.perf_counter()
-                    ok, recs = run_steps(s, [("forward", a.goal_cm)], "transport", a)
+                    seq = [("forward", a.goal_cm)]
+                    if a.posture_mm:
+                        # 자세를 낮춘 채로 밀고, 끝나면 기본 자세로
+                        seq = [("posture", a.posture_mm)] + seq + [("posture", 0.0)]
+                    ok, recs = run_steps(s, seq, "transport", a)
                     all_recs += recs
                     ok_all = ok
                     rows.append({"method": "push", "trial": k, "round": 1, "ball_dx_cm": 0, "ball_dy_cm": 0,
@@ -616,7 +630,8 @@ def cmd_transport(a) -> int:
                                      "round_ms": f"{(time.perf_counter() - tr) * 1000:.0f}", "round_ok": int(ok)})
                         if not ok or rnd >= a.max_rounds:
                             break
-                        ans = ask_xy("    공 위치 (앞cm 왼cm / g=목표 도착 / x=포기) > ")
+                        ans = ask_xy("    공 위치 = 로봇 코(얼굴 앞면) 기준 '앞으로 cm  왼쪽 cm' 두 숫자 (오른쪽은 -, 예: 15 -3)\n"
+                                     "    / 공이 목표선을 넘었으면 g / 포기 x > ")
                         if ans == "g":
                             break
                         if ans == "x" or isinstance(ans, str):
@@ -627,10 +642,20 @@ def cmd_transport(a) -> int:
                         print("    계획: " + " -> ".join(f"{kk} {'' if vv is None else vv}".strip() for kk, vv in steps))
                 total = (time.perf_counter() - t0) * 1000
                 print(f"  #{k} 동작 끝: {total / 1000:.1f} s, 라운드 {rnd}")
-                succ = "" if gave_up else ask("    목표 도착? (y/n) > ").lower()[:1]
-                lost = ask("    공을 놓친 횟수 (엉뚱한 데로 감, 로봇이 공을 지나침 등) > ") or "0"
-                err = ask("    목표 지점에서 공까지 거리 cm (모르면 Enter) > ")
-                note = ask("    메모 (Enter 생략) > ")
+                if a.method == "push":
+                    # 목표선 없이: 공이 처음 자리에서 앞으로 몇 cm 갔는지 -> 오차 = 목표 거리 - 그 값
+                    moved = ask(f"    공이 처음 자리에서 앞으로 몇 cm 갔나요? (로봇은 {a.goal_cm:g} cm 걸음, 모르면 Enter) > ")
+                    mv = leading_number(moved)
+                    succ = ask("    공이 끝까지 로봇과 같이 갔나요? (y/n) > ").lower()[:1]
+                    lost = "0" if succ == "y" else (ask("    공이 몇 번 빠졌나요? (Enter = 1) > ") or "1")
+                    err = "" if mv is None else f"{a.goal_cm - mv:g}"
+                    note = ask("    메모 (Enter 생략) > ")
+                    note = (f"공 이동 {moved} cm; " if moved else "") + note
+                else:
+                    succ = "" if gave_up else ask("    목표 도착? (y/n) > ").lower()[:1]
+                    lost = ask("    공을 놓친 횟수 (엉뚱한 데로 감, 로봇이 공을 지나침 등) > ") or "0"
+                    err = ask("    목표선에서 공까지 거리 cm (넘었으면 -, 모르면 Enter) > ")
+                    note = ask("    메모 (Enter 생략) > ")
                 for row in rows:
                     if row.get("trial") == k and "success" not in row:
                         row.update({"trial_total_ms": f"{total:.0f}",
@@ -749,6 +774,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--done-timeout", type=float, default=15.0, help="done 대기 [s]")
     g.add_argument("--out", help="CSV 경로 (기본 data/control_timing/<날짜>/...)")
     g.add_argument("--no-heartbeat", action="store_true", help="하트비트를 보내지 않음 (정지 시험용)")
+    g.add_argument("--pitch", type=float, default=0.0, help="posture 명령의 앞뒤 기울기 [deg] (부호 미확인)")
 
     # 공통 옵션은 서브커맨드 뒤에 쓴다 (상위 파서에도 붙이면 서브파서 기본값이 덮어씀)
     ap = argparse.ArgumentParser(prog="control_timing", description=__doc__,
@@ -812,6 +838,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--goal-cm", type=float, default=50.0, help="출발 위치에서 목표선까지 [cm]")
     p.add_argument("-n", "--count", type=int, default=5)
     p.add_argument("--max-rounds", type=int, default=8, help="kick: 회차당 최대 차기 횟수")
+    p.add_argument("--posture-mm", type=float, default=0.0,
+                   help="push: 이만큼 몸을 낮춘 자세로 밀기 (예: -15). posture_sweep.py 결과로 정한다")
     p.set_defaults(fn=cmd_transport)
 
     p = sub.add_parser("frame-cmd", parents=[common],

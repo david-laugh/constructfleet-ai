@@ -58,6 +58,9 @@ DEFAULTS = {
     "presets": ["left_foot_kick", "right_foot_kick", "stand_four_legs"],
     "preset_max_ms": 6000,      # action_is_over() 가 끝을 알려주지 않을 때의 상한
     "preset_min_ms": 300,       # 시작 직후 action_is_over() 오판 방지
+    # set_posture 허용 범위 (출고 main.py 의 제한: 높이 -25~+15 mm, 기울기 ±17°)
+    "posture_height_range": [-25, 15],
+    "posture_pitch_max": 17,
     # 정지 후 흔들림이 가라앉는 시간 (P0-2 Step 10: 약 0.5 s). 이 시간 뒤 completed 발행
     "settle_ms": 500,
     # 회전: "imu" = 자이로 z 적분으로 목표 각도에서 정지, "time" = 보정표 속도로 시간 계산
@@ -352,6 +355,34 @@ def handle_command(raw):
         publish_result(cmd_id, "completed", trace_id=trace_id)
         return
 
+    if action == "set_posture":
+        # parameters: height_mm (음수 = 몸 낮춤), pitch_deg, duration_ms. 둘 다 0 이면 기본 자세.
+        # set_pose 는 절대값 (2026-11-10 실기: 기본 자세에서 transform([0,0,-25]) 과 같은 서보 값)
+        h = p.get("height_mm", 0)
+        pit = p.get("pitch_deg", 0)
+        ms = int(p.get("duration_ms", 800))
+        lo, hi = CFG["posture_height_range"]
+        if not isinstance(h, (int, float)) or not isinstance(pit, (int, float)) \
+                or not (lo <= h <= hi) or abs(pit) > CFG["posture_pitch_max"]:
+            publish_result(cmd_id, "rejected", "invalid_parameters",
+                           "height_mm in [%s,%s], |pitch_deg| <= %s" % (lo, hi, CFG["posture_pitch_max"]), trace_id)
+            return
+        publish_result(cmd_id, "accepted", trace_id=trace_id)
+        if active is not None:
+            end_active("superseded" if active.t_stop is None else "completed")
+            stop_motion()
+        try:
+            if h == 0 and pit == 0:
+                dog.set_default_pose(duration=ms)
+            else:
+                dog.set_pose([0, 0, h], [0, pit, 0], ms)
+        except Exception as e:
+            publish_result(cmd_id, "failed", "sdk_error", "posture: %s" % e, trace_id)
+            return
+        active = Active(cmd_id, trace_id, "posture", ms)
+        print("run", cmd_id, "posture height=%s pitch=%s" % (h, pit))
+        return
+
     if action == "run_preset_action":
         name = p.get("preset_name")
         if name not in CFG["presets"]:
@@ -453,6 +484,9 @@ def tick():
             if over or el >= a.run_ms:
                 print("preset done after %d ms (%s)" % (el, "action_is_over" if over else "max"))
                 a.t_stop = t   # 내장 동작은 스스로 끝나므로 move(0,0) 하지 않음
+        elif a.kind == "posture":
+            if time.ticks_diff(t, a.t0) >= a.run_ms:
+                a.t_stop = t   # 자세 변경은 move(0,0) 하지 않음 (자세 유지)
         elif a.target_deg is not None:
             integrate_yaw(a, t)
             if abs(a.yaw) >= a.target_deg - CFG["turn_lead_deg"] or time.ticks_diff(t, a.t0) >= a.run_ms:
@@ -491,7 +525,16 @@ def main():
     wifi_connect()
     sync_clock()
     print("clock synced:", clock_synced, utc_iso())
-    mqtt_connect()
+    # 처음 접속이 일시적으로 끊길 수 있다 (2026-11-11 실기: subscribe 중 ECONNABORTED) -> 몇 번 재시도
+    for attempt in range(1, 6):
+        try:
+            mqtt_connect()
+            break
+        except OSError as e:
+            print("mqtt connect failed (%d/5): %s" % (attempt, e))
+            if attempt == 5:
+                raise
+            time.sleep_ms(2000)
     last_ping = now()
     while True:
         try:
