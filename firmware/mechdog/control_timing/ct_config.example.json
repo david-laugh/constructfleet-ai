@@ -1,0 +1,35 @@
+{
+  "robot_id": "mechdog-01",
+  "wifi_ssid": "",
+  "wifi_password": "",
+  "broker_host": "",
+  "broker_port": 1883,
+  "topic_prefix": "dogistics/v1/robots",
+  "command_qos": 1,
+
+  "step_forward": 50,
+  "step_backward": -50,
+  "turn_left": 30,
+  "turn_right": -30,
+
+  "speed_forward_cm_s": 9.1,
+  "speed_backward_cm_s": 6.8,
+  "rate_left_deg_s": 11.0,
+  "rate_right_deg_s": 10.1,
+
+  "max_distance_m": 1.0,
+  "max_angle_deg": 180.0,
+  "min_action_ms": 200,
+  "max_action_ms": 10000,
+
+  "settle_ms": 500,
+  "turn_mode": "imu",
+  "turn_lead_deg": 2.0,
+  "gyro_bias_ms": 1000,
+  "presets": ["left_foot_kick", "right_foot_kick", "stand_four_legs"],
+  "preset_max_ms": 6000,
+  "preset_min_ms": 300,
+  "heartbeat_timeout_ms": 2000,
+  "loop_sleep_ms": 5,
+  "mqtt_keepalive_s": 30
+}

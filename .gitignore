@@ -4,6 +4,9 @@
 !.env.example
 *.pem
 *.key
+# MechDog Wi-Fi 설정 (P0-3 control_timing). 예시 파일(ct_config.example.json)만 커밋한다
+firmware/mechdog/control_timing/ct_config*.json
+!firmware/mechdog/control_timing/ct_config.example.json
 
 # --- Local-only Compose overrides (e.g. temporary host port bindings) ---
 compose.override.yaml
