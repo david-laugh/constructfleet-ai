@@ -5,7 +5,7 @@
 | 담당 모듈 | `services/perception`, `services/robot-gateway` |
 | 주관 | Member 02 |
 | 기록 스키마 | [`metrics/vision-metrics.v1`](../../contracts/schemas/metrics/vision-metrics.v1.schema.json), [`object-detection.v1`](../../contracts/schemas/object-detection.v1.schema.json) |
-| 상태 | 계획 수립 |
+| 상태 | 1차 측정 (2026-11-11) |
 
 ## 1. 검증 목적
 
@@ -16,9 +16,9 @@
 
 | 항목 | 값 |
 |---|---|
-| 카메라 모듈 (모델, 장착 위치, 화각) | **미확인** |
-| 스트리밍 방식 (MJPEG/HTTP, RTSP, UDP, SDK API 등) | **미확인** |
-| 지원 해상도 / FPS | **미확인** |
+| 카메라 모듈 (모델, 장착 위치, 화각) | Hiwonder ESP32-S3 비전 모듈, 머리 정면, 렌즈 높이 약 130 mm. 화각 미측정 |
+| 스트리밍 방식 (MJPEG/HTTP, RTSP, UDP, SDK API 등) | 자체 AP `HW_ESP32S3CAM`, HTTP MJPEG `http://192.168.5.1:81/stream` (확인) |
+| 지원 해상도 / FPS | 320×240, 수신 5.8–10.1 fps (기본 설정, 확인) |
 | 중앙 PC 사양 (CPU/GPU) | TBD |
 | 네트워크 (Wi-Fi 규격, AP 위치) | TBD |
 
@@ -75,7 +75,9 @@
 
 | 날짜 | 세션 ID | 로봇 | 조건 | 해상도 | 수신 FPS | 지연 | 손실 | 검출 결과 | 기록자 | 보고서 링크 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | |
+| 2026-11-11 | first-look | mechdog (1대) | 공 없음, 천장 조명, 정지 | 320×240 | 9.03 | 미측정 | 미측정 | 오검출 0/100 (YOLO26n) | 박여름 | [member-02 11/11](../reports/member-02/2026-11-11-p0-1-ball-model-and-bench.md) |
+| 2026-11-11 | multi | mechdog (1대) | 테니스공·남색 공 약 50 cm, 형광등, 정지 | 320×240 | 미측정 | 미측정 | 미측정 | 테니스공 `sports ball` 90 %, 둥근 물체 묶음 97 % / 남색 공 0 % | 박여름 | [member-02 11/11](../reports/member-02/2026-11-11-p0-1-ball-model-and-bench.md) |
+| 2026-11-11 | dist | mechdog (1대) | 테니스공 약 20 cm, 형광등, 정지 | 320×240 | 미측정 | 미측정 | 미측정 | `sports ball` 0 %, 둥근 물체 묶음 100 % | 박여름 | [member-02 11/11](../reports/member-02/2026-11-11-p0-1-ball-model-and-bench.md) |
 
 ## 9. 추후 실제 기능 개발과의 연결성
 
