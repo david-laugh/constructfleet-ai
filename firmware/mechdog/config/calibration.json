@@ -1,0 +1,22 @@
+{
+  "version": "0.1.1",
+  "robot_id": "mechdog-01",
+  "measured": "2026-11-09",
+  "source": "docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md",
+  "conditions": "실내 평탄 바닥, 기본 서기 자세, 비전 카메라 장착, move(step, turn) 연속 실행, 반복 3회",
+  "linear": {
+    "_note": "속도 = (4초 거리 - 2초 거리) / 2초. 출발·정지 손실 = 2초 거리 - 2 x 속도. 옆 밀림·회전은 4초 기준 평균, 좌 -, 우 + (로봇 기준), 회전 + = 반시계(좌)",
+    "fwd50":   {"step": 50,   "speed_cm_s": 9.1,  "start_stop_loss_cm": 0.3, "lateral_cm_4s": -3.7, "yaw_deg_4s": 0.4,   "battery_v": "7.1-7.5"},
+    "fwd100":  {"step": 100,  "speed_cm_s": 15.6, "start_stop_loss_cm": 3.6, "lateral_cm_4s": -6.5, "yaw_deg_4s": 5.8,   "battery_v": "7.1-7.5",
+                "high_battery": {"speed_cm_s": 17.2, "start_stop_loss_cm": 0.8, "battery_v": "7.8-8.2", "measured": "2026-11-10",
+                                 "_note": "게이트웨이 forward 30/50/100 (7회) 직선 맞춤, 잔차 최대 1.6 cm, 방향 유지 on. 1 m 당 옆 밀림 약 -16 cm"}},
+    "back50":  {"step": -50,  "speed_cm_s": 6.8,  "start_stop_loss_cm": 1.0, "lateral_cm_4s": -2.9, "yaw_deg_4s": 2.9,   "battery_v": "7.7-8.1"},
+    "back100": {"step": -100, "speed_cm_s": 12.2, "start_stop_loss_cm": 6.0, "lateral_cm_4s": -12.5, "yaw_deg_4s": -45.5, "battery_v": "7.7-8.1",
+                "_warning": "4초 동안 오른쪽으로 22~57도 회전. 속도는 회전 영향으로 과소 추정 가능. 2초 이내로만 사용 권장"}
+  },
+  "turn": {
+    "_note": "move(0, turn). 회전 속도 = (4초 각도 - 2초 각도) / 2초, IMU yaw 적분",
+    "left30":  {"turn": 30,  "rate_deg_s": 11.0, "deg_2s": 23.4,  "deg_4s": 45.5,  "center_drift_cm_4s": "관찰상 제자리"},
+    "right30": {"turn": -30, "rate_deg_s": 10.1, "deg_2s": -16.4, "deg_4s": -36.7, "center_drift_cm_4s": "왼쪽 13~15 (실측 3회)"}
+  }
+}

@@ -70,8 +70,13 @@
 | `dogistics/v1/robots/{robot_id}/command/result` | CommandResult | 1 | no |
 | `dogistics/v1/world/state` | WorldState | 1 | yes |
 | `dogistics/v1/metrics/{metric_kind}` | *Metrics / PipelineTiming | 0 | no |
+| `dogistics/v1/robots/all/heartbeat` | 중앙 PC 생존 신호 (내용 `{timestamp, seq}`, 수신 측은 도착만 사용) | 0 | no |
+| `dogistics/v1/robots/all/emergency-stop` | 전체 로봇 즉시 정지 (내용 무관) | 1 | **no** |
 
 - 위 Topic 은 **중앙 PC 내부 서비스 간** 통신용이다. MechDog 펌웨어가 이를 지원한다고 가정하지 않는다.
+- **P0-3 실험 (2026-11-10, 미합의)**: 로봇이 와이파이로 브로커에 직접 접속해 `command` 를 구독하고 `command/result` 를 발행하는 구성을 시험했다.
+  `heartbeat`(1 s 주기, 2 s 끊기면 로봇 로컬 정지)와 `emergency-stop` 은 이 실험에서 추가했다. 로봇의 `command/result` 발행은 QoS 0 이다
+  (MicroPython `umqtt.simple` 의 QoS 1 발행이 제어 루프를 막음). 채택 여부는 [daily 2026-11-10](../daily/2026-11-10.md) 참고.
 - QoS/Retain 값은 P0-3 측정 결과를 반영해 조정한다.
 - `{robot_id}` 와 메시지 본문의 `robot_id` 는 반드시 일치해야 한다.
 
@@ -115,7 +120,7 @@
 
 ## 8. Open Issues
 
-- [ ] MechDog 통신 방식 (Wi-Fi TCP/UDP, BLE, Serial, SDK API) 확인
+- [ ] MechDog 통신 방식 (Wi-Fi TCP/UDP, BLE, Serial, SDK API) 확인 — Wi-Fi + MQTT 직접 접속 동작 확인 (P0-3, 2026-11-10), USB 시리얼 게이트웨이 (P0-2). 채택 미정
 - [ ] 영상 수신 주체(직접 vs gateway 중계) 결정
 - [ ] 로봇 촬영 시각 제공 여부 및 시계 동기화 방법
 - [ ] Telemetry / Command 주기 결정 (P0-3 결과)

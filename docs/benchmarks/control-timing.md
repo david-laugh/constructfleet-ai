@@ -5,7 +5,7 @@
 | 담당 모듈 | `services/robot-gateway`, `services/perception`, `services/coordinator` |
 | 주관 | Member 04 |
 | 기록 스키마 | [`metrics/pipeline-timing.v1`](../../contracts/schemas/metrics/pipeline-timing.v1.schema.json) |
-| 상태 | 계획 수립 |
+| 상태 | 진행 중 — 1단계 명령 전달 왕복 측정 (2026-11-10, 로봇 1대) |
 
 ## 1. 검증 목적
 
@@ -93,7 +93,23 @@ Camera Capture → Image Reception → Perception → Decision → Command Trans
 
 | 날짜 | 세션 ID | 로봇 수 | 구성 | Capture FPS | Vision FPS | Perception (p50/p95) | Decision (p50/p95) | Response (p50/p95) | E2E (p50/p95) | 누락/중복 | 기록자 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | | |
+| 2026-11-10 | ping-132357 | 1 | PC → MQTT(QoS 1) → 로봇 직접 접속, 핫스팟 2.4 GHz | 미측정 | 미측정 | 미측정 | 미측정 | 93.1 / 236.2 ms (ack 왕복, stop 100회) | 미측정 | 0 / 0 | Member 04 |
+| 2026-11-10 | interval-132512, -132533 | 1 | 동일, 간격 2 / 1 / 0.5 / 0.2 / 0.1 / 0.05 s | 미측정 | 미측정 | 미측정 | 미측정 | 65.8–100.6 / 127.2–322.7 ms (간격별) | 미측정 | 0 / 0 (150회) | Member 04 |
+| 2026-11-10 | camera-fps-140531 | 1 | PC 를 카메라 AP(`HW_ESP32S3CAM`)에 연결, MJPEG `:81/stream` 20 s, 로봇 정지 | **10.99** (PC 수신 기준, 프레임 간격 p50 90.1 / p95 129.5 / 최대 181.9 ms) | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — | Member 04 |
+
+### 2026-11-10 1단계 측정 메모 (명령 전달 왕복)
+
+- Response 는 `robot_response − command_sent` 를 **PC 시계로 잰 왕복**(명령 송신 → 로봇 `accepted` 수신)이다. 로봇 시계는 쓰지 않았다.
+- 간격별 상세, 동작 명령(forward 10 cm: done 1732 ms, left 30°: done 3354 ms), 하트비트 끊김 정지(약 2 s)는
+  [작업 보고서](../reports/member-04/2026-11-10-p0-3-mqtt-command-loop.md) 참고.
+- stop 명령 기준이다. 걷는 명령의 연속 전송·로봇 4대 동시·E2E 는 미측정.
+- 같은 날 15:50 재측정 9.56 fps (로봇 정지), 로봇 회전 중 8.9–9.5 fps.
+- **N 프레임마다 명령 (명령 길이 0.5 s, 카메라 AP)**: N=1, 2 끊김 0% / N=4 24% / N=8, 16 100%. 0.8 s 명령 N=8 50%.
+  → 명령 간격 + 통신 지연 < 명령 길이 일 때 연속 동작. 카메라 AP 경유 ack 왕복 p50 241.7 / p95 326.2 ms, 3회 중 2회 연결 끊김.
+  상세는 작업 보고서 참고.
+- Capture FPS 는 로봇이 촬영 시각을 주지 않으므로 **PC 수신 간격**으로 대체했다 (§5 규칙). 320×240 기준 프레임 평균 4.7 KB.
+  같은 카메라 펌웨어로 Member 03 로봇은 약 8.4 fps 였다.
+- 도구: `services/coordinator/src/control_timing.py`, `firmware/mechdog/control_timing/mqtt_robot.py`.
 
 ## 9. 추후 실제 기능 개발과의 연결성
 
