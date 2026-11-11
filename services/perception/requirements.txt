@@ -1,0 +1,7 @@
+# P0-1 ball_bench.py. Verified with Python 3.14 on Windows 10 (yolo, color, onnx detectors).
+opencv-python-headless==5.0.0.93
+numpy==2.5.4
+requests==2.34.2
+onnxruntime==1.31.0
+ultralytics==8.4.174
+# .eim 검출기(Linux/WSL/Docker 전용)를 쓸 때만: pip install edge_impulse_linux
