@@ -16,6 +16,7 @@ from localization.engine import Engine
 from localization.scan.robot_control import RobotControlUnavailable
 from localization.scan.state import ScanError
 from localization.slam.api import make_router as make_slam_router
+from localization.explore.api import make_explore_router
 from localization.spatial.api import make_spatial_router
 
 DASHBOARD_DIR = Path(__file__).parent / "dashboard"
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.slam = slam_mgr
     app.include_router(slam_router)
     app.include_router(make_spatial_router(settings, slam_mgr))
+    app.include_router(make_explore_router())
 
     @app.get("/healthz")
     def healthz():
@@ -217,6 +219,15 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         return {"ok": True}
 
     # ---------------------------------------------------------------- robot
+    from localization.robot.mqtt_monitor import TelemetryMonitor
+
+    mqtt_monitor = TelemetryMonitor()
+
+    @app.get("/api/robot/mqtt")
+    def robot_mqtt():
+        """Read-only MQTT telemetry / status of the robot (the dashboard never publishes)."""
+        return mqtt_monitor.snapshot()
+
     @app.get("/api/robot/capabilities")
     def robot_caps():
         return eng.controller.capabilities()

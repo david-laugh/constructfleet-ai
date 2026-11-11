@@ -42,7 +42,9 @@ class OccupancyGrid:
 
     def integrate(self, x: float, y: float, sensor_heading: float, range_m: float, range_sigma_m: float,
                   beam_half_rad: float, pos_sigma_m: float = 0.0, heading_sigma_rad: float = 0.0,
-                  max_range_m: float = 4.0) -> int:
+                  max_range_m: float = 4.0, free_half_rad: float | None = None, l_free: float = L_FREE,
+                  stop_at_occupied: bool = False, free_full_within_m: float = 0.0, flat_free: bool = False,
+                  l_occ: float = L_OCC) -> int:
         """One valid reading from a sensor at (x, y) [m, map frame] looking along `sensor_heading` [rad]."""
         if not (math.isfinite(range_m) and 0 < range_m <= max_range_m):
             return 0
@@ -57,14 +59,26 @@ class OccupancyGrid:
             return 0
         w = np.clip(1.0 - (ang / half) ** 2, 0.0, 1.0)
         free = in_cone & (r < range_m - 2 * sig)
+        if free_half_rad is not None:
+            # surfaces hit at a grazing angle near the cone edge may not echo: only the central wedge is declared free
+            free &= (np.abs(ang) <= free_half_rad + heading_sigma_rad) | (r <= free_full_within_m)
+        if stop_at_occupied and free.any():
+            # a free ray ends at the first cell already believed occupied (1 deg bins): a reading that passes a wall at
+            # a grazing angle (no echo from it) must not erase that wall or declare the space behind it free
+            occ_now = in_cone & (self.logodds >= np.log(P_OCC / (1 - P_OCC)))
+            if occ_now.any():
+                b = np.round(np.degrees(ang)).astype(np.int32) + 180
+                first = np.full(361, np.inf)
+                np.minimum.at(first, b[occ_now], r[occ_now])
+                free &= r < first[b] - self.resolution_m
         occ = in_cone & (np.abs(r - range_m) <= 2 * sig)
         # occupied evidence is spread over the arc: the echo came from *somewhere* on it
         arc_cells = max(1, int(occ.sum()))
         arc_share = min(1.0, 6.0 / arc_cells) ** 0.5
         g = np.exp(-0.5 * ((r - range_m) / max(sig, 1e-3)) ** 2)
         upd = np.zeros_like(self.logodds)
-        upd[free] = L_FREE * w[free]
-        upd[occ] += (L_OCC * w * g * arc_share)[occ]
+        upd[free] = l_free if flat_free else l_free * w[free]
+        upd[occ] += (l_occ * w * g * arc_share)[occ]
         self.logodds = np.clip(self.logodds + upd, L_MIN, L_MAX)
         self.hits[in_cone] += 1
         self.updates += 1

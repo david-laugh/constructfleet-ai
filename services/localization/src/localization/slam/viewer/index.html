@@ -40,6 +40,16 @@
   .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; margin-left: 4px; }
   .pill.gen { background: #133d24; color: var(--ok); } .pill.not { background: #3d3113; color: var(--warn); }
   .pill.proj { background: #1d2b3d; color: #8fc1ff; }
+  .explgrid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; padding: 12px 16px 0; }
+  @media (max-width: 1300px) { .explgrid { grid-template-columns: 1fr; } }
+  #explmap { width: 100%; height: 600px; background: #0b0e12; border-radius: 6px; display: block; }
+  .xbtns button { margin: 2px 2px 2px 0; }
+  .xstate { font-size: 20px; font-weight: 700; padding: 6px 10px; border-radius: 6px; text-align: center; margin: 8px 0; background: #222831; color: var(--muted); }
+  .xs-move, .xs-turn, .xs-observe, .xs-running, .xs-init_slam { background: #133d24; color: var(--ok); }
+  .xs-relocalize, .xs-blocked_safety, .xs-halted_link, .xs-blocked, .xs-completed_candidate { background: #3d3113; color: var(--warn); }
+  .xs-failed, .xs-estop { background: #7a1d1d; color: #fff; }
+  .xs-completed { background: #13363d; color: #7fe3f0; }
+  button.estop { background: #b3261e; color: #fff; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -161,6 +171,60 @@
   </div>
 </div>
 
+<!-- autonomous exploration (Phase 2: SIMULATION only) -->
+<div class="explgrid">
+  <div>
+    <section class="card">
+      <h2>Autonomous Exploration <span class="pill not">SIMULATION</span></h2>
+      <div class="note">Frontier-Based Exploration (Yamauchi). 실제 로봇 모드는 비활성: <span id="xReal"></span></div>
+      <div class="row"><label style="width:100%">공간 <select id="xWorld"></select></label></div>
+      <div class="row"><label>seed <input type="text" id="xSeed" value="0" size="3"></label>
+        <label>tick(s) <input type="text" id="xTick" value="0.15" size="4"></label>
+        <button class="secondary" id="xNew">새 세션</button></div>
+      <div class="row xbtns">
+        <button id="xArm">ARM</button><button id="xStart">START</button><button class="secondary" id="xPause">PAUSE</button>
+        <button class="danger" id="xStop">STOP</button><button class="estop" id="xEstop">EMERGENCY STOP</button>
+      </div>
+      <div id="xState" class="xstate">no session</div>
+      <table class="kv"><tbody id="xKv"></tbody></table>
+      <div id="xReasons" class="warnbox hidden"></div>
+    </section>
+    <section class="card" style="margin-top:12px">
+      <h2>MechDog MQTT <span class="pill proj">READ-ONLY</span> <small class="note" id="rInfo"></small></h2>
+      <div class="note">dogistics/robots/&lt;id&gt;/telemetry · status (5 Hz). 이 화면은 명령·heartbeat 를 보내지 않는다.</div>
+      <table class="kv"><tbody id="rKv"></tbody></table>
+    </section>
+    <section class="card" style="margin-top:12px">
+      <h2>탐색 이벤트</h2>
+      <div class="events" id="xEvents"></div>
+    </section>
+  </div>
+  <div>
+    <section class="card">
+      <h2>Exploration Map <small class="note" id="xInfo"></small></h2>
+      <div class="row legend">
+        <span><i class="sw" style="background:#e8edf3"></i>Free</span>
+        <span><i class="sw" style="background:#ff5a5a"></i>Occupied</span>
+        <span><i class="sw" style="background:#2a313b"></i>Unknown</span>
+        <span><i class="sw" style="background:#1f5e3a"></i>정지·회전 가능 (Explored, 로봇 안전)</span>
+        <span><i class="sw" style="background:#ff4fd8"></i>Frontier (후보)</span>
+        <span><i class="sw" style="background:#8a5a20"></i>Frontier (도달 불가·제외)</span>
+        <span><i class="sw" style="background:#ffd23f"></i>선택 목표</span>
+        <span><i class="sw" style="background:#4ea1ff"></i>Planned Path</span>
+        <span><i class="sw" style="background:#3ccf6e"></i>Actual Trajectory (추정)</span>
+        <span><i class="sw" style="background:#9aa4b1"></i>실제 벽 (시뮬레이션 정답)</span>
+      </div>
+      <div class="row layerbox">
+        <label><input type="checkbox" id="xlTruth" checked> 정답 벽</label>
+        <label><input type="checkbox" id="xlTrue" checked> 실제 로봇 위치(정답)</label>
+        <label><input type="checkbox" id="xlCone" checked> 마지막 초음파</label>
+      </div>
+      <canvas id="explmap"></canvas>
+      <div class="warnbox">시뮬레이션: 공간·로봇 움직임·초음파·SLAM 포즈가 모두 가상이다. 이 지도는 실제 로봇 결과가 아니다. 좌표 단위 m 는 시뮬레이션이 미터 단위이기 때문이며, 실제 단안 SLAM 은 스케일 보정 전까지 미터가 아니다. 왼쪽 위 3D SLAM 지도는 시뮬레이션 동안 갱신되지 않는다.</div>
+    </section>
+  </div>
+</div>
+
 <div class="slamgrid2">
   <div>
     <section class="card">
@@ -198,5 +262,6 @@
 </div>
 <script src="/slam/viewer.js"></script>
 <script src="/slam/spatial.js"></script>
+<script src="/slam/explore.js"></script>
 </body>
 </html>

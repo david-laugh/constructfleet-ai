@@ -1,0 +1,14 @@
+# Dogistics - ACL for the authenticated LAN listener (1884). One broker user per robot, named like the robot_id;
+# topic base dogistics/robots/<robot_id>. The pattern lines give EVERY robot user access to its own topics only.
+
+pattern write dogistics/robots/%u/telemetry
+pattern write dogistics/robots/%u/status
+pattern write dogistics/robots/%u/command_result
+pattern read dogistics/robots/%u/command
+
+user dogistics-pc
+topic read dogistics/robots/+/telemetry
+topic read dogistics/robots/+/status
+topic read dogistics/robots/+/command_result
+topic write dogistics/robots/+/command
+topic readwrite dogistics/robots/+/vision/frame
