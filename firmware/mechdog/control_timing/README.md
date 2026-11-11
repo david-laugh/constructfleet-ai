@@ -1,11 +1,11 @@
 # firmware/mechdog/control_timing
 
-P0-3 인식–판단–제어 주기 실험용 로봇 스크립트 (Member 04). PC 가 MQTT 로 보낸 명령을 로봇이 와이파이로 받아 실행하고 결과를 돌려준다.
+P0-3 인식–판단–제어 주기 실험용 로봇 스크립트 (이수민, Member 03). PC 가 MQTT 로 보낸 명령을 로봇이 와이파이로 받아 실행하고 결과를 돌려준다.
 Member 01 의 `firmware/mechdog/src/`(USB 시리얼 게이트웨이)와 분리된 별도 폴더다.
 
 > **검증 상태 (2026-11-10):** 실제 MechDog 1대에서 와이파이(휴대폰 핫스팟 2.4 GHz) 접속, NTP, `ping`·`interval`(stop 330회 누락 0),
 > forward·left 동작과 완료 보고, 하트비트 끊김 시 약 2 s 후 정지를 확인했다. 실제 이동 거리·회전각, 로봇 여러 대 동시는 미측정.
-> 결과: [`docs/reports/member-04/2026-11-10-p0-3-mqtt-command-loop.md`](../../../docs/reports/member-04/2026-11-10-p0-3-mqtt-command-loop.md)
+> 결과: [`docs/reports/member-03/2026-11-11-p0-3-control-timing-and-transport.md`](../../../docs/reports/member-03/2026-11-11-p0-3-control-timing-and-transport.md)
 
 > **중요:** 출고 `main.py`(스마트폰 앱 BLE 제어)가 돌고 있으면 메모리 부족으로 와이파이가 실패하거나 보드가 크래시한다.
 > 원본을 백업한 뒤 로봇 `:main.py` 를 `main_idle.py` 로 바꾸고 실행한다 (아래). 이 동안 스마트폰 앱 조종은 안 된다.
