@@ -35,8 +35,10 @@ BRIDGE_SOURCE = FW_DIR / "dgbridge.py"
 NET_SOURCE = FW_DIR / "dgnet.py"
 MODULE_SOURCES = {"dgbridge": FW_DIR / "dgbridge.py", "dgnet": FW_DIR / "dgnet.py", "dgmqtt": FW_DIR / "dgmqtt.py"}
 BOOT_SOURCE = FW_DIR / "dg_main.py"
-FACTORY_MAIN = Path(__file__).resolve().parents[3] / "data" / "robot_backup" / "mechdog-01_factory" / "main.py"
-FACTORY_MAIN_SHA256 = "8e9604878bb3e261deb9cdddae2aac45d8ed1b96e9e4539b18a6677ab2e83a1d"
+# 2026-11-11 mechdog-01 was reflashed with MechDog_260306 firmware: its factory main.py (BLE+Wi-Fi, MechDog instance
+# named `doghw`) differs from the 2024 one kept in mechdog-01_factory/ (sha256 8e9604878bb3...).
+FACTORY_MAIN = Path(__file__).resolve().parents[3] / "data" / "robot_backup" / "mechdog-01_factory_260306" / "main.py"
+FACTORY_MAIN_SHA256 = "1bf4592bef08948004508984b9fce34747a3ef5a6dd94751ae07425ca3e19c37"
 DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 WIFI_CRED_FILE = DATA_DIR / "secrets" / "wifi.json"          # user-provided, git-ignored
 SESSION_FILE = DATA_DIR / "outputs" / "robot_bridge" / "wifi_session.json"
