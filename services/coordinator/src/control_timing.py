@@ -220,6 +220,9 @@ class Session:
             body = ("turn", {"angle_rad": r if action == "left" else -r})
         elif action in PRESETS:
             body = ("run_preset_action", {"preset_name": PRESETS[action]})
+        elif action == "head-down":
+            # value = 머리 숙임 [deg] (pitch + = 숙임, 11-11 관찰), 높이는 그대로. 0 = 기본 자세
+            body = ("set_posture", {"height_mm": 0, "pitch_deg": value or 0})
         elif action == "posture":
             # value = 몸 높이 변화 [mm] (음수 = 낮춤), --pitch = 앞뒤 기울기 [deg]. 0, 0 = 기본 자세
             pitch = getattr(self.a, "pitch", 0.0) if value else 0.0
@@ -520,6 +523,7 @@ def decide_follow(det: dict | None, a) -> tuple[str, float | None, str]:
     bb, img = det["bounding_box"], det.get("image_size") or {"width_px": 320, "height_px": 240}
     W, H = img["width_px"], img["height_px"]
     off = (bb["x_px"] + bb["width_px"] / 2 - W / 2) / (W / 2)      # -1 왼쪽 끝 ~ +1 오른쪽 끝
+    off -= getattr(a, "aim_off", 0.0)          # 차기: 공을 화면 가운데가 아니라 차는 발 앞에 맞춤
     bottom = (bb["y_px"] + bb["height_px"]) / H
     if bottom >= a.near_bottom:
         return "stop", None, "arrived"         # 공이 화면 아래에 닿음 = 코 앞 (더 가까우면 화면에서 잘림)
@@ -566,8 +570,16 @@ def cmd_follow(a) -> int:
         s.client.subscribe([(t_det, 1), (a.timing_topic, 0)])
         print(f"검출 대기: {t_det} , {a.timing_topic}")
         print(f"{a.every}프레임마다 판단, 명령 하나 {a.walk_ms} ms 분량. 최대 {a.seconds}s, Ctrl+C 로 정지")
+        if a.head_down:
+            # 카메라가 바닥 공을 보도록 머리를 숙인 채 걷는다 (17° 에서 걷기 정상, 11-11 실기)
+            hr = s.send("head-down", a.head_down, "follow-posture")
+            hr.done.wait(a.done_timeout)
+            print(f"머리 숙임 {a.head_down}° → {hr.final_status or '응답 없음'}")
+            time.sleep(0.5)
+            while not frames.empty():       # 숙이기 전 장면은 버림
+                frames.get_nowait()
         t_end = time.perf_counter() + a.seconds
-        k, lost, last_action = 0, 0, None
+        k, lost, last_action, kicks = 0, 0, None, 0
         try:
             while time.perf_counter() < t_end:
                 try:
@@ -596,6 +608,9 @@ def cmd_follow(a) -> int:
                     break
                 if reason == "no_ball" and (lost < a.miss_ok + 1 or last_action == "stop"):
                     continue    # 한두 번 놓친 건 앞 명령을 계속 (P0-1 검출률 약 90%), 이미 멈췄으면 stop 반복 안 함
+                kicking = reason == "arrived" and a.kick != "none"
+                if kicking:
+                    action, reason = a.kick, "arrived_kick"     # ③ 차기 → 다시 다가가기 → 차기
                 decided = datetime.now(timezone.utc)
                 r = s.send(action, value, "follow")
                 r.note = reason
@@ -612,12 +627,28 @@ def cmd_follow(a) -> int:
                                ball_w=round(bb["width_px"] / img["width_px"], 3))
                 recs.append((r, {"t": t, "rx": rx, "decided": decided, "row": row}))
                 print(f"\r{fid} {reason:>10} → {action} {'' if value is None else value}   ", end="")
+                if kicking:
+                    # 차기는 끝날 때까지 기다린다 (약 2.5 s). 그동안 쌓인 프레임은 차기 전 장면이라 버림
+                    r.done.wait(a.done_timeout)
+                    kicks += 1
+                    print(f"\n차기 {kicks}/{a.kicks}: {r.final_status or '응답 없음'}")
+                    with dets_lock:
+                        dets.clear()
+                    while not frames.empty():
+                        frames.get_nowait()
+                    k, lost, last_action = 0, 0, None
+                    if r.final_status != "completed" or kicks >= a.kicks:
+                        break
+                    t_end = max(t_end, time.perf_counter() + a.seconds_per_kick)
+                    continue
                 if reason == "arrived" and a.stop_on_arrive:
                     print("\n공 앞에 도착 → 종료")
                     break
         except KeyboardInterrupt:
             print("\nCtrl+C → 정지")
         s.send("stop", None, "follow-stop").done.wait(a.done_timeout)
+        if a.head_down:
+            s.send("head-down", 0.0, "follow-posture").done.wait(a.done_timeout)
         deadline = time.perf_counter() + a.done_timeout
         for r, _ in recs:
             r.done.wait(max(0.0, deadline - time.perf_counter()))
@@ -660,7 +691,9 @@ def cmd_follow(a) -> int:
         xs = [row[key] for row in rows if row[key] != ""]
         if xs:
             print(f"    {label:<26} p50 {pct(xs, 50):7.1f}  p95 {pct(xs, 95):7.1f}  최대 {max(xs):7.1f} ms")
-    moving = [r for r, _ in recs if r.action != "stop"][:-1]
+    if a.kick != "none":
+        print(f"    차기 {kicks}번 (최대 {a.kicks})")
+    moving = [r for r, _ in recs if r.action not in ("stop", "kick-left", "kick-right")][:-1]
     if moving:
         cut = sum(1 for r in moving if r.final_status == "completed")
         print(f"    움직임 끊김: {cut}/{len(moving)} (앞 명령이 끝나 멈춘 뒤 다음 명령이 옴)")
@@ -1062,6 +1095,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seconds", type=float, default=30.0, help="최대 실행 시간 [s]")
     p.add_argument("--frame-timeout", type=float, default=3.0, help="이 시간 동안 프레임 기록이 없으면 종료 [s]")
     p.add_argument("--timing-topic", default="dogistics/v1/metrics/pipeline-timing")
+    p.add_argument("--head-down", type=float, default=0.0,
+                   help="시작할 때 머리를 숙일 각도 [deg] (카메라로 바닥 공 보기, 최대 17), 끝나면 기본 자세")
+    p.add_argument("--kick", choices=("none", "kick-left", "kick-right"), default="none",
+                   help="③ 공 앞에 도착하면 차고 다시 따라감 (기본 none = 도착하면 멈춤)")
+    p.add_argument("--kicks", type=int, default=3, help="--kick: 최대 차기 횟수")
+    p.add_argument("--seconds-per-kick", type=float, default=20.0,
+                   help="--kick: 차기 뒤 다시 공까지 가는 데 주는 시간 [s] (--seconds 를 늘려 줌)")
+    p.add_argument("--aim-off", type=float, default=0.0,
+                   help="공을 맞출 화면 가로 위치 (-1 왼쪽 ~ +1 오른쪽, 기본 0 가운데). "
+                        "kick-left 는 왼발 앞이라 음수 (값 미측정)")
     p.set_defaults(fn=cmd_follow)
 
     p = sub.add_parser("camera-fps", help="로봇 카메라 MJPEG 수신 FPS 측정 (MQTT 불필요)")
