@@ -1,0 +1,1527 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dogistics Scenario Simulator</title>
+<!--
+  Dogistics — 4대 MechDog 협동 시나리오 시뮬레이터 (회의용, 독립 실행 HTML)
+  * SCENARIO SIMULATION — NOT REAL ROBOT DATA
+  * 실제 로봇·MQTT·Docker·SLAM 서버에 연결하지 않는다. 외부 네트워크/CDN 없음.
+  * 모든 이동·관측·지도·통신·임무 분배는 아래 SCENES / PLANS / EVENTS 의 사전 정의(Mock) 데이터 재생이다.
+  * 화면 상태는 재생 시각 T 하나로부터 결정적으로 재구성된다 (render(T)): Pause / Seek / Scene 이동에도 상태가 꼬이지 않는다.
+  * URL 옵션: ?scene=5  ?t=60000 (ms)  ?play=1  ?speed=2
+-->
+<style>
+:root {
+  --bg: #0b1017;
+  --panel: #121a24;
+  --panel-2: #172231;
+  --line: #24324a;
+  --text: #e6edf6;
+  --muted: #8ea0b8;
+  --dim: #5d6d84;
+  --accent: #38bdf8;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --r1: #22d3ee;
+  --r2: #a78bfa;
+  --r3: #fb923c;
+  --r4: #4ade80;
+  --sim: #f59e0b;
+  --font: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Consolas", "D2Coding", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); }
+body { overflow: hidden; }
+button, select { font-family: inherit; }
+
+.app {
+  height: 100vh; width: 100vw;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) minmax(0, 27vh);
+  gap: 10px; padding: 10px 12px 12px;
+}
+
+/* ---------- header ---------- */
+header {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 18px;
+  padding: 8px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.brand { display: flex; align-items: baseline; gap: 14px; white-space: nowrap; }
+.brand .logo { font-size: 28px; font-weight: 800; letter-spacing: 0.14em; }
+.brand .logo span { color: var(--accent); }
+.brand .sub { font-size: 13px; color: var(--muted); letter-spacing: 0.18em; font-weight: 600; }
+.simbadge {
+  justify-self: center; display: flex; align-items: center; gap: 10px;
+  padding: 7px 18px; border-radius: 8px; font-weight: 800; font-size: 15px; letter-spacing: 0.08em;
+  color: #1a1204; background: repeating-linear-gradient(135deg, #f59e0b 0 14px, #fbbf24 14px 28px);
+  box-shadow: 0 0 0 2px rgba(245,158,11,0.35);
+  white-space: nowrap;
+}
+.simbadge .dot { width: 10px; height: 10px; border-radius: 50%; background: #7c2d12; }
+.scene-now { text-align: right; white-space: nowrap; }
+.scene-now .k { font-size: 12px; color: var(--muted); letter-spacing: 0.12em; }
+.scene-now .v { font-size: 19px; font-weight: 700; }
+.scene-now .v small { color: var(--muted); font-weight: 500; font-size: 14px; margin-left: 6px; }
+
+/* ---------- controls ---------- */
+.controls {
+  display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
+  padding: 7px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.btn {
+  height: 34px; min-width: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.btn:hover { border-color: #3b5272; background: #1c2a3d; }
+.btn.primary { background: #0e3a55; border-color: #1f6f9c; }
+.btn.primary:hover { background: #12496b; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { height: 32px; padding: 0 11px; border: 0; background: var(--panel-2); color: var(--muted); font-weight: 700; cursor: pointer; }
+.seg button.on { background: #1f6f9c; color: #fff; }
+.timeline { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px; }
+.tl-bar { position: relative; height: 18px; display: flex; gap: 2px; cursor: pointer; }
+.tl-seg { position: relative; height: 100%; background: #1b2738; border-radius: 3px; overflow: hidden; }
+.tl-seg .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, #0e7490, #38bdf8); }
+.tl-seg .lbl { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: #cfe3f5; pointer-events: none; }
+.tl-seg.cur { outline: 1.5px solid #7dd3fc; }
+.tl-time { font-family: var(--mono); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+select.scene-select {
+  height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+  padding: 0 8px; font-size: 13px; max-width: 250px;
+}
+.kbd-hint { font-size: 11px; color: var(--dim); white-space: nowrap; }
+
+/* ---------- main ---------- */
+.main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 520px); gap: 10px; min-height: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-height: 0; position: relative; }
+.panel-title {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 14px 7px; font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: 0.08em;
+  border-bottom: 1px solid var(--line);
+}
+.panel-title .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 5px; background: #2a1f08; color: var(--sim); border: 1px solid #5b4210; letter-spacing: 0.04em; }
+
+.map-panel { display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+.map-wrap { position: relative; min-height: 0; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.caption {
+  position: absolute; left: 14px; top: 12px; max-width: min(560px, 52%);
+  background: rgba(8, 13, 20, 0.86); border: 1px solid #2b3d58; border-left: 4px solid var(--accent);
+  border-radius: 10px; padding: 10px 14px; pointer-events: none;
+
+}
+.caption .num { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 700; letter-spacing: 0.1em; }
+.caption .ttl { font-size: 20px; font-weight: 800; margin: 2px 0 4px; }
+.caption .ttl small { font-size: 14px; color: var(--muted); font-weight: 600; margin-left: 6px; }
+.caption .desc { font-size: 13.5px; line-height: 1.5; color: #c9d6e6; }
+.caption.compact { padding: 6px 12px; }
+.caption.compact .desc { display: none; }
+.caption.compact .ttl { font-size: 16px; margin: 0; }
+.legend {
+  display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 7px 14px; border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--muted);
+}
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 1px solid rgba(255,255,255,.15); }
+
+/* final overlay */
+.final {
+  position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+  background: rgba(5, 9, 15, 0.72); backdrop-filter: blur(1.5px);
+}
+.final.show { display: flex; }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+.final-card {
+  width: min(880px, 92%); background: #0e1622; border: 1px solid #2f4566; border-radius: 16px; padding: 26px 32px 22px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.5); text-align: center;
+}
+.final-card .big { font-size: clamp(26px, 3.2vw, 46px); font-weight: 900; letter-spacing: 0.08em; }
+.final-card .big span { color: var(--ok); }
+.final-card .s { color: var(--muted); margin: 6px 0 18px; font-size: 15px; }
+.final-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 22px; text-align: left; margin: 0 auto 16px; max-width: 700px; }
+.final-grid div { font-size: 15.5px; padding: 7px 12px; border-radius: 8px; background: #132034; border: 1px solid #22344f; opacity: .25; transition: opacity .4s; }
+.final-grid div.on { opacity: 1; }
+.final-grid b { color: var(--ok); margin-right: 8px; }
+.final-grid small { color: var(--muted); margin-left: 6px; }
+.final-note { font-size: 13px; color: #fcd34d; background: #2a1f08; border: 1px solid #5b4210; border-radius: 8px; padding: 9px 12px; line-height: 1.5; }
+.final-btns { margin-top: 14px; display: flex; gap: 10px; justify-content: center; }
+
+/* robot panel */
+.robot-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.robots { display: grid; grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 10px; min-height: 0; }
+.rcard {
+  display: grid; grid-template-columns: 6px 1fr; background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 10px; overflow: hidden; min-height: 0;
+}
+.rcard .bar { background: var(--c); }
+.rcard .body { padding: 7px 11px; display: grid; grid-template-rows: auto 1fr auto; gap: 3px; min-height: 0; overflow: hidden; }
+.rhead { display: flex; align-items: center; gap: 8px; }
+.rid { font-size: 18px; font-weight: 900; color: var(--c); font-family: var(--mono); }
+.rname { font-size: 12px; color: var(--muted); }
+.link { margin-left: auto; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 20px; letter-spacing: 0.06em; }
+.link.on { background: rgba(52,211,153,.14); color: var(--ok); border: 1px solid rgba(52,211,153,.45); }
+.link.off { background: rgba(148,163,184,.1); color: var(--dim); border: 1px solid #334155; }
+.link.warn { background: rgba(251,191,36,.14); color: var(--warn); border: 1px solid rgba(251,191,36,.5); }
+.rrows { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: 13.5px; align-content: start; }
+.rrows .k { color: var(--dim); font-size: 12px; white-space: nowrap; padding-top: 1px; }
+.rrows .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rrows .v.role { font-weight: 700; }
+.prog { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--dim); }
+.prog .track { flex: 1; height: 7px; background: #0d1520; border-radius: 4px; overflow: hidden; }
+.prog .track div { height: 100%; width: 0; background: var(--c); border-radius: 4px; transition: width .15s linear; }
+.prog .pct { font-family: var(--mono); width: 34px; text-align: right; }
+
+/* bottom */
+.bottom { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px; min-height: 0; }
+.log-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.log { overflow-y: auto; padding: 8px 12px; font-family: var(--mono); font-size: 13px; line-height: 1.55; }
+.log .row { display: grid; grid-template-columns: 62px 92px 1fr; gap: 6px; white-space: nowrap; }
+.log .row .tm { color: var(--dim); }
+.log .row .sc { color: #6b8cb4; }
+.log .row .tx { white-space: normal; }
+.log .row.new { animation: flash 1.2s ease; }
+@keyframes flash { from { background: rgba(56,189,248,.18); } to { background: transparent; } }
+.t-sys .tx { color: #cbd5e1; } .t-net .tx { color: #7dd3fc; } .t-map .tx { color: #c4b5fd; }
+.t-obj .tx { color: #fca5a5; } .t-task .tx { color: #67e8f9; } .t-warn .tx { color: var(--warn); } .t-ok .tx { color: var(--ok); }
+
+.prog-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.mp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 7px 14px; min-height: 0; overflow: hidden; }
+.mp h4 { margin: 0 0 4px; font-size: 12px; color: var(--muted); letter-spacing: 0.08em; font-weight: 700; }
+.steps { display: grid; grid-template-columns: 1fr; gap: 1px; }
+.step { display: flex; align-items: center; gap: 8px; font-size: 12.5px; line-height: 1.25; padding: 1px 8px; border-radius: 6px; cursor: pointer; color: var(--dim); }
+.step:hover { background: #1a2638; }
+.step .n { font-family: var(--mono); font-size: 11.5px; width: 22px; }
+.step .ic { width: 14px; text-align: center; }
+.step.done { color: #9fb3c9; } .step.done .ic { color: var(--ok); }
+.step.cur { color: #fff; background: #12324a; font-weight: 700; } .step.cur .ic { color: var(--accent); }
+.meter { margin-bottom: 6px; }
+.meter .row { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 3px; }
+.meter .row b { font-family: var(--mono); }
+.meter .track { height: 9px; background: #0d1520; border-radius: 5px; overflow: hidden; }
+.meter .track div { height: 100%; width: 0; border-radius: 5px; }
+.crit { display: grid; gap: 0; font-size: 12px; line-height: 1.32; }
+.crit div { color: var(--dim); }
+.crit div.on { color: #d1fae5; }
+.crit div .ic { display: inline-block; width: 16px; }
+.crit div.on .ic { color: var(--ok); }
+.note-sm { font-size: 11px; color: var(--dim); margin-top: 6px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="logo">DOG<span>I</span>STICS</div>
+      <div class="sub">MULTI-ROBOT COLLABORATIVE SYSTEM</div>
+    </div>
+    <div class="simbadge" title="이 화면의 모든 수치·좌표·이벤트는 사전 정의한 시나리오 데이터입니다"><span class="dot"></span>SCENARIO SIMULATION — NOT REAL ROBOT DATA</div>
+    <div class="scene-now"><div class="k">CURRENT SCENE</div><div class="v" id="sceneNow">—</div></div>
+  </header>
+
+  <div class="controls">
+    <button class="btn primary" id="bPlay" title="재생 / 일시정지 (Space)">▶ Play</button>
+    <button class="btn" id="bPrev" title="이전 Scene (←)">⏮ Prev</button>
+    <button class="btn" id="bNext" title="다음 Scene (→)">Next ⏭</button>
+    <button class="btn" id="bReset" title="처음으로 (R)">⟲ Reset</button>
+    <div class="seg" id="speed" title="재생 속도 (1 / 2 / 4)">
+      <button data-s="1" class="on">1x</button><button data-s="2">2x</button><button data-s="4">4x</button>
+    </div>
+    <div class="timeline">
+      <div class="tl-bar" id="tlBar"></div>
+      <div class="tl-time"><span id="tlNow">00:00</span><span class="kbd-hint">Space 재생 · ←/→ Scene · R 리셋 · F 전체화면 · 타임라인 클릭 이동</span><span id="tlTotal">00:00</span></div>
+    </div>
+    <select class="scene-select" id="sceneSel" title="Scene 직접 이동"></select>
+    <button class="btn" id="bFull" title="전체화면 (F)">⛶ 전체화면</button>
+  </div>
+
+  <div class="main">
+    <section class="panel map-panel">
+      <div class="map-wrap" id="mapWrap">
+        <canvas id="map"></canvas>
+        <div class="caption" id="caption"><div class="num" id="capNum"></div><div class="ttl" id="capTtl"></div><div class="desc" id="capDesc"></div></div>
+        <div class="final" id="final">
+          <div class="final-card">
+            <div class="big">DOGISTICS — <span>MISSION COMPLETE</span></div>
+            <div class="s">목표 시나리오 연출 종료 · Scenario playback finished</div>
+            <div class="final-grid" id="finalGrid"></div>
+            <div class="final-note">※ “완료”는 이 HTML 시나리오 연출의 종료를 뜻합니다. 실제 프로젝트 구현 및 검증 완료를 의미하지 않습니다.<br>
+              공의 물리적 이송은 별도 메커니즘 검증이 필요한 <b>목표 기능</b>이며, 화면의 모든 위치·지도·이벤트는 사전 정의한 Mock 데이터입니다.</div>
+            <div class="final-btns"><button class="btn primary" id="bReplay">⟲ 처음부터 다시 보기</button><button class="btn" id="bCloseFinal">지도 보기 (닫기)</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#3a414c"></i>Unknown 미지</span>
+        <span><i style="background:#e7ecf2"></i>Free 빈 공간</span>
+        <span><i style="background:#1a1e25"></i>Occupied 장애물</span>
+        <span><i style="background:linear-gradient(90deg,#22d3ee55,#a78bfa55,#fb923c55,#4ade8055)"></i>Local map (로봇별, 공유 전)</span>
+        <span><i style="background:transparent;border:2px dashed #22d3ee"></i>Frontier 탐색 경계</span>
+        <span><i style="background:#fbbf2466"></i>Ultrasonic 초음파</span>
+        <span><i style="background:transparent;border:1px dashed #94a3b8"></i>Camera FOV (SLAM 개념)</span>
+        <span><i style="background:#38bdf8;border-radius:50%"></i>Data packet (MQTT 개념)</span>
+      </div>
+    </section>
+
+    <section class="panel robot-panel">
+      <div class="panel-title">ROBOT STATUS · 로봇 상태 <span class="tag" id="allocTag">SCENARIO DATA</span></div>
+      <div class="robots" id="robots"></div>
+    </section>
+  </div>
+
+  <div class="bottom">
+    <section class="panel log-panel">
+      <div class="panel-title">EVENT LOG · 이벤트 로그 <span class="tag">SCRIPTED EVENTS</span></div>
+      <div class="log" id="log"></div>
+    </section>
+    <section class="panel prog-panel">
+      <div class="panel-title">MISSION PROGRESS · 임무 진행 <span class="tag">SIMULATED</span></div>
+      <div class="mp">
+        <div>
+          <h4>SCENES (클릭하여 이동)</h4>
+          <div class="steps" id="steps"></div>
+        </div>
+        <div>
+          <div class="meter"><div class="row"><span>전체 시나리오 진행</span><b id="mScen">0%</b></div><div class="track"><div id="mScenBar" style="background:linear-gradient(90deg,#0e7490,#38bdf8)"></div></div></div>
+          <div class="meter"><div class="row"><span>지도 탐색 연출 진행률 <span style="color:var(--sim)">(SIMULATED)</span></span><b id="mMap">0%</b></div><div class="track"><div id="mMapBar" style="background:linear-gradient(90deg,#6d28d9,#a78bfa)"></div></div></div>
+          <h4 style="margin-top:4px" title="체크 = 해당 개념 기능의 시나리오 연출이 재생됨. 실제 구현·검증 여부가 아닙니다.">완료 조건 · 개념 기능 연출 <span style="color:var(--sim)">(연출 기준 · 실제 검증 아님)</span></h4>
+          <div class="crit" id="crit"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ============================================================================================
+ * 0. 진단 (콘솔 오류 수집 — 검증용)
+ * ========================================================================================== */
+const DIAG = { errors: [], warnings: [] };
+window.addEventListener("error", (e) => { DIAG.errors.push(String(e.message || e)); });
+
+/* ============================================================================================
+ * 1. 시나리오 정의 (Mock data)
+ * ========================================================================================== */
+const SCENES = [
+  { id: 1, title: "System Initialization", ko: "시스템 초기화", duration: 10000,
+    desc: "미지의 공간(Unknown Grid)에 MechDog 4대를 배치합니다. 중앙 PC · MQTT Broker · World Model · Coordinator가 차례로 준비되고, 로봇은 R1~R4로 등록됩니다." },
+  { id: 2, title: "Autonomous Exploration", ko: "자율 탐색", duration: 22000,
+    desc: "로봇 4대가 서로 다른 구역으로 출발합니다. 알려진 공간과 미지 공간의 경계(Frontier)를 향해 이동하고, 장애물을 만나면 정지 후 방향을 바꿉니다." },
+  { id: 3, title: "2D Mapping", ko: "2D 지도 생성", duration: 18000,
+    desc: "초음파 관측으로 Unknown 셀이 Free / Occupied로 바뀌며 2D Occupancy Grid가 점진적으로 드러납니다. 카메라 기반 위치 추정(SLAM)은 개념 요소로 표시합니다." },
+  { id: 4, title: "Shared World Model", ko: "공유 월드 모델", duration: 16000,
+    desc: "로봇별 Local Map(색상)이 중앙 PC로 전송되어 하나의 Shared Map(중립색)으로 통합됩니다. 같은 장애물의 중복 관측은 하나로 합쳐지고, 다른 로봇의 탐색 결과를 재사용합니다." },
+  { id: 5, title: "Object Detection", ko: "목표 물체 인식", duration: 14000,
+    desc: "로봇이 색이 다른 공 3개를 발견합니다. 감지 이벤트와 Object ID가 World Model에 등록됩니다. (인식 모델 실행이 아닌 시나리오 이벤트 재생)" },
+  { id: 6, title: "Multi-Robot Task Allocation", ko: "다중 로봇 역할 분담", duration: 12000,
+    desc: "Coordinator가 로봇 위치와 상태를 확인하고 역할을 배정합니다: 탐색 · 물체 감시 · 경로 지원 · 목표 임무. (Scripted Task Allocation — 배분 알고리즘 실행 아님)" },
+  { id: 7, title: "Collaborative Execution", ko: "협업 임무 수행", duration: 22000,
+    desc: "R3가 경로를 앞서 확인하다 새 장애물을 발견하고, 공유 지도가 갱신됩니다. R4는 갱신된 지도로 우회 경로를 다시 계획합니다. 공 이송은 개념 연출(목표 기능)입니다." },
+  { id: 8, title: "Dynamic Reallocation", ko: "동적 임무 재배정", duration: 24000,
+    desc: "R3가 이동 중 통과 불가 구간을 만나 임무를 수행할 수 없게 됩니다. 상태를 보고받은 Coordinator가 대체 경로에 가까운 R1에게 임무를 재배정하고, 임무가 재개됩니다." },
+  { id: 9, title: "Mission Completed", ko: "임무 완료", duration: 12000,
+    desc: "지도 생성 · 목표 물체 식별 · 역할 분담 · 정보 공유의 목표 시나리오가 끝났습니다. (시나리오 연출 종료이며 실제 구현·검증 완료를 뜻하지 않습니다)" },
+];
+let acc = 0;
+for (const s of SCENES) { s.start = acc; acc += s.duration; s.end = acc; }
+const TOTAL = acc;
+const at = (scene, ms) => SCENES[scene - 1].start + ms;
+
+/* ---- 예제 평면도 (36 x 22 셀). 실측 공간이 아니다. ---- */
+const W = 36, H = 22, STRIP = 9, VW = W + STRIP;
+const occ0 = new Uint8Array(W * H);
+const I = (x, y) => y * W + x;
+function setO(g, x, y) { if (x >= 0 && y >= 0 && x < W && y < H) g[I(x, y)] = 1; }
+function hline(y, x0, x1, gaps) { for (let x = x0; x <= x1; x++) if (!gaps.some(([a, b]) => x >= a && x <= b)) setO(occ0, x, y); }
+function vline(x, y0, y1, gaps) { for (let y = y0; y <= y1; y++) if (!gaps.some(([a, b]) => y >= a && y <= b)) setO(occ0, x, y); }
+function box(x0, y0, x1, y1, g = occ0) { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) setO(g, x, y); }
+hline(0, 0, W - 1, []); hline(H - 1, 0, W - 1, []); vline(0, 0, H - 1, []); vline(W - 1, 0, H - 1, []);
+hline(9, 0, W - 1, [[5, 7], [16, 18], [28, 30]]);          // 북쪽 방 ↔ 복도
+hline(13, 0, W - 1, [[3, 8], [15, 17], [28, 30]]);         // 복도 ↔ 남쪽 방 (Base 개방)
+vline(12, 0, 9, [[4, 6]]);                                  // Room A ↔ B 연결문
+vline(23, 0, 9, []);                                        // Room B | C
+vline(11, 13, H - 1, [[16, 18]]);                           // Base ↔ Room D 연결문
+vline(23, 13, H - 1, [[16, 18]]);                           // Room D ↔ E 연결문
+box(3, 3, 4, 4); box(8, 6, 9, 7);                           // Room A 가구
+box(14, 6, 15, 7); box(20, 2, 21, 3);                       // Room B
+box(26, 3, 27, 5); box(31, 6, 32, 7);                       // Room C
+box(15, 18, 16, 19); box(19, 15, 20, 16);                   // Room D
+box(26, 18, 27, 19); box(32, 15, 33, 16);                   // Room E
+
+const ROOMS = [
+  { name: "Room A", x0: 1, y0: 1, x1: 11, y1: 8 }, { name: "Room B", x0: 13, y0: 1, x1: 22, y1: 8 },
+  { name: "Room C", x0: 24, y0: 1, x1: 34, y1: 8 }, { name: "Corridor", x0: 1, y0: 10, x1: 34, y1: 12 },
+  { name: "BASE", x0: 1, y0: 14, x1: 10, y1: 20 }, { name: "Room D", x0: 12, y0: 14, x1: 22, y1: 20 },
+  { name: "Room E", x0: 24, y0: 14, x1: 34, y1: 20 },
+];
+const GOAL = { x0: 2, y0: 17, x1: 4, y1: 19 };
+
+/* 시나리오 중 나타나는 장애물 (physical = 실제로 생기는 시각, found = 로봇이 발견, shared = 공유 지도 반영) */
+const DYN = [
+  { key: "obsX", cells: [], physical: at(7, 0), found: at(7, 3000), shared: at(7, 4200), by: 2, label: "새 장애물" },
+  { key: "door", cells: [], physical: at(8, 0), found: at(8, 6600), shared: at(8, 8000), by: 2, label: "통과 불가" },
+];
+for (let y = 10; y <= 12; y++) for (let x = 13; x <= 14; x++) DYN[0].cells.push([x, y]);
+for (let x = 28; x <= 30; x++) DYN[1].cells.push([x, 13]);
+
+function gridAt(variant) {
+  const g = occ0.slice();
+  if (variant >= 1) for (const [x, y] of DYN[0].cells) setO(g, x, y);
+  if (variant >= 2) for (const [x, y] of DYN[1].cells) setO(g, x, y);
+  return g;
+}
+const GRIDS = [gridAt(0), gridAt(1), gridAt(2)];
+const variantForTime = (t) => (t >= DYN[1].physical ? 2 : t >= DYN[0].physical ? 1 : 0);
+
+/* ---- 로봇 ---- */
+const ROBOTS = [
+  { id: "R1", name: "MechDog-01", color: "#22d3ee", start: [6, 15] },
+  { id: "R2", name: "MechDog-02", color: "#a78bfa", start: [8, 15] },
+  { id: "R3", name: "MechDog-03", color: "#fb923c", start: [9, 17] },
+  { id: "R4", name: "MechDog-04", color: "#4ade80", start: [7, 17] },
+];
+
+/* ---- 목표 물체 (공). detect = 감지 이벤트 시각, carry = 개념 이송 구간 ---- */
+const BALLS = [
+  { id: "Ball_A", color: "#ef4444", label: "red", pos: [18, 6], by: 1, detect: at(5, 4500), reg: at(5, 5500),
+    carry: { robot: 3, t0: at(7, 3500), t1: at(7, 19600), goal: [3, 17] } },
+  { id: "Ball_B", color: "#3b82f6", label: "blue", pos: [29, 16], by: 3, detect: at(5, 10000), reg: at(5, 11000),
+    carry: { robot: 0, t0: at(8, 14200), t1: at(8, 23000), goal: [3, 19] } },
+  { id: "Ball_C", color: "#facc15", label: "yellow", pos: [30, 3], by: 2, detect: at(5, 7000), reg: at(5, 8000), carry: null },
+];
+
+/* ---- 이동 계획 (scene, from ms, to ms, waypoints / options). 경로는 평면도 위 탐색(Dijkstra)으로 결정적으로 생성 ---- */
+//  ['move', scene, t0, t1, [[x,y],...], {explore}]   ['wait', scene, t0, t1, {face:[x,y]}]
+const PLANS = [
+  /* R1 */ [
+    ["move", 2, 1500, 9000, [[6, 11], [6, 7]], { explore: true }],
+    ["move", 2, 9000, 11500, [[8, 4]], { explore: true }],
+    ["move", 2, 11500, 13500, [[6, 4]], { explore: true }],
+    ["wait", 2, 13500, 15800, { face: [6, 1] }],
+    ["move", 2, 15800, 21500, [[6, 2], [9, 2], [10, 4]], { explore: true }],
+    ["move", 3, 500, 9000, [[10, 8], [3, 7], [2, 6]], { explore: true }],
+    ["move", 3, 9500, 17500, [[6, 8], [6, 11], [20, 11]], { explore: true }],
+    ["move", 4, 2000, 14000, [[33, 11]], { explore: true }],
+    ["move", 5, 1000, 12500, [[30, 12], [17, 12], [16, 14], [20, 14]], { explore: true }],
+    ["move", 6, 3000, 11500, [[13, 19]], { explore: true }],
+    ["move", 7, 1000, 12000, [[21, 19], [20, 18]], { explore: true }],
+    ["move", 8, 10200, 13200, [[23, 17], [28, 16]]],
+    ["wait", 8, 13200, 14200, { face: [29, 16] }],
+    ["move", 8, 14200, 23000, [[23, 17], [11, 17], [5, 18]]],
+    ["wait", 8, 23000, 24000, { face: [3, 19] }],
+  ],
+  /* R2 */ [
+    ["move", 2, 2000, 12000, [[8, 11], [17, 11], [17, 7]], { explore: true }],
+    ["move", 2, 12000, 21500, [[17, 4], [14, 4]], { explore: true }],
+    ["move", 3, 500, 17000, [[14, 1], [18, 1], [22, 5], [19, 8]], { explore: true }],
+    ["move", 4, 1000, 14000, [[21, 7], [19, 5]], { explore: true }],
+    ["move", 5, 0, 4000, [[21, 6]]],
+    ["wait", 5, 4000, 14000, { face: [18, 6] }],
+    ["move", 7, 9000, 18000, [[13, 5], [10, 8]]],
+    ["move", 8, 1500, 9000, [[6, 9], [6, 12], [7, 15]]],
+    ["wait", 8, 9000, 24000, { face: [3, 17] }],
+  ],
+  /* R3 */ [
+    ["move", 2, 1500, 11000, [[13, 15], [21, 14]], { explore: true }],
+    ["move", 2, 11000, 21000, [[21, 18], [17, 20], [13, 20]], { explore: true }],
+    ["move", 3, 500, 9000, [[16, 14], [16, 12], [28, 11]], { explore: true }],
+    ["move", 3, 9000, 17500, [[29, 7], [25, 7], [25, 2]], { explore: true }],
+    ["move", 4, 500, 14000, [[28, 1], [33, 2], [33, 8]], { explore: true }],
+    ["move", 5, 0, 3500, [[33, 4]]],
+    ["wait", 5, 3500, 14000, { face: [30, 3] }],
+    ["move", 6, 3000, 8500, [[28, 8], [27, 12]]],
+    ["move", 6, 9800, 12000, [[22, 11]]],
+    ["move", 7, 0, 2800, [[16, 11]]],
+    ["wait", 7, 2800, 22000, { face: [13, 11] }],
+    ["move", 8, 2000, 6000, [[29, 11]]],
+    ["wait", 8, 6000, 24000, { face: [29, 13] }],
+  ],
+  /* R4 */ [
+    ["move", 2, 4000, 12500, [[11, 17], [25, 17]], { explore: true }],
+    ["move", 2, 12500, 21500, [[26, 15], [30, 14]], { explore: true }],
+    ["move", 3, 500, 9000, [[33, 18]], { explore: true }],
+    ["move", 3, 9000, 17000, [[29, 20], [24, 19]], { explore: true }],
+    ["move", 4, 1000, 13000, [[25, 14], [31, 14], [31, 18]], { explore: true }],
+    ["move", 5, 0, 3000, [[32, 18]]],
+    ["wait", 5, 3000, 14000, { face: [29, 16] }],
+    ["move", 6, 6000, 12000, [[30, 14], [30, 10], [17, 10], [18, 8]]],
+    ["move", 7, 0, 1500, [[18, 7]]],
+    ["wait", 7, 1500, 5400, { face: [18, 6] }],
+    ["move", 7, 5400, 19600, [[12, 5], [7, 8], [6, 11], [6, 15], [5, 17]]],
+    ["wait", 7, 19600, 22000, { face: [3, 17] }],
+    ["move", 8, 1000, 5000, [[9, 14]]],
+  ],
+];
+const SENSE_START = at(1, 6000);
+
+/* ---- 로봇 상태 (scene, ms, role, action, target, progress%) — null = 이전 값 유지 ---- */
+const R_EXP = "Exploration · 탐색";
+const STATUS = [
+  /* R1 */ [
+    [1, 0, "—", "Offline · 미등록", "—", 0], [1, 3000, "Standby · 대기", "Registering · 등록 중", "MQTT Broker", 50],
+    [1, 4000, null, "Ready · 준비", "—", 100],
+    [2, 1000, R_EXP, "Exploring · 탐색 중", "North-West (Room A)", 5], [2, 13500, null, "Obstacle stop · 장애물 정지", null, 40],
+    [2, 14600, null, "Turning · 방향 전환", null, 45], [2, 15800, null, "Exploring · 탐색 중", null, 50],
+    [3, 0, null, "Mapping · 지도 작성", "Room A", 60], [3, 9500, null, "Mapping · 지도 작성", "Corridor", 100],
+    [4, 0, null, "Syncing map · 지도 공유", "World Model", 0], [4, 2000, null, "Shared map → Frontier 이동", "Corridor East", 20],
+    [4, 14000, null, "Mapping · 지도 작성", "Corridor East", 100],
+    [5, 1000, null, "Exploring · 남은 Frontier", "Room D", 20], [5, 12500, null, "Mapping · 지도 작성", "Room D", 60],
+    [6, 2500, R_EXP, "Exploring · 지도 보완", "Room D (remaining)", 0], [6, 11500, null, null, null, 40],
+    [7, 12000, null, "Standby · 대기", "Room D", 100],
+    [8, 9800, "Target Task · 목표 임무 (재배정)", "Moving to target · 목표 이동", "Ball_B (via D↔E door)", 0],
+    [8, 13200, null, "Pickup · 확보 (CONCEPT)", "Ball_B", 35], [8, 14200, null, "Transport · 이송 (CONCEPT)", "Goal Zone", 40],
+    [8, 23000, null, "Delivered · 도착 (CONCEPT)", "Goal Zone", 100],
+    [9, 0, "Done · 완료", "Idle · 대기", "—", 100],
+  ],
+  /* R2 */ [
+    [1, 0, "—", "Offline · 미등록", "—", 0], [1, 3400, "Standby · 대기", "Registering · 등록 중", "MQTT Broker", 50],
+    [1, 4400, null, "Ready · 준비", "—", 100],
+    [2, 1000, R_EXP, "Exploring · 탐색 중", "North (Room B)", 5], [2, 21500, null, null, null, 50],
+    [3, 0, null, "Mapping · 지도 작성", "Room B", 55], [3, 17000, null, null, null, 100],
+    [4, 0, null, "Syncing map · 지도 공유", "World Model", 0], [4, 14000, null, "Mapping · 지도 작성", "Room B", 100],
+    [5, 0, null, "Detecting · 물체 인식 (Camera)", "Room B", 30], [5, 4500, null, "Object detected · 감지", "Ball_A", 100],
+    [6, 2800, "Object Monitoring · 물체 감시", "Monitoring · 감시", "Ball_A", 20],
+    [7, 9000, null, "Following · 추적 감시", "Ball_A", 60], [8, 9000, null, "Monitoring · 감시", "Ball_A @ Goal", 100],
+    [9, 0, "Done · 완료", "Idle · 대기", "—", 100],
+  ],
+  /* R3 */ [
+    [1, 0, "—", "Offline · 미등록", "—", 0], [1, 3800, "Standby · 대기", "Registering · 등록 중", "MQTT Broker", 50],
+    [1, 4800, null, "Ready · 준비", "—", 100],
+    [2, 1000, R_EXP, "Exploring · 탐색 중", "South (Room D)", 5], [2, 21000, null, null, null, 50],
+    [3, 0, null, "Mapping · 지도 작성", "Room D → Room C", 55], [3, 17500, null, null, null, 100],
+    [4, 0, null, "Syncing map · 지도 공유", "World Model", 0], [4, 14000, null, "Mapping · 지도 작성", "Room C", 100],
+    [5, 0, null, "Detecting · 물체 인식 (Camera)", "Room C", 30], [5, 7000, null, "Object detected · 감지", "Ball_C", 100],
+    [6, 3100, "Route Assistance · 경로 지원", "Scouting route · 경로 확인", "Corridor → Goal", 10],
+    [7, 2800, null, "Obstacle found · 새 장애물", "Corridor West", 50], [7, 3200, null, "Reporting · 지도 갱신 보고", "World Model", 70],
+    [7, 6000, null, "Holding · 차단 지점 표시", "Corridor West", 100],
+    [8, 1500, "Target Task #2 · 목표 임무", "Moving to target · 목표 이동", "Ball_B (via Room E door)", 10],
+    [8, 6600, null, "BLOCKED · 통과 불가", "Room E door", 30], [8, 7000, null, "Reporting · 상태 보고", "Coordinator", 30],
+    [8, 10200, "Route Assistance · 경로 지원", "Holding · 차단 지점 공유", "Room E door", 100],
+    [9, 0, "Done · 완료", "Idle · 대기", "—", 100],
+  ],
+  /* R4 */ [
+    [1, 0, "—", "Offline · 미등록", "—", 0], [1, 4200, "Standby · 대기", "Registering · 등록 중", "MQTT Broker", 50],
+    [1, 5200, null, "Ready · 준비", "—", 100],
+    [2, 1000, R_EXP, "Waiting · 출발 대기", "South-East (Room E)", 0], [2, 4000, null, "Exploring · 탐색 중", null, 5],
+    [2, 21500, null, null, null, 50],
+    [3, 0, null, "Mapping · 지도 작성", "Room E", 55], [3, 17000, null, null, null, 100],
+    [4, 0, null, "Syncing map · 지도 공유", "World Model", 0], [4, 13000, null, "Mapping · 지도 작성", "Room E", 100],
+    [5, 0, null, "Detecting · 물체 인식 (Camera)", "Room E", 30], [5, 10000, null, "Object detected · 감지", "Ball_B", 100],
+    [6, 3400, "Target Task · 목표 임무", "Moving to target · 목표 이동", "Ball_A", 0], [6, 12000, null, null, null, 25],
+    [7, 1500, null, "Pickup · 확보 (CONCEPT)", "Ball_A", 30], [7, 4400, null, "Re-planning · 경로 재계획", "Goal Zone", 35],
+    [7, 5400, null, "Transport · 이송 (CONCEPT)", "Goal Zone (detour via A)", 40],
+    [7, 19600, null, "Delivered · 도착 (CONCEPT)", "Goal Zone", 100],
+    [8, 1000, "Support · 지원", "Standby · 대기", "Base", 100],
+    [9, 0, "Done · 완료", "Idle · 대기", "—", 100],
+  ],
+];
+
+/* ---- 이벤트 로그 ---- */
+const EVENTS_RAW = [
+  [1, 0, "sys", "System initialized — 시스템 초기화"],
+  [1, 500, "sys", "Central PC online"],
+  [1, 1500, "sys", "MQTT Broker online"],
+  [1, 2200, "sys", "World Model service ready"],
+  [1, 2800, "sys", "Coordinator ready"],
+  [1, 4000, "net", "R1 registered (MechDog-01)"],
+  [1, 4400, "net", "R2 registered (MechDog-02)"],
+  [1, 4800, "net", "R3 registered (MechDog-03)"],
+  [1, 5200, "net", "R4 registered (MechDog-04)"],
+  [1, 5400, "ok", "4 robots registered"],
+  [1, 6000, "sys", "Sensors online — ultrasonic · camera"],
+  [1, 8000, "ok", "Scenario started"],
+  [2, 500, "task", "Exploration zones assigned (scripted)"],
+  [2, 1500, "info", "R1 exploring north-west zone (Room A)"],
+  [2, 1700, "info", "R3 exploring south zone (Room D)"],
+  [2, 2000, "info", "R2 exploring north zone (Room B)"],
+  [2, 4000, "info", "R4 exploring south-east zone (Room E)"],
+  [2, 7000, "map", "Frontier targets updated"],
+  [2, 13500, "warn", "R1 ultrasonic: obstacle ahead → stop"],
+  [2, 14600, "info", "R1 turning — new heading north"],
+  [2, 19000, "map", "Frontier targets updated"],
+  [3, 500, "map", "Occupancy grid building — Unknown → Free / Occupied"],
+  [3, 3000, "map", "Obstacle registered (Room A)"],
+  [3, 6500, "map", "Obstacle registered (Room E)"],
+  [3, 9500, "info", "R3 moving to north-east zone (Room C)"],
+  [3, 11000, "info", "Camera pose tracking — SLAM concept (not metric)"],
+  [3, 14500, "map", "Obstacle registered (Room B)"],
+  [4, 500, "net", "Map sync started → central World Model"],
+  [4, 2600, "net", "R1 local map uploaded"],
+  [4, 3100, "net", "R2 local map uploaded"],
+  [4, 3600, "net", "R3 local map uploaded"],
+  [4, 4100, "net", "R4 local map uploaded"],
+  [4, 4400, "ok", "World Model Updated"],
+  [4, 5200, "map", "Same obstacle seen by R3 & R4 → merged into one"],
+  [4, 6600, "ok", "Shared Map Synchronized"],
+  [4, 7200, "info", "R1 uses shared map → skips explored rooms"],
+  [5, 4500, "obj", "R2 detected Ball_A (red)"],
+  [5, 5500, "ok", "Object registered in World Model — Ball_A"],
+  [5, 7000, "obj", "R3 detected Ball_C (yellow)"],
+  [5, 8000, "ok", "Object registered in World Model — Ball_C"],
+  [5, 10000, "obj", "R4 detected Ball_B (blue)"],
+  [5, 11000, "ok", "Object registered in World Model — Ball_B"],
+  [5, 12500, "ok", "3 objects in World Model"],
+  [6, 500, "task", "Coordinator checking robot positions & states"],
+  [6, 1800, "warn", "Scripted task allocation (not a live algorithm)"],
+  [6, 2500, "task", "Task allocated to R1 — Exploration"],
+  [6, 2800, "task", "Task allocated to R2 — Object Monitoring (Ball_A)"],
+  [6, 3100, "task", "Task allocated to R3 — Route Assistance"],
+  [6, 3400, "task", "Task allocated to R4 — Target Task (Ball_A → Goal Zone)"],
+  [6, 6200, "info", "R4 moving to Ball_A"],
+  [7, 1500, "warn", "R4 at Ball_A — pickup is a CONCEPT (mechanism not verified)"],
+  [7, 3000, "warn", "R3 detected new obstacle in corridor"],
+  [7, 4200, "map", "Shared map updated — corridor blocked"],
+  [7, 5000, "task", "Route update sent to R4"],
+  [7, 5400, "info", "R4 re-planned route via Room A (detour)"],
+  [7, 6000, "info", "All robots now use the updated map"],
+  [7, 9000, "info", "R2 following Ball_A (monitoring)"],
+  [7, 19600, "ok", "Ball_A at Goal Zone (CONCEPT animation)"],
+  [7, 20500, "ok", "Task 1 complete (scenario)"],
+  [8, 500, "task", "New task: R3 → Target Task #2 (Ball_B → Goal Zone)"],
+  [8, 6600, "warn", "R3 blocked — Room E door impassable"],
+  [8, 7000, "warn", "Task interrupted"],
+  [8, 8000, "net", "R3 status reported to Coordinator"],
+  [8, 8500, "task", "Coordinator reallocating task"],
+  [8, 9800, "task", "New task assigned — R1 takes over Ball_B (alternate route via Room D)"],
+  [8, 10200, "task", "R3 → Route Assistance (blocked point shared)"],
+  [8, 10600, "ok", "Mission resumed"],
+  [8, 13200, "warn", "R1 at Ball_B — pickup is a CONCEPT"],
+  [8, 23000, "ok", "Ball_B at Goal Zone (CONCEPT animation)"],
+  [9, 300, "net", "Final map sync"],
+  [9, 2600, "ok", "Map exploration (simulated) complete"],
+  [9, 3500, "ok", "Mission scenario complete — DOGISTICS"],
+];
+const EVENTS = EVENTS_RAW.map(([s, ms, type, text]) => ({ t: at(s, ms), scene: s, type, text })).sort((a, b) => a.t - b.t);
+
+/* ---- 완료 조건 (연출 시각) ---- */
+const CRITERIA = [
+  ["Multi-Robot Connectivity", "다중 로봇 연결", at(1, 5400)],
+  ["Autonomous Exploration", "자율 탐색", at(2, 21500)],
+  ["2D Occupancy Mapping", "2D 지도 생성", at(3, 17000)],
+  ["Shared World Model", "공유 월드 모델", at(4, 6600)],
+  ["Object Detection", "목표 물체 인식", at(5, 11000)],
+  ["Task Allocation", "역할 분담", at(6, 3400)],
+  ["Collaborative Execution", "협업 수행", at(7, 20500)],
+  ["Dynamic Reallocation", "동적 재배정", at(8, 10600)],
+];
+
+/* ---- 화면 주석 (callout) ---- */
+const CALLOUTS = [
+  { t0: at(1, 1000), t1: at(1, 9500), x: 22, y: 17.5, text: "미지의 공간 (Unknown Grid)\n로봇이 관측하기 전에는 모든 셀이 Unknown", color: "#94a3b8" },
+  { t0: at(2, 2500), t1: at(2, 10500), x: 25, y: 3.5, text: "Frontier = 알려진 공간과 미지 공간의 경계\n로봇은 경계로 이동하며 지도를 넓힘", color: "#22d3ee" },
+  { t0: at(2, 13500), t1: at(2, 17000), robot: 0, dx: 2.2, dy: 1.6, text: "초음파: 전방 장애물 감지\n→ 정지 → 방향 전환", color: "#fbbf24" },
+  { t0: at(3, 800), t1: at(3, 8500), x: 25, y: 3.0, text: "2D Occupancy Grid\nUnknown → Free(밝음) / Occupied(진한 회색)", color: "#e2e8f0" },
+  { t0: at(3, 10000), t1: at(3, 17000), robot: 2, dx: -9.5, dy: 2.0, text: "카메라 → PC SLAM 위치 추정 (개념)\n※ SLAM 좌표는 실측 미터 단위가 아님", color: "#94a3b8" },
+  { t0: at(4, 800), t1: at(4, 5200), x: 24.5, y: 16.5, text: "로봇별 Local Map(색상)\n→ 중앙 Shared Map(중립색)으로 통합", color: "#38bdf8" },
+  { t0: at(4, 5000), t1: at(4, 10000), x: 19.5, y: 15.5, dx: -6.5, dy: -4.2, text: "R3·R4가 같은 장애물을 관측\n→ 공유 지도에서 1개로 통합 (merge)", color: "#c4b5fd" },
+  { t0: at(4, 7000), t1: at(4, 13000), robot: 0, dx: -3, dy: 3.2, text: "공유 지도 활용: 다른 로봇이 탐색한\n구역은 건너뛰고 남은 Frontier로 이동", color: "#22d3ee" },
+  { t0: at(5, 4500), t1: at(5, 8500), x: 18, y: 6, dx: -9.5, dy: 4.6, text: "R2 detected Ball_A\nObject ID → World Model 등록", color: "#ef4444" },
+  { t0: at(6, 1800), t1: at(6, 11500), x: 24.5, y: 16.6, text: "Scripted Task Allocation\n배분 알고리즘 실행이 아닌 시나리오 연출", color: "#fbbf24" },
+  { t0: at(7, 1500), t1: at(7, 5300), robot: 3, dx: 2.0, dy: -3.0, text: "공 확보 (CONCEPT)\n이송 기구 미검증 — 목표 기능", color: "#fbbf24" },
+  { t0: at(7, 3000), t1: at(7, 8500), x: 13.5, y: 11, dx: -4.5, dy: 4.6, text: "R3: 새 장애물 감지\n→ 공유 지도 갱신", color: "#fb923c" },
+  { t0: at(7, 5400), t1: at(7, 11000), robot: 3, dx: 2.4, dy: 2.2, text: "갱신된 지도로 경로 재계획\nRoom A 우회 (detour)", color: "#4ade80" },
+  { t0: at(8, 6600), t1: at(8, 10800), x: 29, y: 13, dx: 0.5, dy: -5.0, text: "통과 불가 → R3 임무 중단\nCoordinator에 상태 보고", color: "#f87171" },
+  { t0: at(8, 9300), t1: at(8, 13500), robot: 0, dx: -9, dy: -3.0, text: "재배정: R1이 대체 경로(D↔E 연결문)로\n임무 인계 — Scripted", color: "#22d3ee" },
+  { t0: at(8, 14200), t1: at(8, 21000), robot: 0, dx: 1.5, dy: -3.4, text: "Ball_B 이송 (CONCEPT 연출)", color: "#3b82f6" },
+];
+
+/* ============================================================================================
+ * 2. 결정적 전처리: 경로 · 궤적 · 관측(지도 공개 시각) · 통신 패킷
+ * ========================================================================================== */
+// 2-1. 장애물까지 거리 (Chebyshev) — 경로가 벽에 붙지 않도록 비용에 반영
+function clearance(g) {
+  const d = new Int16Array(W * H).fill(999); const q = [];
+  for (let i = 0; i < W * H; i++) if (g[i]) { d[i] = 0; q.push(i); }
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], x = i % W, y = (i / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const j = I(nx, ny); if (d[j] > d[i] + 1) { d[j] = d[i] + 1; q.push(j); }
+    }
+  }
+  return d;
+}
+const CLEAR = GRIDS.map(clearance);
+
+function nearestFree(g, x, y) {
+  if (!g[I(x, y)]) return [x, y];
+  for (let r = 1; r < 6; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const nx = x + dx, ny = y + dy; if (nx > 0 && ny > 0 && nx < W - 1 && ny < H - 1 && !g[I(nx, ny)]) return [nx, ny];
+  }
+  return [x, y];
+}
+
+function dijkstra(v, a, b) {
+  const g = GRIDS[v], cl = CLEAR[v];
+  const dist = new Float64Array(W * H).fill(Infinity), prev = new Int32Array(W * H).fill(-1);
+  const heap = []; // [cost, idx]
+  const push = (c, i) => { heap.push([c, i]); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+  const s = I(a[0], a[1]), t = I(b[0], b[1]);
+  dist[s] = 0; push(0, s);
+  while (heap.length) {
+    const [c, i] = pop(); if (c > dist[i]) continue; if (i === t) break;
+    const x = i % W, y = (i / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const j = I(nx, ny); if (g[j]) continue;
+      if (dx && dy && (g[I(x + dx, y)] || g[I(x, y + dy)])) continue; // 모서리 통과 금지
+      const pen = cl[j] <= 1 ? 3.0 : cl[j] === 2 ? 0.5 : 0;
+      const nc = c + (dx && dy ? Math.SQRT2 : 1) * (1 + pen);
+      if (nc < dist[j]) { dist[j] = nc; prev[j] = i; push(nc, j); }
+    }
+  }
+  if (!isFinite(dist[t])) { DIAG.warnings.push(`no path ${a} -> ${b} (grid ${v})`); return [a, b]; }
+  const path = []; for (let k = t; k !== -1; k = prev[k]) path.push([k % W, (k / W) | 0]);
+  return path.reverse();
+}
+
+function losClear(v, p, q) { // 직선 구간이 장애물 여유(clearance>=2) 셀만 지나는지
+  const g = GRIDS[v], cl = CLEAR[v];
+  const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy); if (len < 1e-6) return true;
+  for (let s = 0; s <= len; s += 0.12) {
+    const x = p[0] + dx * s / len, y = p[1] + dy * s / len;
+    const cx = Math.round(x), cy = Math.round(y), c = I(cx, cy);
+    if (g[c]) return false;
+    const nearEnd = s < 0.9 || len - s < 0.9;
+    if (!nearEnd && cl[c] < 2) return false;
+  }
+  return true;
+}
+function smooth(v, cells) {
+  if (cells.length <= 2) return cells.map((c) => c.slice());
+  const out = [cells[0]]; let i = 0;
+  while (i < cells.length - 1) {
+    let j = cells.length - 1;
+    while (j > i + 1 && !losClear(v, cells[i], cells[j])) j--;
+    out.push(cells[j]); i = j;
+  }
+  let pts = out.map((c) => [c[0], c[1]]);
+  for (let it = 0; it < 2; it++) { // Chaikin 코너 완화
+    if (pts.length < 3) break;
+    const n = [pts[0]];
+    for (let k = 0; k < pts.length - 1; k++) {
+      const a = pts[k], b = pts[k + 1];
+      if (k > 0) n.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+      if (k < pts.length - 2) n.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+    }
+    n.push(pts[pts.length - 1]); pts = n;
+  }
+  return pts;
+}
+function planRoute(v, from, wps) {
+  let cur = [Math.round(from[0]), Math.round(from[1])]; let pts = [from.slice()];
+  for (const w0 of wps) {
+    const w = nearestFree(GRIDS[v], w0[0], w0[1]);
+    if (w[0] !== w0[0] || w[1] !== w0[1]) DIAG.warnings.push(`waypoint ${w0} occupied → ${w}`);
+    const seg = smooth(v, dijkstra(v, cur, w));
+    pts = pts.concat(seg.slice(1)); cur = w;
+  }
+  return polyline(pts);
+}
+function polyline(pts) {
+  const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+  return { pts, cum, len: cum[cum.length - 1] };
+}
+function pointAt(pl, u) {
+  if (pl.len <= 0) return pl.pts[pl.pts.length - 1].slice();
+  const d = Math.max(0, Math.min(1, u)) * pl.len; let k = 1;
+  while (k < pl.cum.length - 1 && pl.cum[k] < d) k++;
+  const a = pl.pts[k - 1], b = pl.pts[k], seg = pl.cum[k] - pl.cum[k - 1] || 1, f = (d - pl.cum[k - 1]) / seg;
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+}
+const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+const clamp01 = (u) => Math.max(0, Math.min(1, u));
+const lerp = (a, b, u) => a + (b - a) * u;
+const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+
+// 2-2. 로봇 궤적 샘플 (50 ms)
+const DT = 50, NS = Math.ceil(TOTAL / DT) + 1;
+const STEPS = PLANS.map((plan, r) => {
+  let pos = ROBOTS[r].start.slice();
+  return plan.map(([kind, scene, t0, t1, a, b]) => {
+    const st = { kind, t0: at(scene, t0), t1: at(scene, t1), scene };
+    if (kind === "move") {
+      st.opt = b || {}; st.v = variantForTime(st.t0);
+      st.pl = planRoute(st.v, pos, a); st.from = pos.slice(); pos = st.pl.pts[st.pl.pts.length - 1].slice(); st.to = pos.slice();
+      st.target = a[a.length - 1];
+    } else { st.opt = a || {}; st.at = pos.slice(); }
+    return st;
+  });
+});
+const TRACK = ROBOTS.map((R, r) => {
+  const xs = new Float32Array(NS), ys = new Float32Array(NS), hs = new Float32Array(NS);
+  let pos = R.start.slice(), head = -Math.PI / 2, si = 0;
+  const steps = STEPS[r];
+  for (let k = 0; k < NS; k++) {
+    const t = k * DT;
+    while (si < steps.length - 1 && t >= steps[si + 1].t0) si++;
+    const st = steps[si];
+    let np = pos, face = null;
+    if (st && t >= st.t0) {
+      if (st.kind === "move") np = t <= st.t1 ? pointAt(st.pl, ease((t - st.t0) / (st.t1 - st.t0))) : st.to.slice();
+      else if (t <= st.t1 && st.opt.face) face = Math.atan2(st.opt.face[1] - pos[1], st.opt.face[0] - pos[0]);
+    }
+    const mdx = np[0] - pos[0], mdy = np[1] - pos[1];
+    const maxTurn = (Math.PI * 1.6) * DT / 1000;
+    let want = null;
+    if (Math.hypot(mdx, mdy) > 0.004) want = Math.atan2(mdy, mdx);
+    else if (face !== null) want = face;
+    if (want !== null) { const d = angDiff(head, want); head += Math.max(-maxTurn, Math.min(maxTurn, d)); }
+    pos = np; xs[k] = pos[0]; ys[k] = pos[1]; hs[k] = head;
+  }
+  return { xs, ys, hs };
+});
+function robotAt(r, t) {
+  const tr = TRACK[r], f = Math.max(0, Math.min(NS - 1, t / DT)), k = Math.floor(f), u = f - k, k2 = Math.min(NS - 1, k + 1);
+  return { x: lerp(tr.xs[k], tr.xs[k2], u), y: lerp(tr.ys[k], tr.ys[k2], u), h: tr.hs[k] + angDiff(tr.hs[k], tr.hs[k2]) * u };
+}
+
+// 2-3. 통신 패킷 (모두 시나리오 연출)
+const HUB = { x0: W + 0.6, x1: VW - 0.4 };
+const HUB_ROWS = {
+  pc: { y0: 0.5, y1: 1.7 }, mqtt: { y0: 1.9, y1: 4.5 }, slam: { y0: 4.8, y1: 7.4 },
+  world: { y0: 7.7, y1: 12.9 }, coord: { y0: 13.2, y1: 21.5 },
+};
+const anchor = (key) => [HUB.x0, (HUB_ROWS[key].y0 + HUB_ROWS[key].y1) / 2];
+const PACKETS = [];
+function pk(kind, from, to, t0, dur, label, color) { PACKETS.push({ kind, from, to, t0, t1: t0 + dur, label, color }); }
+for (let r = 0; r < 4; r++) pk("reg", r, "mqtt", at(1, 3000 + r * 400), 1000, "REGISTER", "#e2e8f0");
+const SYNC = [[], [], [], []]; // robot → world: map 업로드 (departure, arrival)
+function mapSync(r, t0) { pk("map", r, "world", t0, 900, null, ROBOTS[r].color); SYNC[r].push([t0, t0 + 900]); }
+for (let r = 0; r < 4; r++) {
+  mapSync(r, at(4, 1600 + r * 500));
+  for (let t = at(4, 1600 + r * 500) + 1700; t < SCENES[4].end; t += 1700) mapSync(r, t);
+  for (let t = at(6, 600 + r * 700); t < SCENES[7].end; t += 3200) mapSync(r, t);
+  mapSync(r, at(9, 300 + r * 150));
+}
+pk("obj", 1, "world", at(5, 4700), 800, "OBJ Ball_A", "#ef4444");
+pk("obj", 2, "world", at(5, 7200), 800, "OBJ Ball_C", "#facc15");
+pk("obj", 3, "world", at(5, 10200), 800, "OBJ Ball_B", "#3b82f6");
+const ROLE_LBL = ["EXPLORE", "MONITOR", "ROUTE", "TARGET"];
+for (let r = 0; r < 4; r++) pk("cmd", "coord", r, at(6, 2000 + r * 300), 900, "TASK " + ROLE_LBL[r], "#67e8f9");
+pk("status", 2, "world", at(7, 3200), 1000, "MAP UPDATE", "#fb923c");
+for (const r of [0, 1, 3]) pk("map", "world", r, at(7, 4400), 1000, r === 3 ? "ROUTE UPDATE" : null, "#38bdf8");
+pk("cmd", "coord", 2, at(8, 500), 1000, "TASK #2", "#67e8f9");
+pk("status", 2, "coord", at(8, 7000), 1000, "BLOCKED", "#f87171");
+pk("cmd", "coord", 0, at(8, 9000), 1000, "REASSIGN", "#67e8f9");
+pk("cmd", "coord", 2, at(8, 9200), 1000, "ROUTE ASSIST", "#67e8f9");
+pk("map", "world", 0, at(8, 8100), 1000, null, "#38bdf8");
+PACKETS.sort((a, b) => a.t0 - b.t0);
+
+// 2-4. 관측 → 셀 공개 시각 (revealedAt), 관측 로봇, 공유 시각 (sharedAt)
+const N = W * H;
+const revealedAt = new Float64Array(N).fill(Infinity), revealedBy = new Int8Array(N).fill(-1), sharedAt = new Float64Array(N).fill(Infinity);
+(function computeReveal() {
+  const R_NEAR = 3.0, R_FAR = 5.5, HALF = 32 * Math.PI / 180;
+  for (let k = Math.floor(SENSE_START / DT); k < NS; k += 2) {
+    const t = k * DT;
+    for (let r = 0; r < 4; r++) {
+      const px = TRACK[r].xs[k], py = TRACK[r].ys[k], ph = TRACK[r].hs[k];
+      const x0 = Math.max(0, Math.floor(px - R_FAR)), x1 = Math.min(W - 1, Math.ceil(px + R_FAR));
+      const y0 = Math.max(0, Math.floor(py - R_FAR)), y1 = Math.min(H - 1, Math.ceil(py + R_FAR));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const c = I(x, y); if (revealedAt[c] <= t) continue;
+        const dx = x - px, dy = y - py, d = Math.hypot(dx, dy);
+        if (d > R_FAR) continue;
+        if (d > R_NEAR && Math.abs(angDiff(ph, Math.atan2(dy, dx))) > HALF) continue;
+        let vis = true; // 시선 차단 확인 (정적 평면도)
+        const steps = Math.ceil(d / 0.25);
+        for (let s = 1; s < steps; s++) {
+          const cx = Math.round(px + dx * s / steps), cy = Math.round(py + dy * s / steps);
+          if ((cx !== x || cy !== y) && occ0[I(cx, cy)]) { vis = false; break; }
+        }
+        if (vis) { revealedAt[c] = t; revealedBy[c] = r; }
+      }
+    }
+  }
+  // Scene 9: 남은 셀을 최종 지도 완성 연출로 공개 (좌→우 sweep)
+  const s9 = at(9, 300);
+  for (let c = 0; c < N; c++) if (!isFinite(revealedAt[c])) { revealedAt[c] = s9 + ((c % W) / W) * 2200; revealedBy[c] = -1; }
+  // 공유 시각: 관측 후 해당 로봇의 다음 map 업로드 도착 시각
+  for (let c = 0; c < N; c++) {
+    const r = revealedBy[c];
+    if (r < 0) { sharedAt[c] = revealedAt[c]; continue; }
+    const up = SYNC[r].find(([d]) => d >= revealedAt[c]);
+    sharedAt[c] = up ? up[1] : revealedAt[c] + 500;
+  }
+})();
+const totalCells = N;
+const REVEAL_SORTED = Float64Array.from(revealedAt).sort();
+function revealedCount(T) { let lo = 0, hi = REVEAL_SORTED.length; while (lo < hi) { const m = (lo + hi) >> 1; if (REVEAL_SORTED[m] <= T) lo = m + 1; else hi = m; } return lo; }
+
+// 2-5. 상태 테이블 → 시각 기준
+const STATUS_T = STATUS.map((rows) => {
+  const out = []; let last = { role: "—", action: "—", target: "—", prog: 0 };
+  for (const [s, ms, role, action, target, prog] of rows) {
+    last = { t: at(s, ms), role: role ?? last.role, action: action ?? last.action, target: target ?? last.target, prog: prog ?? last.prog };
+    out.push(last);
+  }
+  return out;
+});
+function statusAt(r, T) {
+  const rows = STATUS_T[r]; let k = 0;
+  while (k < rows.length - 1 && rows[k + 1].t <= T) k++;
+  const cur = rows[k], nxt = rows[k + 1];
+  let prog = cur.prog;
+  if (nxt && T >= cur.t && nxt.prog >= cur.prog) prog = lerp(cur.prog, nxt.prog, clamp01((T - cur.t) / (nxt.t - cur.t)));
+  if (T < cur.t) prog = 0;
+  return { ...cur, prog };
+}
+const REG_T = [at(1, 4000), at(1, 4400), at(1, 4800), at(1, 5200)];
+
+/* ============================================================================================
+ * 3. 렌더링
+ * ========================================================================================== */
+const cv = document.getElementById("map"), ctx = cv.getContext("2d");
+const wrap = document.getElementById("mapWrap");
+let CS = 20, OX = 0, OY = 0, DPR = 1;
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  cv.width = Math.max(1, Math.round(w * DPR)); cv.height = Math.max(1, Math.round(h * DPR));
+  CS = Math.min(w / VW, h / H);
+  OX = (w - CS * VW) / 2; OY = (h - CS * H) / 2;
+  makeHatch(); needFull = true;
+}
+let hatch = null;
+function makeHatch() {
+  const c = document.createElement("canvas"), s = Math.max(6, Math.round(CS * DPR * 0.5));
+  c.width = c.height = s; const g = c.getContext("2d");
+  g.fillStyle = "#3a414c"; g.fillRect(0, 0, s, s);
+  g.strokeStyle = "rgba(255,255,255,0.05)"; g.lineWidth = Math.max(1, s / 6);
+  g.beginPath(); g.moveTo(0, s); g.lineTo(s, 0); g.stroke();
+  hatch = ctx.createPattern(c, "repeat");
+}
+const X = (x) => OX + (x + 0.5) * CS, Y = (y) => OY + (y + 0.5) * CS; // 셀 중심 좌표 → 화면
+const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const font = (px, w = 600, mono = false) => `${w} ${Math.max(9, px)}px ${mono ? "Consolas, monospace" : "'Malgun Gothic','Segoe UI',sans-serif"}`;
+
+function isOccAt(c, T) { // 지도에 표시되는 점유 상태 (정적 + 발견된 동적 장애물)
+  if (occ0[c]) return true;
+  for (const d of DYN) if (T >= d.found && d.set.has(c)) return true;
+  return false;
+}
+for (const d of DYN) d.set = new Set(d.cells.map(([x, y]) => I(x, y)));
+function physOcc(x, y, T) { // 실제(가상) 세계의 점유: 초음파 ray 용
+  const cx = Math.round(x), cy = Math.round(y);
+  if (cx < 0 || cy < 0 || cx >= W || cy >= H) return true;
+  const c = I(cx, cy); if (occ0[c]) return true;
+  for (const d of DYN) if (T >= d.physical && d.set.has(c)) return true;
+  return false;
+}
+
+function drawCells(T) {
+  ctx.fillStyle = hatch; ctx.fillRect(OX, OY, W * CS, H * CS);
+  const showLocal = true;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = I(x, y), ra = revealedAt[c];
+    if (ra > T) continue;
+    const a = clamp01((T - ra) / 450);
+    const o = isOccAt(c, T);
+    const px = OX + x * CS, py = OY + y * CS;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = o ? "#1a1e25" : "#e7ecf2";
+    ctx.fillRect(px, py, CS + 0.5, CS + 0.5);
+    const r = revealedBy[c];
+    if (showLocal && r >= 0 && sharedAt[c] > T) { // 아직 공유되지 않은 Local map 셀
+      ctx.fillStyle = hexA(ROBOTS[r].color, o ? 0.55 : 0.30);
+      if (o) { ctx.strokeStyle = hexA(ROBOTS[r].color, 0.9); ctx.lineWidth = 1.5; ctx.strokeRect(px + 1.5, py + 1.5, CS - 3, CS - 3); }
+      else ctx.fillRect(px, py, CS + 0.5, CS + 0.5);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // 셀 격자
+  ctx.strokeStyle = "rgba(15,23,42,0.13)"; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = 0; x <= W; x++) { ctx.moveTo(OX + x * CS, OY); ctx.lineTo(OX + x * CS, OY + H * CS); }
+  for (let y = 0; y <= H; y++) { ctx.moveTo(OX, OY + y * CS); ctx.lineTo(OX + W * CS, OY + y * CS); }
+  ctx.stroke();
+}
+
+function drawRoomLabels(T) {
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const rm of ROOMS) {
+    if (rm.name === "Corridor") continue;
+    const cx = (rm.x0 + rm.x1) / 2, cy = rm.y0 + 0.2;
+    const c = I(Math.round(cx), Math.round(cy)); const known = revealedAt[c] <= T;
+    ctx.font = font(CS * 0.42, 700); ctx.fillStyle = known ? "rgba(30,41,59,0.55)" : "rgba(226,232,240,0.22)";
+    ctx.fillText(rm.name, X(cx), Y(cy));
+  }
+  // Goal zone / Start
+  const gx = OX + GOAL.x0 * CS, gy = OY + GOAL.y0 * CS, gw = (GOAL.x1 - GOAL.x0 + 1) * CS, gh = (GOAL.y1 - GOAL.y0 + 1) * CS;
+  const emph = T >= at(6, 2000);
+  ctx.fillStyle = emph ? "rgba(52,211,153,0.20)" : "rgba(52,211,153,0.10)"; ctx.fillRect(gx, gy, gw, gh);
+  ctx.setLineDash([CS * 0.25, CS * 0.18]); ctx.strokeStyle = emph ? "#10b981" : "rgba(16,185,129,0.6)"; ctx.lineWidth = 2; ctx.strokeRect(gx, gy, gw, gh); ctx.setLineDash([]);
+  ctx.font = font(CS * 0.36, 800); const gl = "GOAL ZONE · 목표 구역", glw = ctx.measureText(gl).width;
+  ctx.fillStyle = "rgba(6,40,30,0.88)"; ctx.fillRect(gx + gw / 2 - glw / 2 - 5, gy - CS * 0.56, glw + 10, CS * 0.5);
+  ctx.fillStyle = "#34d399"; ctx.fillText(gl, gx + gw / 2, gy - CS * 0.3);
+  ctx.font = font(CS * 0.3, 600); ctx.fillStyle = revealedAt[I(8, 19)] <= T ? "rgba(30,41,59,0.5)" : "rgba(226,232,240,0.3)";
+  ctx.fillText("START", X(8), Y(19.6));
+}
+
+function drawZones(T) { // Scene 2: 로봇별 탐색 구역
+  const t0 = at(2, 300), t1 = at(3, 4000); if (T < t0 || T > t1) return;
+  const a = Math.min(clamp01((T - t0) / 800), clamp01((t1 - T) / 1500));
+  const Z = [[0, ROOMS[0], "R1 · North-West"], [1, ROOMS[1], "R2 · North"], [2, ROOMS[5], "R3 · South"], [3, ROOMS[6], "R4 · South-East"]];
+  ctx.globalAlpha = a; ctx.lineWidth = 2.5; ctx.setLineDash([CS * 0.4, CS * 0.25]);
+  for (const [r, rm, lbl] of Z) {
+    const col = ROBOTS[r].color;
+    ctx.strokeStyle = col; ctx.strokeRect(OX + rm.x0 * CS + 2, OY + rm.y0 * CS + 2, (rm.x1 - rm.x0 + 1) * CS - 4, (rm.y1 - rm.y0 + 1) * CS - 4);
+    ctx.font = font(CS * 0.4, 800); ctx.textAlign = "left"; ctx.textBaseline = "top";
+    const tx = OX + rm.x0 * CS + 6, ty = OY + (rm.y1 + 1) * CS - CS * 0.65;
+    const tw = ctx.measureText(lbl).width;
+    ctx.fillStyle = "rgba(8,13,20,0.75)"; ctx.fillRect(tx - 3, ty - 2, tw + 8, CS * 0.55);
+    ctx.fillStyle = col; ctx.fillText(lbl, tx + 1, ty);
+  }
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
+}
+
+function drawFrontier(T) {
+  if (T < at(2, 0) || T > at(5, 14000)) return;
+  const a = T > at(4, 12000) ? clamp01((at(5, 14000) - T) / 4000) : 1;
+  ctx.fillStyle = hexA("#0891b2", 0.9 * a); ctx.strokeStyle = hexA("#22d3ee", 0.9 * a); ctx.lineWidth = 1.5;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const c = I(x, y); if (revealedAt[c] > T || isOccAt(c, T)) continue;
+    const nb = [c - 1, c + 1, c - W, c + W].filter((n) => revealedAt[n] > T && !occ0[n]);
+    if (nb.length) { ctx.beginPath(); ctx.arc(X(x), Y(y), CS * 0.16, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+  }
+}
+
+function drawDynamic(T) {
+  for (const d of DYN) {
+    if (T < d.found) continue;
+    const age = T - d.found, pulse = 0.5 + 0.5 * Math.sin(age / 160);
+    const shared = T >= d.shared;
+    for (const [x, y] of d.cells) {
+      const px = OX + x * CS, py = OY + y * CS;
+      if (!shared) { ctx.strokeStyle = ROBOTS[d.by].color; ctx.lineWidth = 2.5; ctx.strokeRect(px + 2, py + 2, CS - 4, CS - 4); }
+      if (age < 6000) { ctx.strokeStyle = `rgba(248,113,113,${0.4 + 0.6 * pulse})`; ctx.lineWidth = 2; ctx.strokeRect(px + 0.5, py + 0.5, CS - 1, CS - 1); }
+    }
+    if (age < 6000) {
+      const [x, y] = d.cells[0]; ctx.font = font(CS * 0.36, 800); ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+      ctx.fillStyle = "#f87171"; ctx.fillText(shared ? "NEW · shared" : "NEW", OX + x * CS, OY + y * CS - 2);
+    }
+  }
+}
+
+function drawMerge(T) { // Scene 4: 중복 관측 통합 연출 (Room D 장애물)
+  const t0 = at(4, 5000), t1 = at(4, 10000); if (T < t0 || T > t1) return;
+  const u = ease(clamp01((T - t0) / 1600)), off = (1 - u) * 0.45 * CS;
+  const bx = OX + 19 * CS, by = OY + 15 * CS, bw = 2 * CS, bh = 2 * CS;
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = hexA(ROBOTS[2].color, 1 - u * 0.6); ctx.strokeRect(bx - off, by - off, bw, bh);
+  ctx.strokeStyle = hexA(ROBOTS[3].color, 1 - u * 0.6); ctx.strokeRect(bx + off, by + off, bw, bh);
+  if (u > 0.95) { ctx.strokeStyle = "#c4b5fd"; ctx.lineWidth = 3; ctx.strokeRect(bx - 3, by - 3, bw + 6, bh + 6);
+    ctx.font = font(CS * 0.36, 800); ctx.fillStyle = "#7c3aed"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillText("MERGED ×1", bx + bw / 2, by + bh + 4); }
+}
+
+let OLD_ROUTE = null, NEW_ROUTE = null, R3_ROUTE2 = null;
+function drawRoutes(T) {
+  // Scene 7: R4 의 기존 계획 경로(복도) → 새 장애물 발견 → 우회 경로
+  const a0 = at(7, 1500), aFound = at(7, 4400), aNew = at(7, 5400), aEnd = at(7, 19600);
+  if (T >= a0 && T < aNew + 1600) {
+    const fade = T < aNew ? 1 : 1 - clamp01((T - aNew) / 1600);
+    strokePath(OLD_ROUTE.pts, hexA("#4ade80", 0.9 * fade), 3, [CS * 0.35, CS * 0.22]);
+    if (T >= aFound) { // X 표시
+      const p = [13.5, 11]; ctx.strokeStyle = hexA("#ef4444", fade); ctx.lineWidth = 4; const s = CS * 0.5;
+      ctx.beginPath(); ctx.moveTo(X(p[0]) - s, Y(p[1]) - s); ctx.lineTo(X(p[0]) + s, Y(p[1]) + s); ctx.moveTo(X(p[0]) + s, Y(p[1]) - s); ctx.lineTo(X(p[0]) - s, Y(p[1]) + s); ctx.stroke();
+    }
+  }
+  if (T >= aNew && T < aEnd) {
+    const k = Math.floor(T / DT), r4 = robotAt(3, T);
+    // 남은 경로만 표시
+    const pts = NEW_ROUTE.pts; let best = 0, bd = 1e9;
+    for (let i = 0; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - r4.x, pts[i][1] - r4.y); if (d < bd) { bd = d; best = i; } }
+    strokePath([[r4.x, r4.y]].concat(pts.slice(best + 1)), "rgba(22,163,74,0.95)", 3.5, [CS * 0.3, CS * 0.18]);
+    void k;
+  }
+  // Scene 8: R1 의 인계 경로
+  const b0 = at(8, 9800), b1 = at(8, 23000);
+  if (T >= b0 && T < b1) {
+    const r1 = robotAt(0, T), pts = R1_ROUTE.pts; let best = 0, bd = 1e9;
+    for (let i = 0; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - r1.x, pts[i][1] - r1.y); if (d < bd) { bd = d; best = i; } }
+    strokePath([[r1.x, r1.y]].concat(pts.slice(best + 1)), hexA("#22d3ee", 0.95), 3.5, [CS * 0.3, CS * 0.18]);
+  }
+  // Scene 8: R3 의 원래 경로 (Room E 문) — 차단 후 X
+  const c0 = at(8, 1500), cBlock = at(8, 6600);
+  if (T >= c0 && T < cBlock + 2500) {
+    const fade = T < cBlock ? 1 : 1 - clamp01((T - cBlock) / 2500);
+    strokePath(R3_ROUTE2.pts, hexA("#fb923c", 0.85 * fade), 3, [CS * 0.35, CS * 0.22]);
+  }
+}
+function strokePath(pts, color, w, dash) {
+  if (!pts || pts.length < 2) return;
+  ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash || []); ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(X(pts[0][0]), Y(pts[0][1])); for (let i = 1; i < pts.length; i++) ctx.lineTo(X(pts[i][0]), Y(pts[i][1])); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawTrails(T) {
+  if (T < at(2, 0)) return;
+  const WIN = 35000, k1 = Math.floor(T / DT), k0 = Math.max(Math.floor(at(2, 0) / DT), Math.floor((T - WIN) / DT));
+  ctx.lineJoin = "round"; ctx.lineCap = "round";
+  for (let r = 0; r < 4; r++) {
+    const tr = TRACK[r], col = ROBOTS[r].color, CH = 7;
+    for (let c = 0; c < CH; c++) {
+      const a0 = k0 + Math.floor((k1 - k0) * c / CH), a1 = k0 + Math.floor((k1 - k0) * (c + 1) / CH);
+      if (a1 <= a0) continue;
+      ctx.strokeStyle = hexA(col, 0.12 + 0.6 * (c + 1) / CH); ctx.lineWidth = Math.max(2, CS * 0.13);
+      ctx.beginPath(); ctx.moveTo(X(tr.xs[a0]), Y(tr.ys[a0]));
+      for (let k = a0 + 2; k <= a1; k += 2) ctx.lineTo(X(tr.xs[k]), Y(tr.ys[k]));
+      ctx.lineTo(X(tr.xs[a1]), Y(tr.ys[a1])); ctx.stroke();
+    }
+  }
+}
+
+function drawSensors(T) {
+  if (T < SENSE_START) return;
+  const on = clamp01((T - SENSE_START) / 600);
+  for (let r = 0; r < 4; r++) {
+    const p = robotAt(r, T), col = ROBOTS[r].color;
+    // Camera FOV (SLAM 개념) — 넓은 쐐기, 점선
+    const cam = 5.0 * CS, ch = 30 * Math.PI / 180;
+    ctx.globalAlpha = 0.9 * on; ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(148,163,184,0.55)"; ctx.lineWidth = 1.2;
+    ctx.fillStyle = "rgba(148,163,184,0.06)";
+    ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.arc(X(p.x), Y(p.y), cam, p.h - ch, p.h + ch); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+    // Ultrasonic — 좁은 콘, 첫 장애물까지
+    let hit = null; const RANGE = 4.0;
+    for (let s = 0.4; s <= RANGE; s += 0.1) { if (physOcc(p.x + Math.cos(p.h) * s, p.y + Math.sin(p.h) * s, T)) { hit = s; break; } }
+    const len = (hit ?? RANGE) * CS, uh = 13 * Math.PI / 180;
+    const g = ctx.createRadialGradient(X(p.x), Y(p.y), 0, X(p.x), Y(p.y), len);
+    g.addColorStop(0, "rgba(251,191,36,0.42)"); g.addColorStop(1, "rgba(251,191,36,0.08)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.arc(X(p.x), Y(p.y), len, p.h - uh, p.h + uh); ctx.closePath(); ctx.fill();
+    if (hit !== null && hit < 3.2) { // 장애물 근접: ping 파형 + 반사 지점
+      ctx.strokeStyle = "rgba(251,191,36,0.85)"; ctx.lineWidth = 1.5;
+      for (let i = 0; i < 3; i++) { const ph = ((T / 700) + i / 3) % 1, rr = ph * len; ctx.globalAlpha = on * (1 - ph); ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), rr, p.h - uh, p.h + uh); ctx.stroke(); }
+      ctx.globalAlpha = on; const hx = X(p.x + Math.cos(p.h) * hit), hy = Y(p.y + Math.sin(p.h) * hit), s = CS * 0.18;
+      ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(hx - s, hy - s); ctx.lineTo(hx + s, hy + s); ctx.moveTo(hx + s, hy - s); ctx.lineTo(hx - s, hy + s); ctx.stroke();
+    }
+    ctx.globalAlpha = 1; void col;
+  }
+}
+
+function drawTargets(T) { // 탐색 단계의 Frontier 목표 지점
+  if (T < at(2, 0) || T > at(5, 14000)) return;
+  for (let r = 0; r < 4; r++) {
+    const st = STEPS[r].find((s) => s.kind === "move" && s.opt.explore && T >= s.t0 && T <= s.t1);
+    if (!st) continue;
+    const p = robotAt(r, T), tx = X(st.to[0]), ty = Y(st.to[1]), col = ROBOTS[r].color, s = CS * 0.32;
+    ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 1.5; ctx.setLineDash([2, 4]);
+    ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = hexA(col, 0.25); ctx.strokeStyle = col; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(tx, ty - s); ctx.lineTo(tx + s, ty); ctx.lineTo(tx, ty + s); ctx.lineTo(tx - s, ty); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+}
+
+function ballPos(b, T) {
+  const c = b.carry;
+  if (!c || T < c.t0) return { x: b.pos[0], y: b.pos[1], carried: false, delivered: false };
+  if (T <= c.t1) { const p = robotAt(c.robot, T); return { x: p.x + Math.cos(p.h) * 0.62, y: p.y + Math.sin(p.h) * 0.62, carried: true, delivered: false }; }
+  const p = robotAt(c.robot, c.t1), sx = p.x + Math.cos(p.h) * 0.62, sy = p.y + Math.sin(p.h) * 0.62, u = ease(clamp01((T - c.t1) / 600));
+  return { x: lerp(sx, c.goal[0], u), y: lerp(sy, c.goal[1], u), carried: false, delivered: true };
+}
+function drawBalls(T) {
+  for (const b of BALLS) {
+    if (T < b.detect) continue;
+    const p = ballPos(b, T), age = T - b.detect, cx = X(p.x), cy = Y(p.y), r = CS * 0.32;
+    if (age < 600) ctx.globalAlpha = age / 600;
+    // 감지 효과: 펄스 링 + 바운딩 박스 + 카메라 시선
+    if (age < 3500) {
+      for (let i = 0; i < 3; i++) { const ph = ((age / 900) + i / 3) % 1; ctx.strokeStyle = hexA(b.color, 0.8 * (1 - ph)); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, r + ph * CS * 1.4, 0, Math.PI * 2); ctx.stroke(); }
+      const rp = robotAt(b.by, T); ctx.setLineDash([5, 4]); ctx.strokeStyle = hexA(b.color, 0.9); ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(X(rp.x), Y(rp.y)); ctx.lineTo(cx, cy); ctx.stroke(); ctx.setLineDash([]);
+      const s = CS * 0.62; ctx.strokeStyle = b.color; ctx.lineWidth = 2; ctx.strokeRect(cx - s, cy - s, 2 * s, 2 * s);
+    }
+    ctx.fillStyle = b.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+    if (p.carried) ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.beginPath(); ctx.arc(cx - r * 0.3, cy - r * 0.3, r * 0.3, 0, Math.PI * 2); ctx.fill();
+    // 라벨
+    const lbl = p.carried ? b.id + " · CONCEPT" : p.delivered ? b.id + " ✓" : b.id;
+    ctx.font = font(CS * 0.34, 800, true); ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    const tw = ctx.measureText(lbl).width;
+    ctx.fillStyle = "rgba(8,13,20,0.82)"; ctx.fillRect(cx - tw / 2 - 4, cy - r - CS * 0.5, tw + 8, CS * 0.44);
+    ctx.fillStyle = p.carried ? "#fcd34d" : "#fff"; ctx.fillText(lbl, cx, cy - r - CS * 0.1);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawRobots(T) {
+  for (let r = 0; r < 4; r++) {
+    const p = robotAt(r, T), col = ROBOTS[r].color, cx = X(p.x), cy = Y(p.y), rad = CS * 0.46;
+    const online = T >= REG_T[r];
+    const st = statusAt(r, T);
+    const blocked = /BLOCKED/.test(st.action);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(p.h);
+    ctx.shadowColor = hexA(col, 0.8); ctx.shadowBlur = online ? CS * 0.5 : 0;
+    ctx.fillStyle = online ? col : "#64748b"; ctx.strokeStyle = "#0b1017"; ctx.lineWidth = 2;
+    ctx.beginPath(); // 둥근 몸체 + 전방 화살표
+    ctx.moveTo(rad * 1.25, 0); ctx.lineTo(rad * 0.55, -rad * 0.85); ctx.lineTo(-rad * 0.85, -rad * 0.8); ctx.quadraticCurveTo(-rad * 1.1, 0, -rad * 0.85, rad * 0.8); ctx.lineTo(rad * 0.55, rad * 0.85); ctx.closePath();
+    ctx.fill(); ctx.shadowBlur = 0; ctx.stroke();
+    ctx.restore();
+    ctx.font = font(CS * 0.42, 900, true); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#0b1017";
+    ctx.fillText(ROBOTS[r].id, cx - Math.cos(p.h) * rad * 0.12, cy - Math.sin(p.h) * rad * 0.12);
+    if (blocked) { ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(cx + rad, cy - rad, CS * 0.26, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = font(CS * 0.36, 900); ctx.fillText("!", cx + rad, cy - rad + 1); }
+  }
+}
+
+function packetPos(p, T) {
+  const u = ease(clamp01((T - p.t0) / (p.t1 - p.t0)));
+  const rp = (r) => { const q = robotAt(r, T); return [q.x, q.y]; };
+  const a = typeof p.from === "number" ? rp(p.from) : anchor(p.from);
+  const b = typeof p.to === "number" ? rp(p.to) : anchor(p.to);
+  return [lerp(a[0], b[0], u), lerp(a[1], b[1], u), a, b, u];
+}
+function drawPackets(T) {
+  for (const p of PACKETS) {
+    if (T < p.t0 || T > p.t1) continue;
+    const [x, y, a, b, u] = packetPos(p, T);
+    // 연결선 (희미)
+    ctx.strokeStyle = hexA(p.color, 0.22); ctx.lineWidth = 1.5; ctx.setLineDash([2, 5]);
+    ctx.beginPath(); ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); ctx.stroke(); ctx.setLineDash([]);
+    // 꼬리 + 머리
+    const tx = lerp(a[0], b[0], Math.max(0, u - 0.08)), ty = lerp(a[1], b[1], Math.max(0, u - 0.08));
+    ctx.strokeStyle = hexA(p.color, 0.6); ctx.lineWidth = CS * 0.16; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(X(tx), Y(ty)); ctx.lineTo(X(x), Y(y)); ctx.stroke();
+    ctx.shadowColor = p.color; ctx.shadowBlur = CS * 0.6; ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(X(x), Y(y), CS * (p.label ? 0.22 : 0.15), 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+    if (p.label) {
+      ctx.font = font(CS * 0.32, 800, true); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      const tw = ctx.measureText(p.label).width, lx = X(x) + CS * 0.35, ly = Y(y) - CS * 0.45;
+      ctx.fillStyle = "rgba(8,13,20,0.85)"; ctx.fillRect(lx - 3, ly - CS * 0.22, tw + 6, CS * 0.44);
+      ctx.fillStyle = p.color; ctx.fillText(p.label, lx, ly);
+    }
+  }
+}
+
+function hubState(T) {
+  const s = {};
+  s.pc = T >= at(1, 500); s.mqtt = T >= at(1, 1500); s.world = T >= at(1, 2200); s.coord = T >= at(1, 2800); s.slam = T >= at(1, 3300);
+  s.clients = REG_T.filter((t) => T >= t).length;
+  let syncs = 0; for (const p of PACKETS) if (p.kind === "map" && p.to === "world" && T >= p.t1) syncs++;
+  s.map = !s.world ? "—" : syncs === 0 ? (T >= SENSE_START ? "Local map만 (공유 전)" : "Empty (Unknown)") : `Shared map · v${syncs}`;
+  s.objs = BALLS.filter((b) => T >= b.reg).map((b) => {
+    let st = "registered";
+    if (b.carry && T >= b.carry.t0) st = T > b.carry.t1 ? "at goal*" : "moving*";
+    else if (b.id === "Ball_A" && T >= at(6, 3400)) st = "→ R4";
+    else if (b.id === "Ball_B" && T >= at(8, 9800)) st = "→ R1 (재배정)";
+    else if (b.id === "Ball_B" && T >= at(8, 500)) st = "→ R3";
+    return { b, st };
+  });
+  const c = (s, ms) => T >= at(s, ms);
+  s.mode = !s.coord ? "—" : c(9, 3500) ? "Mission complete" : c(8, 10600) ? "Executing (resumed)" : c(8, 7000) ? "REALLOCATING (scripted)" :
+    c(7, 4400) ? "Route update → R4" : c(6, 4000) ? "Executing tasks" : c(6, 500) ? "ALLOCATING (scripted)" : c(2, 500) ? "Monitoring exploration" : "Idle";
+  s.roles = c(6, 2000) ? ROBOTS.map((R, r) => [R, statusAt(r, T).role.split(" · ")[0]]) : null;
+  return s;
+}
+function drawHub(T) {
+  const s = hubState(T), x0 = OX + HUB.x0 * CS, w = (HUB.x1 - HUB.x0) * CS, pad = CS * 0.3;
+  ctx.fillStyle = "#0f1722"; ctx.strokeStyle = "#2b3d58"; ctx.lineWidth = 1.5;
+  roundRect(x0, OY + 0.2 * CS, w, (H - 0.4) * CS, CS * 0.3); ctx.fill(); ctx.stroke();
+  const row = (key, title, on, lines, accent) => {
+    const r = HUB_ROWS[key], y = OY + r.y0 * CS, h = (r.y1 - r.y0) * CS;
+    ctx.fillStyle = on ? "#152234" : "#111923"; ctx.strokeStyle = on ? hexA(accent, 0.6) : "#223047"; ctx.lineWidth = 1.5;
+    roundRect(x0 + pad, y, w - 2 * pad, h, CS * 0.2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = on ? accent : "#475569"; ctx.beginPath(); ctx.arc(x0 + pad + CS * 0.4, y + CS * 0.45, CS * 0.13, 0, Math.PI * 2); ctx.fill();
+    ctx.font = font(CS * 0.46, 800); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = on ? "#e2e8f0" : "#64748b";
+    ctx.fillText(title, x0 + pad + CS * 0.68, y + CS * 0.48);
+    const LF = CS * 0.38, LS = 0.56;
+    lines.forEach((ln, i) => {
+      const o = typeof ln === "object" ? ln : { t: ln, c: on ? "#a5b4c8" : "#475569", b: false };
+      ctx.fillStyle = o.c; ctx.font = font(LF, o.b ? 800 : 600); ctx.fillText(o.t, x0 + pad + CS * 0.35, y + CS * (1.12 + i * LS));
+    });
+  };
+  // PC 헤더
+  ctx.font = font(CS * 0.52, 900); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = s.pc ? "#e2e8f0" : "#64748b";
+  ctx.fillText("CENTRAL PC", x0 + pad, OY + 1.0 * CS);
+  ctx.fillStyle = s.pc ? "#34d399" : "#475569"; ctx.font = font(CS * 0.38, 800); ctx.textAlign = "right"; ctx.fillText(s.pc ? "● ONLINE" : "○ OFF", x0 + w - pad, OY + 1.0 * CS);
+  row("mqtt", "MQTT Broker", s.mqtt, s.mqtt ? [`clients: ${s.clients} / 4`, "MQTT (개념)"] : ["offline"], "#38bdf8");
+  row("slam", "Localization · SLAM", s.slam, s.slam ? ["camera pose (개념)", { t: "※ 미터 단위 아님", c: "#fbbf24", b: true }] : ["offline"], "#a78bfa");
+  const wl = s.world ? [s.map, ...s.objs.map(({ b, st }) => ({ t: `● ${b.id}: ${st}`, c: b.color, b: true }))] : ["offline"];
+  if (s.world && s.objs.length === 0) wl.push("objects: 0");
+  if (s.objs.some(({ st }) => st.endsWith("*"))) wl.push({ t: "* concept 연출", c: "#f59e0b", b: false });
+  row("world", "World Model", s.world, wl.slice(0, 7), "#c4b5fd");
+  const cl = s.coord ? [{ t: s.mode, c: /REALLOC|ALLOC/.test(s.mode) ? "#fbbf24" : "#cbd5e1", b: true }] : ["offline"];
+  if (s.roles) s.roles.forEach(([R, role]) => cl.push({ t: `${R.id} → ${role}`, c: R.color, b: true }));
+  if (T >= at(6, 0)) cl.push({ t: "SCRIPTED allocation", c: "#f59e0b", b: true });
+  row("coord", "Coordinator", s.coord, cl.slice(0, 13), "#67e8f9");
+}
+function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+
+function drawCallouts(T) {
+  for (const c of CALLOUTS) {
+    if (T < c.t0 || T > c.t1) continue;
+    const a = Math.min(clamp01((T - c.t0) / 400), clamp01((c.t1 - T) / 400));
+    let ax, ay;
+    if (c.robot !== undefined) { const p = robotAt(c.robot, T); ax = p.x; ay = p.y; } else { ax = c.x; ay = c.y; }
+    const hasPtr = c.robot !== undefined || c.dx !== undefined;
+    const bx0 = ax + (c.dx ?? 0), by0 = ay + (c.dy ?? 0);
+    const lines = c.text.split("\n");
+    ctx.font = font(CS * 0.38, 700);
+    const tw = Math.max(...lines.map((l) => ctx.measureText(l).width)), lh = CS * 0.52, bw = tw + CS * 0.7, bh = lh * lines.length + CS * 0.45;
+    let bx = X(bx0) - (hasPtr ? 0 : bw / 2), by = Y(by0) - (hasPtr ? 0 : bh / 2);
+    bx = Math.max(OX + 4, Math.min(OX + W * CS - bw - 4, bx)); by = Math.max(OY + 4, Math.min(OY + H * CS - bh - 4, by));
+    ctx.globalAlpha = a;
+    if (hasPtr) {
+      ctx.strokeStyle = c.color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(ax), Y(ay));
+      ctx.lineTo(Math.max(bx, Math.min(bx + bw, X(ax))), Math.max(by, Math.min(by + bh, Y(ay)))); ctx.stroke();
+      ctx.fillStyle = c.color; ctx.beginPath(); ctx.arc(X(ax), Y(ay), 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = "rgba(8,13,20,0.92)"; ctx.strokeStyle = c.color; ctx.lineWidth = 2;
+    roundRect(bx, by, bw, bh, CS * 0.18); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f1f5f9"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    lines.forEach((l, i) => { ctx.fillStyle = i === 0 ? c.color : "#e2e8f0"; ctx.font = font(CS * 0.38, i === 0 ? 800 : 600); ctx.fillText(l, bx + CS * 0.35, by + CS * 0.24 + i * lh); });
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawWatermark() {
+  ctx.font = font(CS * 0.34, 800, true); ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillStyle = "rgba(245,158,11,0.85)";
+  ctx.fillText("SIMULATED · MOCK FLOOR PLAN", OX + W * CS - 6, OY + H * CS - 4);
+}
+
+let needFull = true;
+function render(T) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  drawCells(T); drawRoomLabels(T); drawZones(T); drawFrontier(T); drawDynamic(T); drawMerge(T);
+  drawRoutes(T); drawTrails(T); drawSensors(T); drawTargets(T); drawBalls(T); drawRobots(T); drawPackets(T);
+  drawHub(T); drawCallouts(T); drawWatermark();
+  updatePanels(T);
+}
+
+/* ============================================================================================
+ * 4. HTML 패널
+ * ========================================================================================== */
+const $ = (id) => document.getElementById(id);
+const fmt = (ms) => { const s = Math.floor(ms / 1000); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+const sceneAt = (T) => { for (let i = SCENES.length - 1; i >= 0; i--) if (T >= SCENES[i].start) return i; return 0; };
+
+function buildUI() {
+  // timeline
+  const tl = $("tlBar");
+  SCENES.forEach((s, i) => {
+    const d = document.createElement("div"); d.className = "tl-seg"; d.style.flex = s.duration;
+    d.innerHTML = `<div class="fill"></div><div class="lbl">${String(s.id).padStart(2, "0")}</div>`;
+    d.title = `SCENE ${String(s.id).padStart(2, "0")} · ${s.title} (${s.ko})`;
+    tl.appendChild(d);
+    void i;
+  });
+  tl.addEventListener("click", (e) => {
+    const segs = [...tl.children];
+    for (let i = 0; i < segs.length; i++) {
+      const r = segs[i].getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right + 2) { seek(SCENES[i].start + clamp01((e.clientX - r.left) / r.width) * SCENES[i].duration); return; }
+    }
+  });
+  $("tlTotal").textContent = fmt(TOTAL);
+  // select & steps
+  const sel = $("sceneSel"), steps = $("steps");
+  SCENES.forEach((s, i) => {
+    const o = document.createElement("option"); o.value = i; o.textContent = `SCENE ${String(s.id).padStart(2, "0")} · ${s.title}`; sel.appendChild(o);
+    const d = document.createElement("div"); d.className = "step"; d.dataset.i = i;
+    d.innerHTML = `<span class="ic">○</span><span class="n">${String(s.id).padStart(2, "0")}</span><span>${s.title} <span style="color:var(--dim)">· ${s.ko}</span></span>`;
+    d.addEventListener("click", () => gotoScene(i)); steps.appendChild(d);
+  });
+  sel.addEventListener("change", () => gotoScene(+sel.value));
+  // robots
+  const rb = $("robots");
+  ROBOTS.forEach((R, r) => {
+    const d = document.createElement("div"); d.className = "rcard"; d.style.setProperty("--c", R.color);
+    d.innerHTML = `<div class="bar"></div><div class="body">
+      <div class="rhead"><span class="rid">${R.id}</span><span class="rname">${R.name} · camera + ultrasonic</span><span class="link off" id="lk${r}">OFFLINE</span></div>
+      <div class="rrows"><span class="k">역할 Role</span><span class="v role" id="ro${r}"></span>
+        <span class="k">행동 Action</span><span class="v" id="ac${r}"></span>
+        <span class="k">목표 Target</span><span class="v" id="tg${r}"></span></div>
+      <div class="prog"><span>작업 진행 (연출)</span><div class="track"><div id="pb${r}"></div></div><span class="pct" id="pp${r}">0%</span></div></div>`;
+    rb.appendChild(d);
+  });
+  // criteria + final grid
+  const cr = $("crit"), fg = $("finalGrid");
+  CRITERIA.forEach(([en, ko], i) => {
+    const d = document.createElement("div"); d.id = "cr" + i; d.innerHTML = `<span class="ic">○</span>${en} <span style="color:var(--dim)">· ${ko}</span>`; cr.appendChild(d);
+    const f = document.createElement("div"); f.id = "fg" + i; f.innerHTML = `<b>✓</b>${en}<small>${ko}</small>`; fg.appendChild(f);
+  });
+}
+
+const UI = { scene: -1, log: -1, cache: {} };
+function setText(id, v) { if (UI.cache[id] !== v) { UI.cache[id] = v; $(id).textContent = v; } }
+function setClass(id, v) { const k = id + ":cls"; if (UI.cache[k] !== v) { UI.cache[k] = v; $(id).className = v; } }
+let finalDismissed = false;
+
+function updatePanels(T) {
+  const si = sceneAt(T), S = SCENES[si];
+  if (UI.scene !== si) {
+    UI.scene = si;
+    $("sceneNow").innerHTML = `SCENE ${String(S.id).padStart(2, "0")} / 09 · ${S.title}<small>${S.ko}</small>`;
+    $("capNum").textContent = `SCENE ${String(S.id).padStart(2, "0")} / 09`;
+    $("capTtl").innerHTML = `${S.title}<small>${S.ko}</small>`;
+    $("capDesc").textContent = S.desc;
+    $("sceneSel").value = si;
+    [...$("tlBar").children].forEach((d, i) => d.classList.toggle("cur", i === si));
+    $("allocTag").textContent = si >= 5 && si <= 7 ? "SCRIPTED TASK ALLOCATION" : "SCENARIO DATA";
+  }
+  [...$("tlBar").children].forEach((d, i) => { const w = (clamp01((T - SCENES[i].start) / SCENES[i].duration) * 100).toFixed(1) + "%"; const f = d.firstChild; if (f.style.width !== w) f.style.width = w; });
+  setText("tlNow", fmt(T));
+  [...$("steps").children].forEach((d, i) => {
+    const cls = "step" + (i === si ? " cur" : T >= SCENES[i].end ? " done" : "");
+    if (d.className !== cls) { d.className = cls; d.firstChild.textContent = i === si ? "▶" : T >= SCENES[i].end ? "✓" : "○"; }
+  });
+  // robots
+  for (let r = 0; r < 4; r++) {
+    const st = statusAt(r, T), online = T >= REG_T[r], blocked = /BLOCKED/.test(st.action);
+    setText("lk" + r, !online ? "OFFLINE" : blocked ? "ONLINE · BLOCKED" : "ONLINE");
+    setClass("lk" + r, "link " + (!online ? "off" : blocked ? "warn" : "on"));
+    setText("ro" + r, st.role); setText("ac" + r, st.action); setText("tg" + r, st.target);
+    const pc = Math.round(st.prog) + "%"; setText("pp" + r, pc);
+    const pb = $("pb" + r); if (pb.style.width !== pc) pb.style.width = pc;
+  }
+  // log
+  let n = 0; while (n < EVENTS.length && EVENTS[n].t <= T) n++;
+  if (n !== UI.log) {
+    const box = $("log"), grow = n > UI.log && UI.log >= 0 && n - UI.log <= 3;
+    if (!grow) box.innerHTML = "";
+    for (let i = grow ? UI.log : 0; i < n; i++) {
+      const e = EVENTS[i], d = document.createElement("div");
+      d.className = `row t-${e.type}${grow ? " new" : ""}`;
+      d.innerHTML = `<span class="tm">T+${fmt(e.t)}</span><span class="sc">[SCENE ${String(e.scene).padStart(2, "0")}]</span><span class="tx"></span>`;
+      d.lastChild.textContent = e.text; box.appendChild(d);
+    }
+    box.scrollTop = box.scrollHeight; UI.log = n;
+  }
+  // mission progress
+  const sp = Math.round(T / TOTAL * 100) + "%"; setText("mScen", sp); if ($("mScenBar").style.width !== sp) $("mScenBar").style.width = sp;
+  const mp = Math.round(revealedCount(T) / totalCells * 100) + "%"; setText("mMap", mp); if ($("mMapBar").style.width !== mp) $("mMapBar").style.width = mp;
+  CRITERIA.forEach(([, , t], i) => { const on = T >= t; setClass("cr" + i, on ? "on" : ""); const ic = $("cr" + i).firstChild; const v = on ? "✓" : "○"; if (ic.textContent !== v) ic.textContent = v; });
+  // final overlay
+  const showFinal = T >= at(9, 3500) && !finalDismissed;
+  setClass("final", "final" + (showFinal ? " show" : ""));
+  if (showFinal) CRITERIA.forEach((c, i) => setClass("fg" + i, T >= at(9, 3800 + i * 350) ? "on" : ""));
+  $("caption").style.opacity = showFinal ? "0" : "1";
+  setClass("caption", "caption" + (T - S.start > 7500 && si !== SCENES.length - 1 ? " compact" : ""));
+}
+
+/* ============================================================================================
+ * 5. 재생 제어
+ * ========================================================================================== */
+let T = 0, playing = false, speed = 1, lastWall = null;
+function setPlaying(p) { playing = p; lastWall = null; $("bPlay").innerHTML = p ? "❚❚ Pause" : "▶ Play"; if (p && T >= TOTAL) { T = 0; finalDismissed = false; } }
+function seek(t) { T = Math.max(0, Math.min(TOTAL, t)); if (T < at(9, 3500)) finalDismissed = false; render(T); }
+function gotoScene(i) { i = Math.max(0, Math.min(SCENES.length - 1, i)); seek(SCENES[i].start); }
+function prevScene() { const si = sceneAt(T); gotoScene(T - SCENES[si].start < 1500 ? si - 1 : si); }
+function nextScene() { const si = sceneAt(T); if (si < SCENES.length - 1) gotoScene(si + 1); else seek(TOTAL); }
+function reset() { setPlaying(false); finalDismissed = false; UI.log = -1; seek(0); }
+function setSpeed(s) { speed = s; [...$("speed").children].forEach((b) => b.classList.toggle("on", +b.dataset.s === s)); }
+function toggleFull() {
+  const d = document;
+  try {
+    if (!d.fullscreenElement) { (d.documentElement.requestFullscreen || d.documentElement.webkitRequestFullscreen).call(d.documentElement); }
+    else { (d.exitFullscreen || d.webkitExitFullscreen).call(d); }
+  } catch (e) { /* 지원하지 않는 브라우저 */ }
+}
+function tick(now) {
+  if (playing) {
+    if (lastWall !== null) { T = Math.min(TOTAL, T + (now - lastWall) * speed); if (T >= TOTAL) setPlaying(false); }
+    lastWall = now;
+  }
+  render(T);
+}
+function frame(now) { tick(now); requestAnimationFrame(frame); }
+
+function bind() {
+  $("bPlay").onclick = () => setPlaying(!playing);
+  $("bPrev").onclick = prevScene; $("bNext").onclick = nextScene; $("bReset").onclick = reset;
+  $("bFull").onclick = toggleFull;
+  $("bReplay").onclick = () => { reset(); setPlaying(true); };
+  $("bCloseFinal").onclick = () => { finalDismissed = true; render(T); };
+  [...$("speed").children].forEach((b) => (b.onclick = () => setSpeed(+b.dataset.s)));
+  window.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "SELECT") return;
+    if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
+    else if (e.key === "ArrowRight") nextScene(); else if (e.key === "ArrowLeft") prevScene();
+    else if (e.key === "r" || e.key === "R") reset(); else if (e.key === "f" || e.key === "F") toggleFull();
+    else if (e.key === "1") setSpeed(1); else if (e.key === "2") setSpeed(2); else if (e.key === "4") setSpeed(4);
+  });
+  new ResizeObserver(() => { resize(); render(T); }).observe(wrap);
+}
+
+/* 경로 표시용 (결정적으로 미리 계산) */
+const R4_TRANSPORT = STEPS[3].find((s) => s.kind === "move" && s.scene === 7 && s.t0 === at(7, 5400));
+NEW_ROUTE = R4_TRANSPORT.pl;
+OLD_ROUTE = planRoute(0, R4_TRANSPORT.from, [[17, 11], [6, 11], [6, 15], [5, 17]]); // 장애물 발견 전 계획 (복도 경유)
+const R1_ROUTE = (() => { const a = STEPS[0].find((s) => s.kind === "move" && s.t0 === at(8, 10200)), b = STEPS[0].find((s) => s.kind === "move" && s.t0 === at(8, 14200)); return polyline(a.pl.pts.concat(b.pl.pts.slice(1))); })();
+R3_ROUTE2 = planRoute(0, STEPS[2].find((s) => s.kind === "move" && s.t0 === at(8, 2000)).from, [[29, 12], [29, 14], [28, 16]]);
+
+/* 검증용 훅 (콘솔 오류·경고, 상태 조회) */
+window.__dogistics = {
+  DIAG, TOTAL, SCENES, seek, gotoScene, nextScene, prevScene, reset, setSpeed,
+  play: () => setPlaying(true), pause: () => setPlaying(false),
+  state: () => ({ T, playing, speed, scene: sceneAt(T) + 1, robots: ROBOTS.map((R, r) => ({ id: R.id, ...robotAt(r, T), ...statusAt(r, T) })),
+    revealedPct: Math.round(revealedCount(T) / totalCells * 100), log: UI.log, finalShown: $("final").classList.contains("show") }),
+};
+
+buildUI(); bind(); resize();
+(function initFromUrl() {
+  const q = new URLSearchParams(location.search);
+  if (q.has("speed")) setSpeed([1, 2, 4].includes(+q.get("speed")) ? +q.get("speed") : 1);
+  if (q.has("scene")) gotoScene(+q.get("scene") - 1);
+  if (q.has("t")) seek(+q.get("t"));
+  if (q.get("play") === "1") setPlaying(true);
+  if (q.get("selftest") === "1") selftest();
+})();
+
+/* ?selftest=1 : 재생 제어·Scene 전환·결정적 재구성 자동 점검 (결과는 document.title 과 #selftest) */
+function selftest() {
+  const res = [], ok = (name, cond, info = "") => res.push({ name, pass: !!cond, info });
+  const snap = () => JSON.stringify(window.__dogistics.state().robots.map((r) => [r.x.toFixed(4), r.y.toFixed(4), r.h.toFixed(4), r.action, Math.round(r.prog)]));
+  try {
+    reset(); const s0 = window.__dogistics.state();
+    ok("reset → T=0, paused", s0.T === 0 && !s0.playing);
+    ok("reset → all robots offline at start", ROBOTS.every((R, r) => T < REG_T[r]));
+    ok("reset → map fully unknown", s0.revealedPct === 0, s0.revealedPct + "%");
+    setPlaying(true); tick(1000); tick(3000);
+    ok("play advances time (1x)", Math.abs(T - 2000) < 1, "T=" + T);
+    setSpeed(4); tick(3500); ok("speed 4x", Math.abs(T - 4000) < 1, "T=" + T);
+    setPlaying(false); const tp = T; tick(9000); tick(12000); ok("pause holds time", T === tp, "T=" + T);
+    setSpeed(1);
+    const perScene = [];
+    for (let i = 0; i < SCENES.length; i++) { gotoScene(i); const st = window.__dogistics.state(); perScene.push(st); ok(`goto scene ${i + 1}`, st.scene === i + 1 && st.T === SCENES[i].start); }
+    seek(at(2, 8000)); const a = snap(); seek(at(8, 15000)); seek(at(5, 2000)); seek(at(2, 8000)); const b = snap();
+    ok("deterministic: same T → same state after jumping around", a === b);
+    gotoScene(4); nextScene(); ok("next scene", sceneAt(T) === 5); prevScene(); ok("prev scene (at scene start → previous)", sceneAt(T) === 4);
+    seek(at(6, 6000)); prevScene(); ok("prev scene (mid scene → scene start)", T === SCENES[5].start);
+    seek(at(3, 9000)); const logMid = UI.log; seek(at(8, 1000)); seek(at(3, 9000)); ok("event log rebuilt on backward seek", UI.log === logMid && $("log").children.length === logMid, `${UI.log}/${$("log").children.length}`);
+    const m2 = (seek(at(2, 0)), window.__dogistics.state().revealedPct), m4 = (seek(at(4, 0)), window.__dogistics.state().revealedPct), m9 = (seek(TOTAL), window.__dogistics.state().revealedPct);
+    ok("map reveal increases (S2 < S4 < end=100%)", m2 < m4 && m4 < m9 && m9 === 100, `${m2}% → ${m4}% → ${m9}%`);
+    const moved = [0, 1, 2, 3].every((r) => { const p0 = robotAt(r, 0), p1 = robotAt(r, at(3, 10000)); return Math.hypot(p1.x - p0.x, p1.y - p0.y) > 3; });
+    ok("all 4 robots move during exploration", moved);
+    let wallHits = 0; for (let r = 0; r < 4; r++) for (let k = 0; k < NS; k += 2) { const t = k * DT, v = variantForTime(t), x = Math.round(TRACK[r].xs[k]), y = Math.round(TRACK[r].ys[k]); if (GRIDS[v][I(x, y)]) wallHits++; }
+    ok("robots never stand on an obstacle cell", wallHits === 0, "hits=" + wallHits);
+    let minSep = 99; for (let k = Math.floor(at(2, 0) / DT); k < NS; k += 2) for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) minSep = Math.min(minSep, Math.hypot(TRACK[i].xs[k] - TRACK[j].xs[k], TRACK[i].ys[k] - TRACK[j].ys[k]));
+    const close = []; for (let k = Math.floor(at(2, 0) / DT); k < NS; k += 4) for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) { const d = Math.hypot(TRACK[i].xs[k] - TRACK[j].xs[k], TRACK[i].ys[k] - TRACK[j].ys[k]); if (d < 1.0) { const t = k * DT, si = sceneAt(t); const key = `R${i + 1}-R${j + 1}@S${si + 1}`; const last = close[close.length - 1]; if (last && last.key === key && t - last.t1 <= 400) { last.t1 = t; last.min = Math.min(last.min, d); } else close.push({ key, t0: t, t1: t, min: d, p: [TRACK[i].xs[k].toFixed(1), TRACK[i].ys[k].toFixed(1)] }); } }
+    ok("robots keep >0.8 cell apart (info)", minSep > 0.8, "min=" + minSep.toFixed(2) + " " + close.map((c) => `${c.key} ${c.t0 - SCENES[sceneAt(c.t0)].start}-${c.t1 - SCENES[sceneAt(c.t0)].start}ms min${c.min.toFixed(2)} at(${c.p})`).join(" ; "));
+    seek(at(9, 5000)); ok("mission complete overlay shown", window.__dogistics.state().finalShown);
+    seek(at(8, 0)); ok("overlay hidden before scene 9", !window.__dogistics.state().finalShown);
+    seek(at(5, 12000)); ok("3 objects registered by end of scene 5", hubState(T).objs.length === 3);
+    seek(at(7, 10000)); ok("Ball_A carried (concept) in scene 7", ballPos(BALLS[0], T).carried);
+    seek(at(8, 23900)); ok("Ball_B delivered (concept) end of scene 8", ballPos(BALLS[1], T).delivered);
+    ok("no path-planning warnings", DIAG.warnings.length === 0, DIAG.warnings.join(" | "));
+    reset();
+  } catch (e) { ok("selftest exception", false, String(e && e.stack || e)); }
+  ok("no JS errors", DIAG.errors.length === 0, DIAG.errors.join(" | "));
+  const fail = res.filter((r) => !r.pass);
+  const pre = document.createElement("pre"); pre.id = "selftest"; pre.style.display = "none";
+  pre.textContent = JSON.stringify({ pass: fail.length === 0, total: res.length, failed: fail, results: res }, null, 1);
+  document.body.appendChild(pre);
+  document.title = (fail.length ? "SELFTEST FAIL " + fail.length : "SELFTEST PASS") + " / " + res.length;
+}
+render(T);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

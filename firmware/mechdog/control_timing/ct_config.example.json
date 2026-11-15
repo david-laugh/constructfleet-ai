@@ -3,6 +3,8 @@
   "wifi_ssid": "",
   "wifi_password": "",
   "broker_host": "",
+  "broker_fallback_hosts": ["192.168.5.3", "192.168.5.4", "192.168.5.5", "192.168.5.6"],
+  "mqtt_connect_attempts": 0,
   "broker_port": 1883,
   "topic_prefix": "dogistics/v1/robots",
   "command_qos": 1,

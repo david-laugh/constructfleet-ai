@@ -9,6 +9,8 @@ CommandResult(v1)의 accepted(=ack), completed 등 최종 상태(=done)가 돌�
   ping                    명령을 N번 보내며 ack 왕복 시간 측정 (하나씩, 응답 받고 다음)
   interval                정해진 간격으로 연속 전송 (응답 안 기다림) → 누락·지연·중첩 기록
   estop                   all/emergency-stop 발행 (모든 로봇 즉시 정지)
+  follow                  E2E: perception 공 검출(MQTT)을 받아 공 쪽으로 걷기, 단계별 지연 기록
+  (그 밖에 trial, approach, transport, frame-cmd, camera-fps — -h 참고)
 
 실행 중에는 1초마다 all/heartbeat 를 자동 발행한다 (로봇은 2초간 없으면 스스로 정지).
 결과 CSV: <repo>/data/control_timing/<날짜>/<서브커맨드>-<시각>.csv  (data/ 는 Git 제외)
@@ -84,6 +86,7 @@ class Record:
     error_message: str = ""
     robot_timestamp: str = ""
     extra_results: int = 0          # 최종 상태 뒤에 또 온 응답 수 (중복 검출)
+    exec_perf: float | None = None  # executing 수신 (로봇이 실제로 움직이기 시작, ④-3)
     frames_per_cmd: int | None = None   # frame-cmd: 몇 프레임마다 보냈는지
     frame_seq: int | None = None        # frame-cmd: 이 명령을 보낸 프레임 번호
     trial: int | None = None            # trial: 회차
@@ -196,6 +199,8 @@ class Session:
             if r.done.is_set():
                 r.extra_results += 1
                 return
+            if status == "executing" and r.exec_perf is None:
+                r.exec_perf = t
             if status in ACK and r.ack_perf is None:
                 r.ack_perf, r.ack_status = t, status
                 r.acked.set()
@@ -218,6 +223,9 @@ class Session:
             body = ("turn", {"angle_rad": r if action == "left" else -r})
         elif action in PRESETS:
             body = ("run_preset_action", {"preset_name": PRESETS[action]})
+        elif action == "head-down":
+            # value = 머리 숙임 [deg] (pitch + = 숙임, 11-11 관찰), 높이는 그대로. 0 = 기본 자세
+            body = ("set_posture", {"height_mm": 0, "pitch_deg": value or 0})
         elif action == "posture":
             # value = 몸 높이 변화 [mm] (음수 = 낮춤), --pitch = 앞뒤 기울기 [deg]. 0, 0 = 기본 자세
             pitch = getattr(self.a, "pitch", 0.0) if value else 0.0
@@ -487,6 +495,291 @@ def cmd_frame_cmd(a) -> int:
     return 0
 
 
+# ---- E2E: 공 검출(perception) → 판단 → 명령 → 로봇 ack -------------------------------
+# perception(services/perception/src/ball_bench.py --mqtt-host) 이 프레임마다
+#   {prefix}/{robot}/detections        ObjectDetection v1 (공 1개당 1개, 공이 있을 때만)
+#   dogistics/v1/metrics/pipeline-timing  PipelineTiming v1 (receive / perception_completed 만 채움)
+# 을 보낸다. 같은 PC 에서 돌리면 두 프로그램 시계가 같아 단계별 시간을 바로 뺄 수 있다.
+FOLLOW_FIELDS = [
+    "frame_id", "command_id", "decision", "value", "reason", "ball_conf", "ball_cx", "ball_bottom", "ball_w",
+    "receive_ts", "perception_ts", "coord_rx_ts", "decision_ts", "sent_ts", "ack_ts",
+    "perception_ms", "transit_ms", "decision_ms", "send_ms", "ack_rtt_ms", "receive_to_ack_ms",
+    "final_status", "error", "skipped_stale",
+]
+
+
+def parse_iso(s: str | None) -> datetime | None:
+    if not s:
+        return None
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def ms_between(a: datetime | None, b: datetime | None) -> float | None:
+    return None if a is None or b is None else (b - a).total_seconds() * 1000
+
+
+def area_px(d: dict) -> float:
+    bb = d.get("bounding_box") or {}
+    return bb.get("width_px", 0) * bb.get("height_px", 0)
+
+
+def decide_follow(det: dict | None, a) -> tuple[str, float | None, str]:
+    """검출 1개(가장 확실한 공)로 다음 명령을 정한다. 반환 (action, value, 이유).
+    명령 크기는 walk_ms 동안 움직일 만큼으로 고정 (frame-cmd 결과: 명령 간격 + 지연 < 명령 길이 이면 안 끊김)."""
+    if det is None:
+        return "stop", None, "no_ball"
+    bb, img = det["bounding_box"], det.get("image_size") or {"width_px": 320, "height_px": 240}
+    W, H = img["width_px"], img["height_px"]
+    off = (bb["x_px"] + bb["width_px"] / 2 - W / 2) / (W / 2)      # -1 왼쪽 끝 ~ +1 오른쪽 끝
+    off -= getattr(a, "aim_off", 0.0)          # 차기: 공을 화면 가운데가 아니라 차는 발 앞에 맞춤
+    bottom = (bb["y_px"] + bb["height_px"]) / H
+    tol = a.center_tol
+    if getattr(a, "final_tol", 0) and bottom >= a.final_zone:
+        tol = a.final_tol      # 가까이서는 좌우를 더 정확히 맞춤 (차기: 발 앞에 공이 와야 함, 11-15 실기 2번 빗나감)
+    if abs(off) > tol:
+        deg = a.rate * a.walk_ms / 1000
+        if getattr(a, "turn_gain", 0):
+            # 비례 회전: 공까지 각도(off × 화면 반폭 각도)의 일부만 돌아 좌우로 왔다갔다 하지 않게 (11-15 실기)
+            deg = min(deg, max(3.0, abs(off) * a.half_fov * a.turn_gain))
+        return ("left" if off < 0 else "right"), round(deg, 1), f"off={off:+.2f}"
+    if bottom >= a.near_bottom:
+        return "stop", None, "arrived"         # 공이 가운데에서 화면 아래에 닿음 = 코 앞 (더 가까우면 화면에서 잘림)
+    return "forward", round(a.speed * a.walk_ms / 1000, 1), f"off={off:+.2f}"
+
+
+def cmd_follow(a) -> int:
+    """perception 검출을 받아 공 쪽으로 걷는다 (공을 화면 가운데에 두고 다가감). 단계별 시각을 기록해 E2E 지연을 잰다."""
+    import queue
+    t_det = f"{a.prefix}/{a.robot}/detections"
+    dets: dict[str, list[dict]] = {}
+    dets_lock = threading.Lock()
+    frames: "queue.Queue[tuple[dict, datetime]]" = queue.Queue()
+    stats = {"frames": 0, "stale": 0}
+
+    def on_det(client, userdata, msg):
+        try:
+            d = json.loads(msg.payload)
+        except ValueError:
+            return
+        with dets_lock:
+            dets.setdefault(d.get("frame_id", ""), []).append(d)
+
+    def on_timing(client, userdata, msg):
+        rx = datetime.now(timezone.utc)
+        try:
+            t = json.loads(msg.payload)
+        except ValueError:
+            return
+        # 우리 로봇의 perception 단계 기록만 (판단까지 채워진 건 다른 coordinator 것)
+        if t.get("robot_id") != a.robot or t.get("decision_completed_timestamp"):
+            return
+        frames.put((t, rx))
+
+    rows: list[dict] = []
+    recs: list[tuple[Record, dict]] = []
+    jsonl: list[dict] = []
+    session = f"follow-{datetime.now():%H%M%S}"
+    with Session(a) as s:
+        s.client.message_callback_add(t_det, on_det)
+        s.client.message_callback_add(a.timing_topic, on_timing)
+        s.client.subscribe([(t_det, 1), (a.timing_topic, 0)])
+        print(f"검출 대기: {t_det} , {a.timing_topic}")
+        print(f"{a.every}프레임마다 판단, 명령 하나 {a.walk_ms} ms 분량. 최대 {a.seconds}s, Ctrl+C 로 정지")
+        if a.head_down:
+            # 카메라가 바닥 공을 보도록 머리를 숙인 채 걷는다 (17° 에서 걷기 정상, 11-11 실기)
+            hr = s.send("head-down", a.head_down, "follow-posture")
+            hr.done.wait(a.done_timeout)
+            print(f"머리 숙임 {a.head_down}° → {hr.final_status or '응답 없음'}")
+            time.sleep(0.5)
+            while not frames.empty():       # 숙이기 전 장면은 버림
+                frames.get_nowait()
+        t_end = time.perf_counter() + a.seconds
+        k, lost, last_action, kicks = 0, 0, None, 0
+        searched, last_side, last_best = 0.0, "left", None
+        try:
+            while time.perf_counter() < t_end:
+                try:
+                    t, rx = frames.get(timeout=a.frame_timeout)
+                except queue.Empty:
+                    print(f"\n{a.frame_timeout}s 동안 프레임 없음 (perception 실행 중인지 확인) → 정지")
+                    break
+                # 판단이 밀렸으면 최신 프레임만 쓴다
+                while not frames.empty():
+                    t, rx = frames.get_nowait()
+                    stats["stale"] += 1
+                stats["frames"] += 1
+                k += 1
+                if (k - 1) % a.every:
+                    continue
+                fid = t["frame_id"]
+                with dets_lock:
+                    cand = dets.pop(fid, [])
+                    for old in [f for f in dets if f < fid]:   # 지난 프레임 검출 정리 (frame_id 는 0 채운 번호)
+                        dets.pop(old, None)
+                cand = [d for d in cand if area_px(d) >= a.min_area]
+                if a.pick == "largest":     # 색 검출: confidence 는 원형도라 잘린 공이 낮음 → 가장 큰 덩어리
+                    best = max(cand, key=area_px) if cand else None
+                else:
+                    best = max(cand, key=lambda d: d.get("confidence", 0)) if cand else None
+                action, value, reason = decide_follow(best, a)
+                lost = lost + 1 if best is None else 0
+                if best is not None:
+                    bb = best["bounding_box"]
+                    last_side = "left" if bb["x_px"] + bb["width_px"] / 2 < 160 else "right"
+                    last_best = best
+                elif (a.kick != "none" and a.near_w and last_best is not None and lost > a.miss_ok
+                        and last_best["bounding_box"]["width_px"] / 320 >= a.near_w):
+                    # 가까이 있던 공이 사라짐 = 카메라 아래로 들어감 (11-15: 이때 한 바퀴 돌며 찾아버림)
+                    # → 마지막으로 본 공 크기로 거리를 잡고 걸은 뒤 차기
+                    best, action, value, reason = last_best, "stop", None, "arrived"
+                    lost, last_best = 0, None
+                if a.search_deg and best is None and lost >= a.search_after:
+                    # 공을 놓치면 (차기 뒤 멀리 감 등) 마지막으로 본 쪽으로 조금씩 돌며 찾기, 한 바퀴 돌면 포기
+                    if searched >= 360:
+                        print("\n한 바퀴 돌아도 공이 없음 → 정지")
+                        break
+                    sr = s.send(last_side, a.search_deg, "follow-search")
+                    sr.done.wait(a.done_timeout)
+                    searched += a.search_deg
+                    print(f"\n공 찾는 중: {last_side} {a.search_deg}° (누적 {searched:.0f}°)")
+                    time.sleep(0.3)
+                    while not frames.empty():
+                        frames.get_nowait()
+                    k, lost, last_action = 0, 0, None
+                    t_end = max(t_end, time.perf_counter() + 5)
+                    continue
+                if lost >= a.lost_stop:
+                    print(f"\n공이 {lost}번 연속 안 보임 → 정지")
+                    break
+                if reason == "no_ball" and (lost < a.miss_ok + 1 or last_action == "stop"):
+                    continue    # 한두 번 놓친 건 앞 명령을 계속 (P0-1 검출률 약 90%), 이미 멈췄으면 stop 반복 안 함
+                kicking = reason == "arrived" and a.kick != "none"
+                decided = datetime.now(timezone.utc)
+                if kicking:
+                    action, reason = a.kick, "arrived_kick"     # ③ 차기 → 다시 다가가기 → 차기
+                    if a.focal_px and best:
+                        # 공이 화면 아래 끝에 닿은 뒤로는 안 보임 → 보이는 공 너비로 거리 추정, 그만큼 걸은 뒤 차기
+                        w = best["bounding_box"]["width_px"]
+                        dist = a.focal_px * a.ball_cm / max(w, 1)
+                        fwd = round(dist - a.kick_gap_cm, 1)
+                        print(f"\n공 너비 {w:.0f}px → 약 {dist:.0f} cm, 앞으로 {max(fwd, 0)} cm 걸은 뒤 차기")
+                        if fwd >= 2:
+                            fr = s.send("forward", fwd, "follow-blind")
+                            fr.note = f"blind {dist:.0f}cm"
+                            fr.done.wait(a.done_timeout)
+                r = s.send(action, value, "follow")
+                r.note = reason
+                last_action = action
+                row = {"frame_id": fid, "command_id": r.command_id, "decision": action,
+                       "value": "" if value is None else value, "reason": reason,
+                       "ball_conf": "", "ball_cx": "", "ball_bottom": "", "ball_w": "",
+                       "skipped_stale": stats["stale"]}
+                if best:
+                    bb, img = best["bounding_box"], best.get("image_size") or {"width_px": 320, "height_px": 240}
+                    row.update(ball_conf=round(best["confidence"], 3),
+                               ball_cx=round((bb["x_px"] + bb["width_px"] / 2) / img["width_px"], 3),
+                               ball_bottom=round((bb["y_px"] + bb["height_px"]) / img["height_px"], 3),
+                               ball_w=round(bb["width_px"] / img["width_px"], 3))
+                recs.append((r, {"t": t, "rx": rx, "decided": decided, "row": row}))
+                print(f"\r{fid} {reason:>10} → {action} {'' if value is None else value}   ", end="")
+                if a.turn_wait and action in ("left", "right"):
+                    # 회전은 끝까지 기다린 뒤 다시 본다: 계속 덮어쓰면 돌기 시작도 전에 취소돼 좌우로 흔들림 (11-15 실기)
+                    r.done.wait(a.done_timeout)
+                    time.sleep(0.2)
+                    while not frames.empty():
+                        frames.get_nowait()
+                    k = 0
+                    continue
+                if kicking:
+                    # 차기는 끝날 때까지 기다린다 (약 2.5 s). 그동안 쌓인 프레임은 차기 전 장면이라 버림
+                    r.done.wait(a.done_timeout)
+                    kicks += 1
+                    print(f"\n차기 {kicks}/{a.kicks}: {r.final_status or '응답 없음'}"
+                          + (f" [{r.error_code}] {r.error_message}" if r.error_code else ""))
+                    with dets_lock:
+                        dets.clear()
+                    while not frames.empty():
+                        frames.get_nowait()
+                    k, lost, last_action = 0, 0, None
+                    searched = 0.0      # 찾기 한도(한 바퀴)는 차기마다 새로 (공을 잠깐 봤다 놓쳐도 리셋 안 함: 11-15 계속 돎)
+                    if r.final_status != "completed" or kicks >= a.kicks:
+                        break
+                    if a.head_down:     # 차기 동작이 자세를 기본으로 되돌리므로 다시 숙임
+                        s.send("head-down", a.head_down, "follow-posture").done.wait(a.done_timeout)
+                        time.sleep(0.5)
+                        while not frames.empty():
+                            frames.get_nowait()
+                    t_end = max(t_end, time.perf_counter() + a.seconds_per_kick)
+                    continue
+                if reason == "arrived" and a.stop_on_arrive:
+                    print("\n공 앞에 도착 → 종료")
+                    break
+        except KeyboardInterrupt:
+            print("\nCtrl+C → 정지")
+        s.send("stop", None, "follow-stop").done.wait(a.done_timeout)
+        if a.head_down:
+            s.send("head-down", 0.0, "follow-posture").done.wait(a.done_timeout)
+        deadline = time.perf_counter() + a.done_timeout
+        for r, _ in recs:
+            r.done.wait(max(0.0, deadline - time.perf_counter()))
+
+    for r, x in recs:
+        t, row = x["t"], x["row"]
+        recv, perc = parse_iso(t.get("receive_timestamp")), parse_iso(t.get("perception_completed_timestamp"))
+        sent = r.sent_wall
+        ack = None if r.ack_perf is None else r.sent_wall + timedelta(seconds=r.ack_perf - r.sent_perf)
+        row.update(
+            receive_ts=t.get("receive_timestamp") or "", perception_ts=t.get("perception_completed_timestamp") or "",
+            coord_rx_ts=utc_iso(x["rx"]), decision_ts=utc_iso(x["decided"]), sent_ts=utc_iso(sent),
+            ack_ts="" if ack is None else utc_iso(ack), final_status=r.final_status,
+            error=f"{r.error_code} {r.error_message}".strip())
+        for key, (p, q) in {"perception_ms": (recv, perc), "transit_ms": (perc, x["rx"]),
+                            "decision_ms": (x["rx"], x["decided"]), "send_ms": (x["decided"], sent),
+                            "ack_rtt_ms": (sent, ack), "receive_to_ack_ms": (recv, ack)}.items():
+            v = ms_between(p, q)
+            row[key] = "" if v is None else round(v, 1)
+        rows.append(row)
+        jsonl.append({
+            "schema_version": "pipeline-timing.v1", "trace_id": t.get("trace_id") or f"{session}-{row['frame_id']}",
+            "session_id": session, "robot_id": a.robot, "frame_id": row["frame_id"], "command_id": r.command_id,
+            "capture_timestamp": None, "receive_timestamp": t.get("receive_timestamp"),
+            "perception_completed_timestamp": t.get("perception_completed_timestamp"),
+            "decision_completed_timestamp": utc_iso(x["decided"]), "command_sent_timestamp": utc_iso(sent),
+            "robot_response_timestamp": None if ack is None else utc_iso(ack),
+            "robot_response_kind": None if ack is None else "ack",
+            # 계약: E2E = robot_response - capture. 카메라가 촬영 시각을 주지 않아 null (receive→ack 는 CSV 에 기록)
+            "end_to_end_latency_ms": None,
+            "stage_quality": {"capture": "unmeasured", "receive": "measured", "perception": "measured",
+                              "decision": "measured", "command_sent": "measured",
+                              "robot_response": "measured" if ack else "unmeasured"},
+            "clock_offset_uncertainty_ms": None,
+        })
+
+    print(f"\n프레임 {stats['frames']}장 받음 (밀려서 건너뜀 {stats['stale']}), 명령 {len(rows)}개")
+    for key, label in (("perception_ms", "인식 (수신→인식 완료)"), ("transit_ms", "인식 → 판단 프로그램 전달"),
+                       ("decision_ms", "판단"), ("ack_rtt_ms", "명령 → 로봇 ack"),
+                       ("receive_to_ack_ms", "합계: 영상 수신 → 로봇 ack")):
+        xs = [row[key] for row in rows if row[key] != ""]
+        if xs:
+            print(f"    {label:<26} p50 {pct(xs, 50):7.1f}  p95 {pct(xs, 95):7.1f}  최대 {max(xs):7.1f} ms")
+    if a.kick != "none":
+        print(f"    차기 {kicks}번 (최대 {a.kicks})")
+    moving = [r for r, _ in recs if r.action not in ("stop", "kick-left", "kick-right")][:-1]
+    if moving:
+        cut = sum(1 for r in moving if r.final_status == "completed")
+        print(f"    움직임 끊김: {cut}/{len(moving)} (앞 명령이 끝나 멈춘 뒤 다음 명령이 옴)")
+    path = csv_path(a, "follow")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FOLLOW_FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+    jpath = path.with_suffix(".pipeline-timing.jsonl")
+    jpath.write_text("".join(json.dumps(j) + "\n" for j in jsonl), encoding="utf-8")
+    print(f"CSV 저장: {path}  ({len(rows)}행), PipelineTiming: {jpath.name}")
+    return 0
+
+
 # ---- 공 다가가기 / 운반 (③, 예시 상황 C) -----------------------------------------
 # 좌표: 로봇 기준. dx = 로봇 코(카메라 앞면)에서 앞쪽 [cm], dy = 몸 가운데 선에서 왼쪽 + [cm].
 # 회전은 몸 중심 기준으로 가정한다. 코 ~ 몸 중심 약 12 cm (전체 길이 약 237 mm, Member 01 실측의 절반).
@@ -512,8 +805,11 @@ def plan_approach(dx: float, dy: float, min_dist: float, stop_offset: float,
         steps.append(("left" if theta > 0 else "right", round(abs(theta), 1)))
     along = math.sqrt(max(0.0, r * r - aim_dy * aim_dy))
     fwd = along - NOSE_TO_CENTER_CM - stop_offset
-    if fwd >= 1.0:
-        steps.append(("forward", round(fwd, 1)))
+    # 로봇은 한 명령 1 m 넘으면 거절(max_distance_m) → 나눠 보냄 (11-15: 공이 170–200 cm 가서 다가가기가 거절됨)
+    while fwd >= 1.0:
+        step = min(fwd, 90.0)
+        steps.append(("forward", round(step, 1)))
+        fwd -= step
     return steps
 
 
@@ -752,6 +1048,40 @@ def cmd_trial(a) -> int:
     return 0
 
 
+def cmd_start_latency(a) -> int:
+    """④-3 명령을 받고 로봇이 실제로 움직이기 시작하는 시간.
+    로봇이 자이로로 움직임 시작을 감지하면 executing 을 보낸다 (mqtt_robot.py motion_gyro_dps).
+    PC 시계만 쓴다: 보냄 → accepted 수신 (왕복), 보냄 → executing 수신, accepted → executing (≈ 로봇 안 움직임 시작 지연)."""
+    plan = []
+    for i in range(a.count):
+        plan.append(("forward", a.cm))
+        plan.append(("left" if i % 2 == 0 else "right", a.deg))
+    recs: list[Record] = []
+    with Session(a) as s:
+        for act, val in plan:
+            r = s.send(act, val, "start-latency")
+            recs.append(r)
+            r.done.wait(a.done_timeout)
+            print(f"  {act:<7} {val:>5}  ack {r.ms(r.ack_perf) or '-':>7}  executing {r.ms(r.exec_perf) or '없음':>7} ms"
+                  f"  {r.final_status or '응답 없음'}")
+            time.sleep(a.gap)
+    rows = []
+    for r in recs:
+        row = r.row(a.robot)
+        row["note"] = "" if r.exec_perf is None else f"exec_ms={(r.exec_perf - r.sent_perf) * 1000:.1f}"
+        rows.append(row)
+    for act in ("forward", "turn"):
+        rs = [r for r in recs if (r.action == "forward") == (act == "forward")]
+        ex = [(r.exec_perf - r.sent_perf) * 1000 for r in rs if r.exec_perf]
+        ae = [(r.exec_perf - r.ack_perf) * 1000 for r in rs if r.exec_perf and r.ack_perf]
+        print(f"[{act}] {len(rs)}회, executing 받음 {len(ex)}")
+        if ex:
+            print(f"    보냄 → 움직이기 시작 보고: p50 {pct(ex, 50):.0f}, p95 {pct(ex, 95):.0f}, 최대 {max(ex):.0f} ms")
+            print(f"    accepted → 움직이기 시작 (로봇 안 지연 근사): p50 {pct(ae, 50):.0f}, p95 {pct(ae, 95):.0f} ms")
+    write_csv(csv_path(a, "start-latency"), rows)
+    return 0
+
+
 def cmd_estop(a) -> int:
     a.no_heartbeat = True
     with Session(a) as s:
@@ -855,6 +1185,64 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--url", default="http://192.168.5.1:81/stream")
     p.add_argument("--timeout", type=float, default=5.0, help="스트림 수신 타임아웃 [s]")
     p.set_defaults(fn=cmd_frame_cmd)
+
+    p = sub.add_parser("follow", parents=[common],
+                       help="E2E: perception 공 검출을 받아 공 쪽으로 걷고, 수신→인식→판단→명령→ack 시간 기록")
+    p.add_argument("--every", type=int, default=2, help="N 프레임마다 판단 (기본 2, frame-cmd 결과)")
+    p.add_argument("--walk-ms", type=int, default=500, help="명령 하나가 움직이게 하는 시간 [ms]")
+    p.add_argument("--rate", type=float, default=11.0, help="회전 속도 [deg/s] (로봇 설정과 같게)")
+    p.add_argument("--speed", type=float, default=9.1, help="전진 속도 [cm/s] (로봇 설정과 같게)")
+    p.add_argument("--center-tol", type=float, default=0.25,
+                   help="공 중심이 화면 가운데에서 이 비율(반폭 기준)보다 벗어나면 회전")
+    p.add_argument("--near-bottom", type=float, default=0.92,
+                   help="공 아래 끝이 화면 높이의 이 비율에 닿으면 도착 (P0-1: 약 15 cm 보다 가까우면 잘림)")
+    p.add_argument("--keep-going", dest="stop_on_arrive", action="store_false", help="도착해도 끝내지 않음")
+    p.add_argument("--miss-ok", type=int, default=1,
+                   help="공을 이 횟수까지 연속으로 놓쳐도 멈추지 않고 앞 명령을 계속 (그 다음엔 stop)")
+    p.add_argument("--lost-stop", type=int, default=10, help="판단 N번 연속 공이 없으면 종료")
+    p.add_argument("--seconds", type=float, default=30.0, help="최대 실행 시간 [s]")
+    p.add_argument("--frame-timeout", type=float, default=3.0, help="이 시간 동안 프레임 기록이 없으면 종료 [s]")
+    p.add_argument("--timing-topic", default="dogistics/v1/metrics/pipeline-timing")
+    p.add_argument("--focal-px", type=float, default=0.0,
+                   help="--kick: 0 이 아니면, 도착(공이 화면 아래 끝) 때 공 너비로 거리를 추정해 그만큼 걸은 뒤 참. "
+                        "카메라 초점거리 [px] (어림값 약 500: 7 cm 공이 약 50 cm 에서 64–74 px, 11-13·11-15 사진)")
+    p.add_argument("--ball-cm", type=float, default=7.0, help="공 지름 [cm]")
+    p.add_argument("--kick-gap-cm", type=float, default=8.0, help="걸은 뒤 카메라와 공 사이에 남길 거리 [cm]")
+    p.add_argument("--near-w", type=float, default=0.4,
+                   help="--kick: 이 너비(화면 대비) 이상이던 공이 사라지면 카메라 아래로 들어간 것으로 보고 걸은 뒤 참")
+    p.add_argument("--turn-wait", action="store_true",
+                   help="회전 명령은 끝날 때까지 기다린 뒤 다음 판단 (좌우 흔들림 방지)")
+    p.add_argument("--search-deg", type=float, default=0.0,
+                   help="0 이 아니면, 공을 놓쳤을 때 마지막으로 본 쪽으로 이 각도씩 돌며 찾음 (한 바퀴까지)")
+    p.add_argument("--search-after", type=int, default=4, help="--search-deg: 판단 N번 연속 공이 없으면 찾기 시작")
+    p.add_argument("--final-tol", type=float, default=0.0,
+                   help="0 이 아니면, 공 아래쪽이 --final-zone 이상일 때 쓰는 좌우 허용 범위 (예: 0.1)")
+    p.add_argument("--final-zone", type=float, default=0.75, help="--final-tol 을 쓰기 시작하는 공 아래쪽 위치 (0~1)")
+    p.add_argument("--turn-gain", type=float, default=0.0,
+                   help="0 이 아니면 비례 회전: |off| × --half-fov × 이 값 [deg] (3° ~ 명령 하나 최대). 0 = 고정 각도")
+    p.add_argument("--half-fov", type=float, default=17.7, help="카메라 화면 반폭 각도 [deg] (초점 약 500 px 기준)")
+    p.add_argument("--pick", choices=("conf", "largest"), default="conf",
+                   help="검출이 여럿일 때 고르는 기준: conf(YOLO) / largest(색 검출, 화면 끝에 잘린 공도 잡힘)")
+    p.add_argument("--min-area", type=float, default=0.0, help="이보다 작은 검출 무시 [px²] (색 검출 잡음 거르기)")
+    p.add_argument("--head-down", type=float, default=0.0,
+                   help="시작할 때 머리를 숙일 각도 [deg] (카메라로 바닥 공 보기, 최대 17), 끝나면 기본 자세")
+    p.add_argument("--kick", choices=("none", "kick-left", "kick-right"), default="none",
+                   help="③ 공 앞에 도착하면 차고 다시 따라감 (기본 none = 도착하면 멈춤)")
+    p.add_argument("--kicks", type=int, default=3, help="--kick: 최대 차기 횟수")
+    p.add_argument("--seconds-per-kick", type=float, default=20.0,
+                   help="--kick: 차기 뒤 다시 공까지 가는 데 주는 시간 [s] (--seconds 를 늘려 줌)")
+    p.add_argument("--aim-off", type=float, default=0.0,
+                   help="공을 맞출 화면 가로 위치 (-1 왼쪽 ~ +1 오른쪽, 기본 0 가운데). "
+                        "kick-left 는 왼발 앞이라 음수 (값 미측정)")
+    p.set_defaults(fn=cmd_follow)
+
+    p = sub.add_parser("start-latency", parents=[common],
+                       help="④-3 명령 → 로봇이 실제로 움직이기 시작하는 시간 (자이로 감지, executing)")
+    p.add_argument("-n", "--count", type=int, default=10, help="전진·회전 각 N번 (회전은 좌우 번갈아)")
+    p.add_argument("--cm", type=float, default=5.0)
+    p.add_argument("--deg", type=float, default=15.0)
+    p.add_argument("--gap", type=float, default=0.8, help="완료 뒤 다음 명령까지 [s] (멈춘 상태에서 시작)")
+    p.set_defaults(fn=cmd_start_latency)
 
     p = sub.add_parser("camera-fps", help="로봇 카메라 MJPEG 수신 FPS 측정 (MQTT 불필요)")
     p.add_argument("--url", default="http://192.168.5.1:81/stream",
