@@ -15,7 +15,7 @@
 
 ## 2. 이 초안의 기본 방향 (제안)
 
-공정 엔진과 각 파트가 주고받는 메시지는 팀 공통 형식(`dogistics/v1/...`)으로 통일한다. 팀장님 브리지 형식은 "PC 와 로봇 본체 사이 연결층"으로 두고, PC 쪽 어댑터가 두 형식을 바꿔 준다. 이렇게 하면 로봇 펌웨어와 브로커 권한은 그대로 두고, 공정 엔진은 한 가지 형식만 보면 된다. 어댑터를 누가 맡을지와 이 방향 자체는 팀장님 확인이 필요하다.
+토픽 형식은 팀장님 브리지 형식(`dogistics/robots/<id>/...`, `v1` 없음)으로 통일한다 (2026-11-15 팀장님 결정). 로봇 본체와는 브리지가 이미 쓰는 `telemetry`, `status`, `command`, `command_result` 를 그대로 쓰고(명령은 FORWARD·TURN_LEFT 등 브리지 형식), 이 문서에서 새로 제안하는 메시지도 같은 규칙으로 이름을 붙인다. 로봇 하나에 관한 메시지는 `dogistics/robots/{id}/<메시지>`, 현장 전체에 관한 메시지는 `dogistics/<범위>/<메시지>` 다. 형식이 하나라 어댑터는 두지 않는다. 다만 로봇용 브로커 권한 목록(`infra/mqtt/acl.robot-lan`)이 지금은 브리지 토픽 네 개만 허용하므로, 아래 새 토픽을 권한 목록에 추가해야 한다 (팀장님 파일).
 
 새 메시지의 공통 필드는 네 가지로 제안한다. `schema_version`(예: `process-state.v1`), `message_id`(메시지마다 고유, 중복 받음 판별용), `timestamp`(보낸 시각, UTC), 그리고 로봇에 관한 메시지면 `robot_id` 다. 상태를 나타내는 메시지는 `status` 필드를 둔다. 이미 있는 형식은 자기 ID 필드(`detection_id`, `command_id`, `task_id`)를 그대로 쓰고 바꾸지 않는다.
 
@@ -23,11 +23,11 @@ QoS 는 기존 규칙을 따른다. 계속 흐르는 상태(위치, 로봇 상�
 
 ## 3. 비전 결과 (박여름님) — object-detection.v1 확장
 
-검출 1개 메시지는 그대로 두고, `object_class` 값만 세 가지로 정하는 것을 제안한다. `ball`(잔재), `container`(자재), `doll`(작업자·장애물) 이다. 공 색깔은 같은 클래스로 묶는다.
+검출 1개 메시지의 내용(`object-detection.v1`)은 그대로 두고, 토픽만 브리지 형식에 맞춰 `dogistics/v1/robots/{id}/detections` 에서 `dogistics/robots/{id}/detections` 로 바꾼다 (`ball_bench.py` 의 `--mqtt-prefix` 를 `dogistics` 로 주면 됨). `object_class` 값은 세 가지로 정하는 것을 제안한다. `ball`(잔재), `container`(자재), `doll`(작업자·장애물) 이다. 공 색깔은 같은 클래스로 묶는다.
 
 공정 엔진이 필요한 것은 검출 하나하나가 아니라 "구역 안에 공이 몇 개인지", "자재가 어느 등급인지", "자재가 도착했는지" 같은 판정이다. 그래서 판정 메시지 하나(`VisionCheck`)를 새로 제안한다. 카메라를 한 번에 한 대만 받을 수 있는 문제 때문에, 중앙이 "어느 로봇 카메라로 무엇을 확인할지" 요청하고 비전이 그 카메라에 붙어 판정을 돌려주는 요청·응답 구조로 잡았다.
 
-요청 토픽은 `dogistics/v1/vision/check/request`(중앙 → 비전, QoS 1), 결과 토픽은 `dogistics/v1/vision/check/result`(비전 → 중앙, QoS 1) 다. `check_type` 은 네 가지다. `debris_count`(구역 안 ball 개수와 위치, P2-04b·P3-04·P6-01a), `material_size`(container 크기 등급, P4-02), `material_arrival`(container 가 목표 구역 안인지, P5-06), `path_clear`(이송 경로 위에 doll 이 없는지, P5-03) 이다. P0-02b 의 현장 물체 확인은 `object_inventory` 로 container·doll 목록을 돌려준다.
+요청 토픽은 `dogistics/vision/check/request`(중앙 → 비전, QoS 1), 결과 토픽은 `dogistics/vision/check/result`(비전 → 중앙, QoS 1) 다. `check_type` 은 다섯 가지다. `debris_count`(구역 안 ball 개수와 위치, P2-04b·P3-04·P6-01a), `material_size`(container 크기 등급, P4-02), `material_arrival`(container 가 목표 구역 안인지, P5-06), `path_clear`(이송 경로 위에 doll 이 없는지, P5-03) 이다. P0-02b 의 현장 물체 확인은 `object_inventory` 로 container·doll 목록을 돌려준다.
 
 ```json
 { "schema_version": "vision-check-request.v1", "message_id": "vreq-0012",
@@ -51,19 +51,19 @@ QoS 는 기존 규칙을 따른다. 계속 흐르는 상태(위치, 로봇 상�
 
 ## 4. 위치와 경로 (이규혁님)
 
-위치는 기존 `robot-pose.v1` 을 `dogistics/v1/robots/{id}/pose` 로 그대로 쓴다. 공정 엔진은 `x_m`, `y_m`, `heading_rad`, `tracking_status`(tracking 이어야 도착 판정에 씀)만 본다.
+위치는 기존 `robot-pose.v1` 을 `dogistics/robots/{id}/pose` 로 그대로 쓴다. 공정 엔진은 `x_m`, `y_m`, `heading_rad`, `tracking_status`(tracking 이어야 도착 판정에 씀)만 본다.
 
-경로 생성과 도착은 형식이 없어서 제안한다. 요청은 `dogistics/v1/robots/{id}/nav/request`(중앙 → 경로, QoS 1), 상태는 `dogistics/v1/robots/{id}/nav/status`(경로 → 중앙, QoS 1) 다. 요청에는 `request_id`, `goal`(`map_id`, `x_m`, `y_m`, `heading_rad`), 허용 오차 `tolerance_m`·`tolerance_rad`, 선택으로 `group_id`(판대기 밀기처럼 여러 대가 같이 가는 묶음)를 둔다. 상태의 `status` 는 `planned`(경로 생성됨), `moving`, `arrived`(허용 오차 안 도착), `blocked`, `failed` 이고, 선택으로 `remaining_m`, `eta_s`, `reason` 을 둔다. 이송·판 밀기처럼 여러 대를 같이 움직일 때는 같은 `group_id` 로 묶어, 경로 쪽이 구간마다 같이 출발시키는지 중앙이 구간마다 명령하는지를 이규혁님과 정한다.
+경로 생성과 도착은 형식이 없어서 제안한다. 요청은 `dogistics/robots/{id}/nav/request`(중앙 → 경로, QoS 1), 상태는 `dogistics/robots/{id}/nav/status`(경로 → 중앙, QoS 1) 다. 요청에는 `request_id`, `goal`(`map_id`, `x_m`, `y_m`, `heading_rad`), 허용 오차 `tolerance_m`·`tolerance_rad`, 선택으로 `group_id`(판대기 밀기처럼 여러 대가 같이 가는 묶음)를 둔다. 상태의 `status` 는 `planned`(경로 생성됨), `moving`, `arrived`(허용 오차 안 도착), `blocked`, `failed` 이고, 선택으로 `remaining_m`, `eta_s`, `reason` 을 둔다. 이송·판 밀기처럼 여러 대를 같이 움직일 때는 같은 `group_id` 로 묶어, 경로 쪽이 구간마다 같이 출발시키는지 중앙이 구간마다 명령하는지를 이규혁님과 정한다.
 
 ## 5. 작업 지시와 작업 상태 (공정 엔진)
 
 로봇별 역할 지시는 기존 `task-assignment.v1` 을 쓴다. 스포터는 `task_type: "observe"`, 레이버러는 `"transport"`, 판대기 작업은 `"transport"` 에 `cooperating_robot_ids` 로 함께 가는 로봇을 넣는다. 구역 변경으로 작업을 바꿀 때는 `supersedes_task_id` 를 쓴다. 판대기 작업과 스포터·레이버러 역할을 구분하는 `role` 필드가 없어서, 추가할지(`role`: `spotter`·`laborer`·`plank`) 또는 `task_type` 만으로 구분할지 정해야 한다.
 
-로봇의 작업 진행 보고는 PR #11 설계 메모에서 제안한 `task-status.v1`(`dogistics/v1/robots/{id}/task/status`)을 이어서 쓴다. 공사 시나리오에 맞게 상태 값을 `accepted`, `moving`, `waiting`, `arrived`, `aligned`(정렬 완료), `done`, `blocked`, `failed`, `low_battery` 로 바꾸는 것을 제안한다.
+로봇의 작업 진행 보고는 PR #11 설계 메모에서 제안한 `task-status.v1`(`dogistics/robots/{id}/task/status`)을 이어서 쓴다. 공사 시나리오에 맞게 상태 값을 `accepted`, `moving`, `waiting`, `arrived`, `aligned`(정렬 완료), `done`, `blocked`, `failed`, `low_battery` 로 바꾸는 것을 제안한다.
 
 ## 6. 공정 상태와 승인 신호 (공정 엔진)
 
-공정 상태는 `dogistics/v1/process/state`(중앙 → 모두, QoS 1, 마지막 값 유지)로 상태가 바뀔 때마다 보낸다. 대시보드는 이것만 보면 지금 어느 단계인지 그릴 수 있다.
+공정 상태는 `dogistics/process/state`(중앙 → 모두, QoS 1, 마지막 값 유지)로 상태가 바뀔 때마다 보낸다. 대시보드는 이것만 보면 지금 어느 단계인지 그릴 수 있다.
 
 ```json
 { "schema_version": "process-state.v1", "message_id": "ps-0087",
@@ -76,17 +76,17 @@ QoS 는 기존 규칙을 따른다. 계속 흐르는 상태(위치, 로봇 상�
 
 `status` 는 `running`, `paused`(비상정지 등), `waiting_operator`(관리자 판단 필요), `failed`, `done` 이다.
 
-스포터 승인 신호는 비전 클래스에서 빼는 방향이므로 MQTT 메시지로 둔다. 토픽은 `dogistics/v1/process/approval`(QoS 1)이고, 필드는 `approval_id`, `kind`(`start_transport` 또는 `transport_done`), `zone_id`, `spotter_robot_id`, `laborer_robot_ids`, 근거가 된 비전 결과 `vision_result_id` 다. 레이버러(실제로는 각 로봇을 맡은 PC 쪽 실행기)의 확인 응답은 `dogistics/v1/robots/{id}/approval/ack` 로 `approval_id` 와 `status`(`ack` 또는 `reject`)를 보낸다.
+스포터 승인 신호는 비전 클래스에서 빼는 방향이므로 MQTT 메시지로 둔다. 토픽은 `dogistics/process/approval`(QoS 1)이고, 필드는 `approval_id`, `kind`(`start_transport` 또는 `transport_done`), `zone_id`, `spotter_robot_id`, `laborer_robot_ids`, 근거가 된 비전 결과 `vision_result_id` 다. 레이버러(실제로는 각 로봇을 맡은 PC 쪽 실행기)의 확인 응답은 `dogistics/robots/{id}/approval/ack` 로 `approval_id` 와 `status`(`ack` 또는 `reject`)를 보낸다.
 
 ## 7. 관리자 지시와 도면 (이성민님)
 
-도면은 `dogistics/v1/site/blueprint`(대시보드 → 중앙, QoS 1, 마지막 값 유지)로 제안한다. 필드는 `blueprint_id`, `map_id`, 지도 크기, `zones`(구역 A·B·C, 토공 구역, 판대기 보관 위치 각각의 `zone_id`, 종류, 꼭짓점 좌표), `plank`(보관 위치 좌표, 방향, 길이), `materials`(자재마다 `object_id`, 좌표, 아는 경우 `size_class`), `obstacles`(장애물 좌표와 크기)다. 이성민님이 이미 정한 도면 JSON 이 있으면 그걸 따른다.
+도면은 `dogistics/site/blueprint`(대시보드 → 중앙, QoS 1, 마지막 값 유지)로 제안한다. 필드는 `blueprint_id`, `map_id`, 지도 크기, `zones`(구역 A·B·C, 토공 구역, 판대기 보관 위치 각각의 `zone_id`, 종류, 꼭짓점 좌표), `plank`(보관 위치 좌표, 방향, 길이), `materials`(자재마다 `object_id`, 좌표, 아는 경우 `size_class`), `obstacles`(장애물 좌표와 크기)다. 이성민님이 이미 정한 도면 JSON 이 있으면 그걸 따른다.
 
-관리자 지시는 `dogistics/v1/site/order`(대시보드 → 중앙, QoS 1)로 하나로 묶는다. `order` 값은 `start`, `approve`(P1-05b 같은 사람 승인), `pause`, `resume`, `abort`, `zone_change` 다. `zone_change` 에는 `from_zone_id`, `to_zone_id`, `reason` 을 붙인다. 음성 지시(STT + LLM)도 최종적으로 이 메시지로 바꿔 보내면 공정 엔진은 입력 경로를 몰라도 된다. 결과 저장 응답(P6-02b)은 `dogistics/v1/site/result/ack` 로 제안한다.
+관리자 지시는 `dogistics/site/order`(대시보드 → 중앙, QoS 1)로 하나로 묶는다. `order` 값은 `start`, `approve`(P1-05b 같은 사람 승인), `pause`, `resume`, `abort`, `zone_change` 다. `zone_change` 에는 `from_zone_id`, `to_zone_id`, `reason` 을 붙인다. 음성 지시(STT + LLM)도 최종적으로 이 메시지로 바꿔 보내면 공정 엔진은 입력 경로를 몰라도 된다. 결과 저장 응답(P6-02b)은 `dogistics/site/result/ack` 로 제안한다.
 
 ## 8. 비상정지
 
-전체 비상정지는 기존 `dogistics/v1/robots/all/emergency-stop`(QoS 1, 마지막 값 유지 안 함)을 그대로 쓴다. 로봇 쪽에서는 팀장님 브리지의 `EMERGENCY_STOP` 명령과 자체 안전장치(초음파, 통신 끊김 시 정지)가 실제로 멈추는 역할을 한다. 어댑터가 전체 비상정지를 받으면 4대 각각에 `EMERGENCY_STOP` 을 보내는 방식을 제안한다. 비상정지 뒤 다시 움직이려면 관리자 `resume` 과 로봇별 `CLEAR_ESTOP` 이 둘 다 필요하다.
+비상정지는 브리지 명령 `EMERGENCY_STOP` 을 4대 각각의 `dogistics/robots/{id}/command` 로 보낸다 (브리지는 이 명령을 세션 확인 없이 먼저 실행함). 로봇 쪽 자체 안전장치(초음파, 통신 끊김 시 정지)도 따로 멈춘다. 대시보드의 비상정지 버튼은 `site/order` 로 공정 엔진에 오고, 공정 엔진이 4대에 `EMERGENCY_STOP` 을 보낸다. 비상정지 뒤 다시 움직이려면 관리자 `resume` 과 로봇별 `CLEAR_ESTOP` 이 둘 다 필요하다.
 
 ## 9. 카메라 네트워크 (확인 필요)
 
@@ -99,12 +99,13 @@ QoS 는 기존 규칙을 따른다. 계속 흐르는 상태(위치, 로봇 상�
 
 ## 10. 팀장님께 확인할 것
 
-- 공정 메시지는 `dogistics/v1/...` 로 통일하고, 브리지 형식(`dogistics/robots/...`)과는 PC 쪽 어댑터로 잇는 방향이 맞는지. 어댑터는 누가 맡는지.
+- 토픽을 브리지 형식으로 통일함에 따라, 로봇용 브로커 권한 목록(`infra/mqtt/acl.robot-lan`)에 새 토픽(`pose`, `detections`, `task`, `task/status`, `nav/*`, `approval/ack`, `process/*`, `vision/*`, `site/*`)을 추가해 줄 수 있는지.
+- 팀 문서 `blueprints/current/interfaces.md` 의 토픽 목록과 `contracts/` 설명이 아직 `dogistics/v1/...` 이므로, 브리지 형식으로 바꾸는 것을 누가 언제 할지 (README 규칙상 둘을 같은 PR 에서 수정).
 - 카메라 네트워크를 위 후보 중 무엇으로 갈지.
 - 판대기·승인 신호를 비전에서 빼는 것 확정.
 
 ## 11. 팀원별로 맞춰야 할 것
 
-- 박여름님: `object_class` 세 값, `vision/check` 요청·결과 구조와 네 가지 판정, "3번 연속"을 어디서 셀지, 지도 좌표 계산을 어디서 할지.
-- 이규혁님: `nav/request`·`nav/status` 모양, 여러 대 동시 이동(`group_id`) 처리 위치, 위치 메시지 주기와 정확도, 어댑터.
+- 박여름님: 검출 토픽을 `dogistics/robots/{id}/detections` 로 바꾸기, `object_class` 세 값, `vision/check` 요청·결과 구조와 다섯 가지 판정, "3번 연속"을 어디서 셀지, 지도 좌표 계산을 어디서 할지.
+- 이규혁님: `nav/request`·`nav/status` 모양, 여러 대 동시 이동(`group_id`) 처리 위치, 위치 메시지 주기와 정확도.
 - 이성민님: 도면 JSON(`site/blueprint`), 관리자 지시(`site/order`), 대시보드가 `process/state` 로 무엇을 보여 줄지, 음성 지시를 `site/order` 로 바꿔 보내는 것.
