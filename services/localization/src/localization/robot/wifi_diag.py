@@ -508,7 +508,8 @@ def _bridge_stats(dg: list, ev: list, last: dict) -> dict:
         "bridge_events": [f"{r['t_rel']:.1f}s {r['text']}" for r in ev if "bridge" in r["text"] or "BUG" in r["text"]],
     }
     for key, nm in (("so", "getDistance"), ("gy", "read_gyro_data"), ("an", "read_angle")):
-        v = [(r["t_rel"], _slash(r.get(key), 4)) for r in rows]
+        # dgdiag 0.2.1: calls/exc/max/slow/mean/invalid; 0.2.0: the first four
+        v = [(r["t_rel"], _slash(r.get(key), 6) or _slash(r.get(key), 4)) for r in rows]
         v = [(t, x) for t, x in v if x]
         if not v:
             continue
@@ -518,6 +519,9 @@ def _bridge_stats(dg: list, ev: list, last: dict) -> dict:
             "max_call_ms": max(x[2] for _, x in v) / 1000,
             "per_s_max_call_ms": _stat([x[2] / 1000 for _, x in v]),
             "slow_calls_over_10ms": sum(x[3] for _, x in v),
+            "per_s_mean_call_ms": _stat([x[4] / 1000 for _, x in v if len(x) == 6]),
+            "invalid_values": sum(x[5] for _, x in v if len(x) == 6),
+            "first_invalid_t_rel": next((t for t, x in v if len(x) == 6 and x[5]), None),
             "first_exception_t_rel": next((t for t, x in v if x[1]), None),
             "first_slow_t_rel": next((t for t, x in v if x[3]), None),
         }

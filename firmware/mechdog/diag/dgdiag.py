@@ -25,8 +25,9 @@
 #      (with telemetry) ptu=<duration of each publish() call in this second, us, comma list; failed ones too>
 #      pim=<longest interval between publish starts in this second, ms>
 #      (with bridge) bl=<longest loop_once() this second, us> bla=<mean, us> bp=<longest>/<shortest period between
-#      loop_once() starts, ms> so|gy|an=<calls>/<exceptions>/<longest call us>/<calls over SLOW_US> for
-#      getDistance / read_gyro_data / read_angle, be=<dgbridge sonar_err>/<imu_err>/<loop_err> (cumulative)
+#      loop_once() starts, ms> so|gy|an=<calls>/<exceptions>/<longest call us>/<calls over SLOW_US>/<mean call us>/
+#      <returned values outside the valid range: getDistance raw outside sonar_raw_min..max, 0 for the IMU> for
+#      getDistance / read_gyro_data / read_angle (0.2.1 added the last two fields), be=<dgbridge sonar_err>/<imu_err>/<loop_err> (cumulative)
 #      cm=<calibrated sonar cm or -> bm=<dgbridge mode> mv=<_NoDog.move calls>/<non-zero calls> (cumulative)
 #   EV mqtt resp_stale / resp_ok: no PINGRESP for > RESP_STALE_MS while the session is up (logged only, no drop)
 #   EV t= <event ...>           Wi-Fi status change (polled every 100 ms), rejoin, MQTT up/down, errors
@@ -36,7 +37,7 @@
 import gc
 import time
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 LOOP_MS = 20               # same cycle as the dgbridge control loop
 WIFI_POLL_MS = 100
 PRINT_MS = 1000
@@ -90,39 +91,51 @@ class _NoDog:
 
 
 class _Probe:
-    """Wraps a sensor object; times the named methods (per second: calls, exceptions, longest, slow)."""
+    """Wraps a sensor object; times the named methods. Per second: calls, exceptions, longest us, calls over SLOW_US,
+    total us (-> mean), returned values outside `valid` (lo, hi) (only for methods given a range)."""
 
-    def __init__(self, obj, names):
+    def __init__(self, obj, names, valid=None):
         self._o = obj
         self.st = {}
+        valid = valid or {}
         for nm in names:
-            self.st[nm] = [0, 0, 0, 0]
-            setattr(self, nm, self._wrap(nm))
+            self.st[nm] = [0, 0, 0, 0, 0, 0]
+            setattr(self, nm, self._wrap(nm, valid.get(nm)))
 
-    def _wrap(self, nm):
+    def _wrap(self, nm, rng):
         f = getattr(self._o, nm)
         s = self.st[nm]
 
         def w(*a):
             tu = time.ticks_us()
             try:
-                return f(*a)
+                v = f(*a)
             except Exception:
                 s[1] += 1
                 raise
             finally:
                 d = time.ticks_diff(time.ticks_us(), tu)
                 s[0] += 1
+                s[4] += d
                 if d > s[2]:
                     s[2] = d
                 if d > SLOW_US:
                     s[3] += 1
+            if rng is not None:
+                try:
+                    if not (rng[0] <= float(v) <= rng[1]):
+                        s[5] += 1
+                except Exception:
+                    s[5] += 1
+            return v
         return w
 
     def take(self, nm):
+        """calls/exceptions/longest us/slow/mean us/invalid (then reset)."""
         s = self.st[nm]
-        r = "%d/%d/%d/%d" % tuple(s)
-        s[0] = s[1] = s[2] = s[3] = 0
+        r = "%d/%d/%d/%d/%d/%d" % (s[0], s[1], s[2], s[3], s[4] // s[0] if s[0] else 0, s[5])
+        for i in range(6):
+            s[i] = 0
         return r
 
 
@@ -212,7 +225,8 @@ def run(ssid, pw, secs=600, mqtt=None, tel_ms=0, tel_bytes=640, rejoin=True, idf
     if bridge is not None:
         import dgbridge as bd
         nd = _NoDog()
-        sp = _Probe(bridge["sonar"], ("getDistance",)) if bridge.get("sonar") is not None else None
+        sp = _Probe(bridge["sonar"], ("getDistance",), valid={"getDistance": (
+            bd.CFG["sonar_raw_min"], bd.CFG["sonar_raw_max"])}) if bridge.get("sonar") is not None else None
         ip = _Probe(bridge["imu"], ("read_gyro_data", "read_angle")) if bridge.get("imu") is not None else None
         bd.start(nd, sonar=sp, imu=ip, battery=bridge.get("battery"), spawn=False, log_file=None, trace_max=0)
         print("EV t=%d bridge start v=%s loop_ms=%d sonar_ms=%d imu_ms=%d sonar=%d imu=%d mode=%s" % (
