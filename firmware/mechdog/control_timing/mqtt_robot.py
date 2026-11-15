@@ -36,6 +36,11 @@ DEFAULTS = {
     "wifi_ssid": "",
     "wifi_password": "",
     "broker_host": "",
+    # broker_host 에 못 붙으면 차례로 시도할 주소 (카메라 와이파이에서 PC 주소가 .2 가 아닐 때가 있음, 11-15)
+    "broker_fallback_hosts": [],
+    # 처음 접속 시도 횟수 (0 = 붙을 때까지 계속, 로봇은 가만히 있음)
+    "mqtt_connect_attempts": 5,
+    "mqtt_probe_timeout_s": 1.5,   # 주소마다 먼저 이 시간 안에 응답하는지 확인 (없는 주소에서 오래 막히지 않게)
     "broker_port": 1883,
     "topic_prefix": "dogistics/v1/robots",
     "command_qos": 1,
@@ -65,6 +70,7 @@ DEFAULTS = {
     "settle_ms": 500,
     # 회전: "imu" = 자이로 z 적분으로 목표 각도에서 정지, "time" = 보정표 속도로 시간 계산
     "turn_mode": "imu",
+    "motion_gyro_dps": 20.0,    # ④-3: 자이로 |x|+|y|+|z| 가 이 값 이상이면 움직이기 시작으로 봄 [deg/s]
     "turn_lead_deg": 2.0,       # 정지 지연·관성으로 더 도는 만큼 먼저 정지 (P0-2 Member 01 값)
     "gyro_bias_ms": 1000,       # 시작 시 정지 상태에서 자이로 영점 측정 시간
     "heartbeat_timeout_ms": 2000,
@@ -197,19 +203,67 @@ def wifi_connect():
 client = None
 
 
+broker_host = None     # 실제로 붙은 주소 (재접속 때 먼저 씀)
+
+
 def mqtt_connect():
-    global client
+    global client, broker_host
     if not CFG["broker_host"]:
         raise RuntimeError("broker_host is empty in %s" % CONFIG_PATH)
+    hosts = [CFG["broker_host"]] + [h for h in CFG["broker_fallback_hosts"] if h != CFG["broker_host"]]
+    if broker_host in hosts:
+        hosts.remove(broker_host)
+        hosts.insert(0, broker_host)
+    err = None
+    for h in hosts:
+        try:
+            _mqtt_connect_to(h)
+            broker_host = h
+            return
+        except OSError as e:
+            err = e
+            print("mqtt: %s failed: %s" % (h, e))
+    raise err
+
+
+def _probe(host):
+    """브로커 주소가 1.5 s 안에 응답하는지 먼저 본다. 로봇의 umqtt.simple 은 connect(timeout=) 를 지원하지 않아
+    없는 주소에 붙으면 오래 막혀(11-15: 4 분 넘게) 다른 주소도 못 시도하고 USB 명령도 안 받았다."""
+    # settimeout 은 이 펌웨어에서 connect 에 안 먹힘 (없는 주소 60 s 막힘, 11-15 실측) → 논블로킹 connect + poll
+    import socket
+    import select
+    if wlan is not None and host == wlan.ifconfig()[0]:
+        raise OSError(113)     # 자기 자신 주소 (로봇이 .2 를 먼저 받을 때가 있음)
+    addr = socket.getaddrinfo(host, CFG["broker_port"])[0][-1]
+    s = socket.socket()
+    try:
+        s.setblocking(False)
+        try:
+            s.connect(addr)
+        except OSError as e:
+            if e.args[0] not in (115, 119, 11):     # EINPROGRESS / EAGAIN 이면 진행 중
+                raise
+        p = select.poll()
+        p.register(s, select.POLLOUT | select.POLLERR | select.POLLHUP)
+        ev = p.poll(int(CFG["mqtt_probe_timeout_s"] * 1000))
+        if not ev or ev[0][1] & (select.POLLERR | select.POLLHUP):
+            raise OSError(110)
+    finally:
+        s.close()
+
+
+def _mqtt_connect_to(host):
+    global client
+    _probe(host)
     cid = "%s-ct-%d" % (RID, now() % 100000)
-    client = MQTTClient(cid, CFG["broker_host"], port=CFG["broker_port"],
+    client = MQTTClient(cid, host, port=CFG["broker_port"],
                         keepalive=CFG["mqtt_keepalive_s"])
     client.set_callback(on_message)
     client.connect()
     client.subscribe(T_CMD, qos=CFG["command_qos"])
     client.subscribe(T_HB, qos=0)
     client.subscribe(T_ESTOP, qos=1)
-    print("mqtt: connected to %s:%d as %s" % (CFG["broker_host"], CFG["broker_port"], cid))
+    print("mqtt: connected to %s:%d as %s" % (host, CFG["broker_port"], cid))
     print("mqtt: listening on", T_CMD)
 
 
@@ -241,6 +295,7 @@ class Active:
         self.yaw = 0.0           # imu 회전: 누적 yaw [deg]
         self.yaw_at_stop = None
         self.t_gyro = self.t0
+        self.t_motion = None     # 몸이 실제로 움직이기 시작한 시각 (자이로, ④-3)
 
 
 active = None
@@ -471,6 +526,16 @@ def tick():
     a = active
     if a is None:
         return
+    if a.t_motion is None and a.t_stop is None and imu is not None and a.kind not in ("preset", "posture"):
+        # ④-3: 자이로 세 축 합이 기준을 넘으면 "실제로 움직이기 시작" → executing 보고
+        try:
+            g = imu.read_gyro_data()
+            if abs(g[0]) + abs(g[1]) + abs(g[2] - gyro_bias) >= CFG["motion_gyro_dps"]:
+                a.t_motion = t
+                publish_result(a.cmd_id, "executing", trace_id=a.trace_id)
+                print("motion start %s after %d ms" % (a.cmd_id, time.ticks_diff(t, a.t0)))
+        except Exception:
+            pass
     if a.t_stop is None:
         if a.kind == "preset":
             # 내장 동작: action_is_over() 가 True 가 되면 끝 (미검증 API → preset_max_ms 상한)
@@ -526,15 +591,24 @@ def main():
     sync_clock()
     print("clock synced:", clock_synced, utc_iso())
     # 처음 접속이 일시적으로 끊길 수 있다 (2026-11-11 실기: subscribe 중 ECONNABORTED) -> 몇 번 재시도
-    for attempt in range(1, 6):
+    # mqtt_connect_attempts = 0 이면 PC(브로커)가 나타날 때까지 가만히 기다리며 계속 시도 (케이블 없이 켜 둘 때)
+    n_try = CFG["mqtt_connect_attempts"]
+    attempt = 0
+    while True:
+        attempt += 1
         try:
             mqtt_connect()
             break
         except OSError as e:
-            print("mqtt connect failed (%d/5): %s" % (attempt, e))
-            if attempt == 5:
+            print("mqtt connect failed (%d/%s): %s" % (attempt, n_try or "inf", e))
+            if n_try and attempt >= n_try:
                 raise
             time.sleep_ms(2000)
+            if not wlan.isconnected():
+                try:
+                    wifi_connect()
+                except Exception as e2:
+                    print("wifi retry failed:", e2)
     last_ping = now()
     while True:
         try:
@@ -559,10 +633,41 @@ def main():
         time.sleep_ms(CFG["loop_sleep_ms"])
 
 
-try:
-    main()
-finally:
+def log_file(msg):
+    # 케이블 없이 켤 때는 화면이 없으므로 마지막 오류를 파일에 남긴다 (USB 연결 후 :ct_log.txt 로 확인)
     try:
-        dog.move(0, 0)
+        with open("ct_log.txt", "a") as f:
+            f.write("%d %s\n" % (now(), msg))
     except Exception:
         pass
+
+
+def run_forever():
+    """main_run.py 용: 어떤 오류가 나도 재부팅 없이(일어섰다 앉지 않게) 5 s 뒤 처음부터 다시."""
+    try:
+        open("ct_log.txt", "w").close()
+    except Exception:
+        pass
+    while True:
+        try:
+            main()
+        except KeyboardInterrupt:
+            raise
+        except Exception as e:
+            print("mqtt_robot error:", e, "-> retry in 5 s")
+            log_file("error: %r" % (e,))
+        try:
+            dog.move(0, 0)
+        except Exception:
+            pass
+        time.sleep_ms(5000)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        try:
+            dog.move(0, 0)
+        except Exception:
+            pass
