@@ -2,11 +2,11 @@
 
 import json
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
 
+from localization.common import repo_root
 from localization.explore.config import ExploreConfig
 from localization.explore.controller import ExplorationController, largest_gap
 from localization.explore.frontier import evaluate, find_frontiers, traversable
@@ -14,7 +14,7 @@ from localization.explore.map import ExplorationMap, Pose2D, RawRange
 from localization.explore.robot import DryRunCommandLog, MockRobotAdapter
 from localization.explore.sim import PoseEstimate, worlds
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = repo_root()
 
 
 class FakePose:
@@ -172,9 +172,16 @@ def test_largest_gap():
     assert math.degrees(largest_gap(hs)[1]) == pytest.approx(20, abs=1e-6)
 
 
+def _robot_command_schema() -> dict:
+    path = REPO / "contracts/schemas/robot-command.v1.schema.json"
+    if not path.is_file():  # Docker build context = services/localization only
+        pytest.skip("contracts/schemas not in this build context")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def test_dry_run_messages_match_robot_command_schema():
     jsonschema = pytest.importorskip("jsonschema")
-    schema = json.loads((REPO / "contracts/schemas/robot-command.v1.schema.json").read_text(encoding="utf-8"))
+    schema = _robot_command_schema()
     d = DryRunCommandLog(MockRobotAdapter())
     d.turn(0.5)
     d.forward(0.05)
@@ -184,7 +191,7 @@ def test_dry_run_messages_match_robot_command_schema():
 
 
 def test_dry_run_messages_have_required_fields():
-    schema = json.loads((REPO / "contracts/schemas/robot-command.v1.schema.json").read_text(encoding="utf-8"))
+    schema = _robot_command_schema()
     d = DryRunCommandLog(MockRobotAdapter())
     d.forward(0.05)
     assert set(schema["required"]) <= set(d.messages[0])

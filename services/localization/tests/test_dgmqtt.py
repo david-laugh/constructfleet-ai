@@ -7,11 +7,12 @@ import importlib.util
 import json
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
-FW = Path(__file__).resolve().parents[3] / "firmware" / "mechdog" / "dogistics_bridge"
+from localization.common import repo_root
+
+FW = repo_root() / "firmware" / "mechdog" / "dogistics_bridge"
 
 
 class VTime:

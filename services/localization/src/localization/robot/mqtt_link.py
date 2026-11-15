@@ -28,12 +28,12 @@ import subprocess
 import threading
 import time
 from collections import deque
-from pathlib import Path
 
+from localization.common import repo_root
 from localization.robot.bridge import (BridgeError, DATA_DIR, MULTI_ECHO_SPREAD_CM, MotionResult, SONAR_VERIFIED_CM,
                                        _BridgeAPI)
 
-REPO = Path(__file__).resolve().parents[5]
+REPO = repo_root()
 SECRETS_FILE = DATA_DIR / "secrets" / "mqtt.json"
 PASSWD_DIR = REPO / "infra" / "mqtt" / "secrets"
 SESSION_FILE = DATA_DIR / "outputs" / "robot_bridge" / "mqtt_session.json"

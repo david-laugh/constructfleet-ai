@@ -4,19 +4,18 @@ engine's commanded_stepwise mode with a fake controller. No hardware is used."""
 import importlib.util
 import json
 import math
-from pathlib import Path
 
 import pytest
 
 from localization.calibration.model import CameraModel
 from localization.camera.frame import Frame
-from localization.common import mono_ns
+from localization.common import mono_ns, repo_root
 from localization.engine import Engine
 from localization.orientation.rotation import rot_y
 from localization.scan.state import ScanState, ScanStateMachine
 from localization.synthetic import make_texture, render_view
 
-ROTSCAN = Path(__file__).resolve().parents[3] / "firmware" / "mechdog" / "localization_rotscan" / "rotscan.py"
+ROTSCAN = repo_root() / "firmware" / "mechdog" / "localization_rotscan" / "rotscan.py"
 
 
 class VirtualTime:

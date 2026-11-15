@@ -12,6 +12,17 @@ from typing import Any
 TWO_PI = 2.0 * math.pi
 
 
+def repo_root() -> Path:
+    """Repository root in a checkout (…/services/localization/src/localization/common.py -> 4 levels up).
+
+    In the Docker image only services/localization is copied (/app/src/localization/common.py), so there are fewer
+    parents than that; return the filesystem root instead of raising IndexError. Repo-level files (firmware/,
+    contracts/, infra/) are then simply absent and callers skip or fail with a clear "file not found".
+    """
+    parents = Path(__file__).resolve().parents
+    return parents[4] if len(parents) > 4 else parents[-1]
+
+
 def wall_time() -> float:
     """Wall-clock receive time [s since epoch]. Used only for logging / UTC stamps."""
     return time.time()

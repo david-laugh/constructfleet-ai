@@ -13,11 +13,10 @@ import ast
 import threading
 import time
 import uuid
-from pathlib import Path
 
-from localization.common import utc_iso, wall_time
+from localization.common import repo_root, utc_iso, wall_time
 
-ROTSCAN_SOURCE = Path(__file__).resolve().parents[5] / "firmware" / "mechdog" / "localization_rotscan" / "rotscan.py"
+ROTSCAN_SOURCE = repo_root() / "firmware" / "mechdog" / "localization_rotscan" / "rotscan.py"
 
 
 class ReplError(RuntimeError):

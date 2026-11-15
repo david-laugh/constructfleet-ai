@@ -32,12 +32,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from localization.common import repo_root
 from localization.robot.bridge import DATA_DIR, WIFI_CRED_FILE, BridgeError, compile_mpy
 from localization.robot.bridge import MechDogBridge as Bridge
 from localization.scan.mechdog_serial import RawRepl
 
-DIAG_SRC = Path(__file__).resolve().parents[5] / "firmware" / "mechdog" / "diag" / "dgdiag.py"
-BRIDGE_SRC = Path(__file__).resolve().parents[5] / "firmware" / "mechdog" / "dogistics_bridge" / "dgbridge.py"
+DIAG_SRC = repo_root() / "firmware" / "mechdog" / "diag" / "dgdiag.py"
+BRIDGE_SRC = repo_root() / "firmware" / "mechdog" / "dogistics_bridge" / "dgbridge.py"
 OUT_DIR = DATA_DIR / "outputs" / "wifi_diag"
 MIN_BAT_MV = 7000
 GAP_S = 2.5  # no 1 s record for this long -> GAP start (last record PC time + robot t); GAP end when it resumes
