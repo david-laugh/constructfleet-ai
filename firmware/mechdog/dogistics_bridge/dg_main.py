@@ -13,13 +13,18 @@
 # below MIN_SERVO_MV the servos are not initialised (mechdog = None) and the boot is logged to /dglog.txt.
 # The PC then runs `python -m localization.robot wifi-setup` (bridge thread + Wi-Fi, credentials not stored).
 #
+# 0.3.0 Wi-Fi fault isolation (2026-11-12): if the flag file /dg_noservo exists the servos are NOT initialised
+# (mechdog = None) even on battery power - experiment A "Wi-Fi only" vs B "+ servo init" (firmware/mechdog/diag).
+# Sonar and IMU are created in both cases, so the servo init is the only difference. Remove the flag (REPL:
+# import os; os.remove('dg_noservo')) for normal operation; `python -m localization.robot.wifi_diag flag` does both.
+#
 # Escape / restore:
 #   * create /dg_disable (REPL: open('dg_disable','w').close()) -> next boot runs factory_main.py
 #   * `python -m localization.robot restore-factory` writes the PC backup back to /main.py (hash-checked)
 
 import os
 
-DG_BOOT_VERSION = "0.2.0"
+DG_BOOT_VERSION = "0.3.0"
 MIN_SERVO_MV = 6000  # 2S Li-ion pack: 7.4 V nominal, 8.4 V full; USB-only readings are expected far below
 
 if "dg_disable" in os.listdir("/") and "factory_main.py" in os.listdir("/"):
@@ -33,14 +38,18 @@ else:
         _dg_bat = int(Hiwonder.Battery_power())
     except Exception:
         _dg_bat = -1
+    _dg_noservo = "dg_noservo" in os.listdir("/")
     try:
         import machine as _m
         with open("dglog.txt", "a") as _f:
             _f.write("0 boot dg_main %s bat=%d reset_cause=%s servo=%s\n" % (
-                DG_BOOT_VERSION, _dg_bat, _m.reset_cause(), "on" if _dg_bat >= MIN_SERVO_MV else "OFF(usb-only?)"))
+                DG_BOOT_VERSION, _dg_bat, _m.reset_cause(), "OFF(flag)" if _dg_noservo else "on" if _dg_bat >= MIN_SERVO_MV else "OFF(usb-only?)"))
     except Exception:
         pass
-    if _dg_bat >= MIN_SERVO_MV:
+    if _dg_noservo:
+        mechdog = None  # Wi-Fi isolation test: servos deliberately not initialised (flag file /dg_noservo)
+        print("dg_main: /dg_noservo present -> servos NOT initialised (diagnostic boot)")
+    elif _dg_bat >= MIN_SERVO_MV:
         mechdog = MechDog()
     else:
         mechdog = None  # USB-only power: no servo init (avoids the inrush / reset loop)
