@@ -1,0 +1,166 @@
+"""음성 문장 → 대시보드 명령 해석 (규칙 먼저, 규칙에 안 맞으면 LLM).
+
+명령은 COMMANDS 6개뿐이다. LLM 도 이 중 하나 또는 "none" 만 낼 수 있다 (structured output).
+"정지" 계열은 LLM 을 거치지 않고 규칙으로 바로 잡는다.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+
+COMMANDS = ("start", "approve", "pause", "resume", "stop", "status")
+
+LABELS = {
+    "start": "작업 시작",
+    "approve": "승인",
+    "pause": "일시정지",
+    "resume": "재개",
+    "stop": "정지",
+    "status": "로봇 상태",
+    "warmup": "준비운동",
+}
+
+# 확인 없이 바로 실행하는 명령. 나머지(start, approve, resume)는 화면 확인 후 실행.
+IMMEDIATE = {"stop", "pause", "status"}
+
+# 순서가 중요하다: 앞의 규칙이 먼저 맞으면 끝.
+# - "일시정지" 는 "정지" 를 포함하므로 pause 를 stop 보다 먼저 본다.
+# - "다시 시작" 은 "시작" 을 포함하므로 resume 을 start 보다 먼저 본다.
+# - "잠깐 멈춰" 처럼 '멈' 이 들어가면 안전하게 stop 으로 본다.
+RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("pause", ("일시정지", "일시중지", "잠깐대기", "잠시대기", "대기해")),
+    ("stop", ("비상정지", "정지", "멈춰", "멈추", "멈춤", "스톱", "스탑", "stop", "그만")),
+    ("resume", ("재개", "다시시작", "다시해", "계속해", "계속진행", "이어서")),
+    ("start", ("작업시작", "현장시작", "시작해", "시작")),
+    ("approve", ("승인", "진행해", "좋아진행", "허가")),
+    ("status", ("상태", "배터리", "어때")),
+]
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[\s\.\,\!\?~]", "", text).lower()
+
+
+@dataclass
+class Interpretation:
+    text: str
+    command: str | None      # COMMANDS 중 하나 또는 None(모름)
+    via: str                 # "rule" | "llm" | "none"
+    note: str = ""
+
+    @property
+    def immediate(self) -> bool:
+        return self.command in IMMEDIATE
+
+    def to_dict(self) -> dict:
+        return {"text": self.text, "command": self.command, "via": self.via, "note": self.note,
+                "label": LABELS.get(self.command or "", ""), "immediate": self.immediate}
+
+
+def match_rules(text: str) -> str | None:
+    t = _norm(text)
+    if not t:
+        return None
+    for cmd, words in RULES:
+        if any(w in t for w in words):
+            return cmd
+    return None
+
+
+# ------------------------------------------------------------------ LLM
+LLM_SYSTEM = """너는 건설현장 로봇 관제 대시보드의 음성 명령 분류기다.
+현장 관리자가 한국어로 말한 문장(음성 인식 결과라 오타가 있을 수 있다)을 아래 명령 중 하나로 분류한다.
+
+- start: 전체 작업(공정)을 처음 시작하라는 지시
+- approve: 로봇이 기다리는 단계를 승인·허가하는 지시
+- pause: 작업을 잠시 멈추고 기다리라는 지시
+- resume: 멈춘 작업을 다시 이어서 하라는 지시
+- stop: 로봇을 당장 멈추라는 지시 (위험, 비상)
+- status: 로봇 상태·배터리를 알려 달라는 질문
+- none: 위 어느 것도 아니거나, 잡담이거나, 확실하지 않음
+
+확실하지 않으면 none 을 고른다. 단, 멈추라는 뜻이 조금이라도 있으면 stop 을 고른다."""
+
+LLM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "command": {"type": "string", "enum": [*COMMANDS, "none"]},
+        "reason": {"type": "string"},
+    },
+    "required": ["command", "reason"],
+    "additionalProperties": False,
+}
+
+
+class LlmInterpreter:
+    """규칙에 안 맞는 문장만 Claude 로 분류한다. 키가 없거나 실패하면 None."""
+
+    def __init__(self, model: str | None = None, timeout_s: float = 8.0):
+        self.model = model or os.environ.get("DASHBOARD_LLM_MODEL", "claude-opus-5-5")
+        self.timeout_s = timeout_s
+        self.client = None
+        self.error = ""
+        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+            self.error = "LLM 키 없음 (ANTHROPIC_API_KEY 환경변수)"
+            return
+        try:
+            import anthropic
+            self._anthropic = anthropic
+            self.client = anthropic.AsyncAnthropic(timeout=timeout_s, max_retries=1)
+        except Exception as e:  # 패키지 없음 등
+            self.error = f"LLM 사용 불가: {e}"
+
+    @property
+    def available(self) -> bool:
+        return self.client is not None
+
+    async def classify(self, text: str) -> tuple[str | None, str]:
+        if not self.client:
+            return None, self.error or "LLM 없음"
+        import json
+        anthropic = self._anthropic
+        try:
+            resp = await self.client.beta.messages.create(
+                model=self.model,
+                max_tokens=1024,
+                system=LLM_SYSTEM,
+                messages=[{"role": "user", "content": text}],
+                output_config={"effort": "low",
+                               "format": {"type": "json_schema", "schema": LLM_SCHEMA}},
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except anthropic.AuthenticationError:
+            return None, "LLM 키 없음/틀림 (ANTHROPIC_API_KEY)"
+        except anthropic.RateLimitError:
+            return None, "LLM 요청 한도 초과"
+        except anthropic.APIStatusError as e:
+            return None, f"LLM 오류 {e.status_code}"
+        except anthropic.APIConnectionError:
+            return None, "LLM 연결 실패 (인터넷 확인)"
+        except Exception as e:  # 인증 정보 형식 오류 등 — 음성 해석 실패가 서버를 멈추지 않게
+            return None, f"LLM 실패 ({type(e).__name__})"
+        if resp.stop_reason == "refusal":
+            return None, "LLM 이 분류를 거절함"
+        try:
+            body = next(b.text for b in resp.content if b.type == "text")
+            data = json.loads(body)
+        except (StopIteration, ValueError):
+            return None, "LLM 응답 해석 실패"
+        cmd = data.get("command")
+        reason = str(data.get("reason", ""))[:120]
+        if cmd not in COMMANDS:
+            return None, reason or "명령 아님"
+        return cmd, reason
+
+
+async def interpret(text: str, llm: LlmInterpreter | None) -> Interpretation:
+    text = (text or "").strip()
+    cmd = match_rules(text)
+    if cmd:
+        return Interpretation(text, cmd, "rule")
+    if llm is None or not llm.available:
+        return Interpretation(text, None, "none", "규칙에 없는 말 (LLM 꺼짐)")
+    cmd, note = await llm.classify(text)
+    return Interpretation(text, cmd, "llm" if cmd else "none", note)
