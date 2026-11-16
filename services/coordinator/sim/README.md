@@ -8,6 +8,9 @@
 | `fake_robot.py` | `mqtt_robot.py` 를 CPython 에서 그대로 실행. MicroPython 전용 부분(시간, 와이파이, MechDog 동작, IMU, 초음파, 소켓)만 흉내 낸다 |
 | `fake_perception.py` | perception(`ball_bench.py --mqtt-host`)과 같은 형식으로 공 검출·PipelineTiming 을 10 fps 로 보냄 (정해진 궤적) |
 | `fake_perception_kick.py` | 위와 같고, 로봇 명령에 반응함 (전진하면 공이 가까워지고, 차면 공이 멀리 감) |
+| `process_flow.py` | 공정 상태 머신(P0~P6) 흐름 테스트. 가짜 로봇 4대·가짜 비전·가짜 경로로 한 프로세스 안에서 돎 (MQTT 불필요). `python process_flow.py check` 로 시나리오 9개를 돌려 기대 결과와 비교, `run <시나리오>` 로 전이 하나하나 출력 (`--drift` 면 이동 오차 넣음), `drift --runs 50` 으로 오차 넣은 정상 흐름을 여러 번 돌려 집계. 기록은 `data/process_sim/` |
+| `process_mqtt.py` | 위 상태 머신의 로봇 이동을 MQTT 브리지 명령으로 보냄. 브로커(Mosquitto)와 `bridge_robot.py` 4대를 자동으로 띄움. `python process_mqtt.py run normal` (지금 브리지 설정), `--bridge-cfg '{"stop_cm": -100, "near_cm": 0}'` (초음파 거절을 끈다고 가정), `--speed 5` 배속. 기록은 `data/process_sim_mqtt/` |
+| `bridge_robot.py` | 가짜 MechDog 1대. 팀장님 로봇 코드(`dgbridge.py` + `dgmqtt.py`)를 `localization.robot.mpy_sim` 으로 그대로 실행하고, 몸(속도·초음파·자이로)과 현장(판대기·자재·다른 로봇)만 흉내 냄 |
 
 ## 준비
 
