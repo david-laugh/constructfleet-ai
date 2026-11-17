@@ -1,7 +1,7 @@
 # dashboard — 현장 관제 대시보드 + 음성 명령
 
 > 상태: **1차 구현 (2026-11-17).** 로봇 상태·배터리 경고·카메라·명령 버튼·음성 명령(규칙 + LLM).
-> 가짜 로봇 4대로 시험 완료, **실제 로봇 미시험.** 계획: `docs/reports/member-01/2026-11-16-part-a-dashboard-voice-plan.md`
+> 가짜 로봇 4대 + 실제 mechdog-01 (정지·재개) 시험 완료. 계획: `docs/reports/member-01/2026-11-16-part-a-dashboard-voice-plan.md`
 
 | 항목 | 내용 |
 |---|---|
@@ -86,9 +86,34 @@ python -m dashboard.server --host <PC LAN IP> --user <pc 사용자>
 python -m pytest -q tests
 ```
 
+**실제 로봇 (2026-11-17, mechdog-01):** 팀 브리지 0.4.0 으로 MQTT 연결, 대시보드에 배터리 8.02 V·초음파·연결 상태 표시,
+정지 버튼 → 로봇 `estop` 표시, 재개 → 해제 확인. 로봇은 서 있는 상태에서만 시험 (걷는 중 정지는 미시험).
+
+Docker 없이 Windows 에서 연결한 방법:
+- 브로커: 설치된 `mosquitto.exe` + `infra/mqtt/acl.robot-lan` 에 아래 "팀원 연결" 토픽을 더한 ACL. mosquitto 가 한글 경로를
+  못 읽어서 passwd·acl·conf 를 영문 경로(예: `C:\Users\<사용자>\.dogistics-broker\`)에 둔다. 비밀번호 해시는 `mosquitto_passwd.exe -U`.
+- 로봇: `pip install mpy-cross==1.21.0` 후 `python -m localization.robot mqtt-setup --port COM5 --host <PC IP>`.
+  `install-boot` 는 팀장님 로봇의 공장 파일 해시만 받으므로, 다른 로봇은 그 로봇의 공장 main.py 백업을 `factory_main.py` 로,
+  `dg_main.py` 를 `main.py` 로 직접 써 넣었다.
+- 와이파이 정보 `services/localization/data/secrets/wifi.json` 은 git 에 올리지 않는다 (개인 와이파이).
+
+## 팀원 연결 (공정 엔진·경로·인식 프로그램이 붙는 곳)
+
+대시보드는 아래 메시지만 맞으면 다른 프로그램 내용과 관계없이 표시·전달한다. 코드 수정 없이 붙는다.
+
+| 누가 | 보내거나 받는 것 | 대시보드에서 |
+|---|---|---|
+| 공정 엔진 (Part D) | `dogistics/process/state` 보냄 (`state_id` 가 `P2-03` 처럼 `P0`–`P6` 로 시작) | 상단 단계 막대 |
+| 공정 엔진 (Part D) | `dogistics/site/order` 받음 (`order`: start / approve / pause / resume, `source`: button / voice, `text`) | 버튼·음성 지시 |
+| 로봇 브리지 | `dogistics/robots/<id>/telemetry`, `status`, `command_result` | 로봇 카드 |
+| 경로·인식 (Part B, C) | 아직 표시 안 함 — 위치·검출 표시가 필요하면 토픽을 알려 주세요 | — |
+
+브로커 ACL 의 `dogistics-pc` 사용자에 `dogistics/process/state`, `dogistics/site/#` 읽기·쓰기를 추가해야 한다
+(팀 `acl.robot-lan` 에는 아직 없음).
+
 ## 아직 안 된 것
 
-- 실제 mechdog-01 연결 시험 (정지 버튼 → 로봇 정지 시간 측정)
+- 걷는 중 정지 시험, 정지 버튼 → 로봇 정지 시간 측정
 - 준비운동 (브리지 `run_preset_action` 협의)
 - LLM 실제 호출 시험, 음성 인식률 측정
 - 4대 동시 카메라, 도면 편집기, LED·행동 의사소통
