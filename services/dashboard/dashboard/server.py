@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import itertools
 import json
 import logging
@@ -24,6 +23,7 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 from aiohttp import WSMsgType, web
 
+from dashboard.maps import MapStore, to_message, validate
 from dashboard.voice import LABELS, LlmInterpreter, interpret
 
 HERE = Path(__file__).resolve().parent
@@ -34,9 +34,7 @@ ROBOT_PREFIX = "dogistics/robots"
 T_PROCESS = "dogistics/process/state"
 T_ORDER = "dogistics/site/order"          # Part D MQTT 초안 기준 (계약 확정 시 맞춤)
 T_BLUEPRINT = "dogistics/site/blueprint"  # 도면(기준 지도). retained — 늦게 붙은 프로그램도 최신 도면을 받음
-DATA = HERE.parent / "data"                 # 도면 저장 위치 (git 에 올리지 않음)
-BP_JSON, BP_PNG = DATA / "blueprint.json", DATA / "blueprint.png"
-BP_KINDS = {"work": "작업구역", "material": "자재", "obstacle": "장애물", "target": "목표 시공 구역"}
+DATA = HERE.parent / "data"                 # 지도 저장 위치 (git 에 올리지 않음)
 
 log = logging.getLogger("dashboard")
 
@@ -54,6 +52,7 @@ class Dashboard:
                                               "last_result": None} for rid in self.robot_ids}
         self.process: dict | None = None
         self.poses: dict[str, dict] = {}
+        self.maps = MapStore(DATA / "maps")
         self.clients: set[web.WebSocketResponse] = set()
         self.history: list[dict] = []
         self.mqtt_ok = False
@@ -219,7 +218,7 @@ class Dashboard:
         return {"type": "hello", "config": {k: v for k, v in self.cfg.items()},
                 "llm": bool(self.llm and self.llm.available), "mqtt": self.mqtt_ok,
                 "robots": {rid: self._robot_view(rid) for rid in self.robot_ids},
-                "process": self.process, "poses": self.poses, "log": self.history[-50:]}
+                "process": self.process, "poses": self.poses, "map": self.active_map(), "log": self.history[-50:]}
 
     async def ws_handler(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=15)
@@ -257,64 +256,80 @@ class Dashboard:
             for rid in self.robot_ids:
                 self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
 
-    # ------------------------------------------------------------ 도면 (기준 지도)
-    async def bp_get(self, _request: web.Request) -> web.Response:
-        bp = json.loads(BP_JSON.read_text(encoding="utf-8")) if BP_JSON.is_file() else None
-        return web.json_response({"blueprint": bp, "has_image": BP_PNG.is_file()})
-
-    async def bp_image(self, _request: web.Request) -> web.StreamResponse:
-        if not BP_PNG.is_file():
-            raise web.HTTPNotFound()
-        return web.FileResponse(BP_PNG, headers={"Cache-Control": "no-store"})
-
-    async def bp_save(self, request: web.Request) -> web.Response:
-        body = await request.json()
-        bp = body.get("blueprint") or {}
+    # ------------------------------------------------------------ 지도 관리 (여러 지도 + 버전)
+    def active_map(self) -> dict | None:
+        act = self.maps.active()
+        if not act:
+            return None
         try:
-            w, h = float(bp["width_m"]), float(bp["height_m"])
-            items = [{"id": str(i["id"])[:40], "type": i["type"], "name": str(i.get("name") or "")[:40],
-                      **{k: round(float(i[k]), 3) for k in ("x", "y", "w", "h")}}
-                     for i in bp.get("items", []) if i.get("type") in BP_KINDS]
-            assert 0.2 <= w <= 20 and 0.2 <= h <= 20
-        except (KeyError, TypeError, ValueError, AssertionError):
-            return web.json_response({"ok": False, "error": "도면 크기·항목 형식 오류"}, status=400)
-        DATA.mkdir(parents=True, exist_ok=True)
-        img = body.get("image")
-        if img:  # data:image/png;base64,...
-            head, _, b64 = img.partition(",")
-            if "image/png" not in head:
-                return web.json_response({"ok": False, "error": "PNG 만 올릴 수 있습니다"}, status=400)
-            BP_PNG.write_bytes(base64.b64decode(b64))
-        bp = {"blueprint_id": bp.get("blueprint_id") or f"bp-{time.strftime('%Y%m%d-%H%M%S')}", "width_m": w, "height_m": h,
-              "items": items, "saved_at": now_iso()}
-        BP_JSON.write_text(json.dumps(bp, ensure_ascii=False, indent=2), encoding="utf-8")
-        msg = f"도면 저장 — {len(items)}개 항목 ({w:g} m × {h:g} m)"
-        published = False
-        if body.get("publish"):
-            published = self.publish(T_BLUEPRINT, self.blueprint_message(bp), qos=1, retain=True)
-            msg += ", 현장 적용 " + ("전송" if published else "실패 (MQTT 끊김)")
-        self.note("info" if not body.get("publish") or published else "warn", msg)
-        return web.json_response({"ok": True, "blueprint": bp, "published": published})
+            got = self.maps.get(act["map_id"], act["v"])
+            return {"map_id": got["map_id"], "v": got["v"], "doc": got["doc"]}
+        except KeyError:
+            return None
 
-    @staticmethod
-    def blueprint_message(bp: dict) -> dict:
-        """공정 엔진(Part D)·경로(Part B)용 도면 메시지. 좌표는 m, 원점은 도면 왼쪽 아래, x 오른쪽·y 위쪽."""
-        def rect(i):
-            x, y, w, h = (round(float(i[k]), 3) for k in ("x", "y", "w", "h"))
-            return {"x_m": x, "y_m": y, "w_m": w, "h_m": h,
-                    "polygon": [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]}
-        out = {"schema_version": "site-blueprint.v1", "blueprint_id": bp["blueprint_id"], "map_id": bp["blueprint_id"],
-               "timestamp": now_iso(), "frame": "origin bottom-left, x right, y up, metres",
-               "width_m": bp["width_m"], "height_m": bp["height_m"], "zones": [], "materials": [], "obstacles": []}
-        for i in bp["items"]:
-            base = {"name": i.get("name") or BP_KINDS[i["type"]], **rect(i)}
-            if i["type"] in ("work", "target"):
-                out["zones"].append({"zone_id": i["id"], "kind": i["type"], **base})
-            elif i["type"] == "material":
-                out["materials"].append({"object_id": i["id"], **base})
-            else:
-                out["obstacles"].append({"obstacle_id": i["id"], **base})
-        return out
+    async def api_maps(self, _r: web.Request) -> web.Response:
+        return web.json_response({"maps": self.maps.list(), "active": self.maps.active()})
+
+    async def api_map_create(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            got = self.maps.create(str(b.get("name") or "새 지도"), float(b.get("width_m", 3)), float(b.get("height_m", 2)))
+        except (ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        self.note("info", f"지도 만듦: {got['meta']['name']}")
+        return web.json_response({"ok": True, **got})
+
+    async def api_map_get(self, r: web.Request) -> web.Response:
+        try:
+            v = int(r.query["v"]) if "v" in r.query else None
+            got = self.maps.get(r.match_info["map_id"], v)
+        except (KeyError, ValueError):
+            raise web.HTTPNotFound()
+        return web.json_response({"ok": True, **got, "check": validate(got["doc"])})
+
+    async def api_map_save(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            got = self.maps.save(r.match_info["map_id"], b["doc"], b.get("image"), b.get("note", ""))
+        except KeyError:
+            raise web.HTTPNotFound()
+        except (ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        self.note("info", f"지도 저장: {got['doc']['name']} v{got['v']} ({len(got['doc']['items'])}개 항목)")
+        return web.json_response({"ok": True, **got})
+
+    async def api_map_rename(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            self.maps.rename(r.match_info["map_id"], str(b.get("name", "")))
+        except KeyError:
+            raise web.HTTPNotFound()
+        return web.json_response({"ok": True})
+
+    async def api_map_apply(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            got = self.maps.apply(r.match_info["map_id"], int(b["v"]))
+        except (KeyError, ValueError, TypeError):
+            raise web.HTTPNotFound()
+        if not got["check"]["ok"]:
+            self.note("warn", f"현재 지도 적용 거절 — {got['doc']['name']} v{got['v']}: " + "; ".join(got["check"]["errors"]))
+            return web.json_response({"ok": False, "check": got["check"]})
+        sent = self.publish(T_BLUEPRINT, to_message(got["map_id"], got["v"], got["doc"]), qos=1, retain=True)
+        self.note("info" if sent else "warn",
+                  f"현재 지도 적용: {got['doc']['name']} v{got['v']} — 팀 전송 {'완료' if sent else '실패 (MQTT 끊김, 다시 적용하세요)'}")
+        self.broadcast({"type": "map", "map": self.active_map()})
+        return web.json_response({"ok": True, "published": sent, "check": got["check"]})
+
+    async def api_map_bg(self, r: web.Request) -> web.StreamResponse:
+        try:
+            p = self.maps.background(r.match_info["map_id"], r.match_info["name"])
+        except KeyError:
+            raise web.HTTPNotFound()
+        return web.FileResponse(p)
+
+    async def api_active(self, _r: web.Request) -> web.Response:
+        return web.json_response({"map": self.active_map()})
 
     # ------------------------------------------------------------ 시작
     async def on_startup(self, _app):
@@ -339,9 +354,14 @@ def make_app(args) -> web.Application:
     app.router.add_get("/ws", dash.ws_handler)
     app.router.add_get("/", lambda _r: web.FileResponse(STATIC / "index.html"))
     app.router.add_static("/static", STATIC)
-    app.router.add_get("/api/blueprint", dash.bp_get)
-    app.router.add_post("/api/blueprint", dash.bp_save)
-    app.router.add_get("/blueprint.png", dash.bp_image)
+    app.router.add_get("/api/maps", dash.api_maps)
+    app.router.add_post("/api/maps", dash.api_map_create)
+    app.router.add_get("/api/maps/{map_id}", dash.api_map_get)
+    app.router.add_post("/api/maps/{map_id}/versions", dash.api_map_save)
+    app.router.add_post("/api/maps/{map_id}/rename", dash.api_map_rename)
+    app.router.add_post("/api/maps/{map_id}/apply", dash.api_map_apply)
+    app.router.add_get("/api/maps/{map_id}/bg/{name}", dash.api_map_bg)
+    app.router.add_get("/api/active", dash.api_active)
     app.on_startup.append(dash.on_startup)
     app.on_cleanup.append(dash.on_cleanup)
     return app

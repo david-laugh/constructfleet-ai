@@ -26,6 +26,7 @@ function badge(id, text, ok) {
 }
 
 function onMsg(m) {
+  window.dispatchEvent(new CustomEvent("dash", { detail: m }));   // 트윈·편집기도 같은 메시지를 받음
   if (m.type === "hello") {
     cfg = m.config;
     badge("mqttBadge", m.mqtt ? "MQTT 연결" : "MQTT 끊김", m.mqtt);
