@@ -9,7 +9,13 @@
 <body>
 <div id="stage">
 <header>
-  <h1>현장 관제 <small>MechDog</small></h1>
+  <div class="head-left">
+    <h1>현장 관제 <small>MechDog</small></h1>
+    <nav class="modes" role="tablist">
+      <button class="mode on" data-mode="monitor" role="tab">관제</button>
+      <button class="mode" data-mode="editor" role="tab">도면 편집</button>
+    </nav>
+  </div>
   <div class="badges">
     <span id="wsBadge" class="badge">서버 연결 중</span>
     <span id="mqttBadge" class="badge">MQTT ?</span>
@@ -63,8 +69,44 @@
     <ul id="log" class="log"></ul>
   </section>
 </main>
+
+<main id="editor" class="editor hidden">
+  <section class="card ed-side">
+    <h2>도면</h2>
+    <label class="file-btn"><input id="bpFile" type="file" accept="image/png"> PNG 도면 올리기</label>
+    <div class="size-row">
+      <label>가로 <input id="bpW" type="number" min="0.2" max="20" step="0.1" value="3"> m</label>
+      <label>세로 <input id="bpH" type="number" min="0.2" max="20" step="0.1" value="2"> m</label>
+    </div>
+    <div id="bpRatio" class="muted small"></div>
+
+    <h2 class="mt">그리기</h2>
+    <div class="tools" id="tools">
+      <button data-tool="select" class="tool on">선택·이동</button>
+      <button data-tool="work" class="tool"><i class="sw work"></i>작업구역</button>
+      <button data-tool="material" class="tool"><i class="sw material"></i>자재 위치</button>
+      <button data-tool="obstacle" class="tool"><i class="sw obstacle"></i>장애물</button>
+      <button data-tool="target" class="tool"><i class="sw target"></i>목표 시공 구역</button>
+    </div>
+    <div class="muted small">도면 위를 끌어서 사각형을 그립니다 · 선택 후 Delete 로 삭제 · 5 cm 단위로 맞춤</div>
+
+    <h2 class="mt">항목 <span id="bpCount" class="muted"></span></h2>
+    <ul id="bpList" class="bp-list"></ul>
+
+    <div class="ed-actions">
+      <button id="bpSave" class="secondary">저장</button>
+      <button id="bpApply" class="apply">저장하고 현장 적용</button>
+    </div>
+    <div id="bpStatus" class="muted small"></div>
+  </section>
+  <section class="card ed-canvas">
+    <div class="canvas-wrap"><svg id="bpSvg" aria-label="도면 편집"></svg></div>
+    <div id="bpCursor" class="muted small coord">좌표: —</div>
+  </section>
+</main>
 </div>
 
 <script src="/static/app.js"></script>
+<script src="/static/editor.js"></script>
 </body>
 </html>

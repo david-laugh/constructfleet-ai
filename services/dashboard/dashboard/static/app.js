@@ -180,7 +180,8 @@ function onInterpretation(m) {
 
 // ---------------------------------------------------------------- 키보드
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "SELECT") return;
+  if (["SELECT", "INPUT", "TEXTAREA"].includes(e.target.tagName)) return;   // 글자 입력 중에는 단축키 끔
+  if (document.body.dataset.mode === "editor" && e.code !== "Space") return;  // 도면 편집 중에는 정지(Space)만
   if (e.code === "Space") { e.preventDefault(); $("btnStop").click(); }
   else if (e.code === "KeyV" && !e.repeat) micDown();
   else if (e.code === "Enter" && pending) confirmYes();

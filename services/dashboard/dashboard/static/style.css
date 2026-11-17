@@ -132,3 +132,52 @@ button small { display: block; font-size: 11px; font-weight: 500; color: rgba(25
 .log .warn { color: var(--warn); } .log .alarm { color: #ff8a8a; font-weight: 700; } .log .voice { color: #a9c3ff; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- 머리: 모드 전환 */
+.head-left { display: flex; align-items: center; gap: 18px; }
+.modes { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, .04); border: 1px solid var(--line); }
+.mode { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font-size: 13px; }
+.mode:hover { background: rgba(255, 255, 255, .06); border: 0; }
+.mode.on { color: #fff; background: rgba(255, 255, 255, .1); box-shadow: 0 0 0 1px var(--line-2) inset; }
+
+/* ---------- 도면 편집 */
+.editor { flex: 1; min-height: 0; display: grid; gap: var(--gap); grid-template-columns: 300px minmax(0, 1fr); }
+.ed-side { display: flex; flex-direction: column; overflow: hidden; }
+.ed-side h2.mt { margin-top: 16px; }
+.file-btn { display: block; text-align: center; padding: 10px; border-radius: 10px; cursor: pointer; font-weight: 600;
+  background: rgba(91, 140, 255, .1); border: 1px dashed rgba(91, 140, 255, .55); }
+.file-btn:hover { background: rgba(91, 140, 255, .18); }
+.file-btn input { display: none; }
+.size-row { display: flex; gap: 10px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.size-row input, .bp-list input { width: 64px; color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid var(--line-2);
+  border-radius: 7px; padding: 4px 6px; font: inherit; }
+#bpRatio { margin-top: 6px; }
+.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+.tool { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; font-weight: 600; background: rgba(255, 255, 255, .04); }
+.tool[data-tool="select"] { grid-column: 1 / -1; justify-content: center; }
+.tool.on { color: #fff; border-color: var(--accent); background: rgba(91, 140, 255, .2); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.sw.work { background: #3987e5; } .sw.material { background: #c98500; } .sw.obstacle { background: #e66767; } .sw.target { background: #199e70; }
+.bp-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow-y: auto; }
+.bp-list li { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 4px 8px; padding: 6px 6px; border-radius: 8px; cursor: pointer; }
+.bp-list li.sel { background: rgba(91, 140, 255, .14); }
+.bp-list li input { width: 100%; }
+.bp-list .pos { grid-column: 2; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bp-list .x { grid-row: 1; grid-column: 3; padding: 2px 8px; font-size: 12px; background: transparent; color: var(--muted); }
+.ed-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; margin-top: 12px; }
+.apply { color: #fff; border-color: rgba(52, 199, 123, .6); background: linear-gradient(180deg, #3bd286, #26a865); }
+#bpStatus { margin-top: 8px; min-height: 18px; } #bpStatus.bad { color: var(--bad); }
+.ed-canvas { display: flex; flex-direction: column; }
+.canvas-wrap { flex: 1; min-height: 0; border-radius: 11px; background: #07090d; border: 1px solid var(--line); }
+#bpSvg { width: 100%; height: 100%; display: block; user-select: none; touch-action: none; }
+#bpSvg.drawing { cursor: crosshair; }
+#bpSvg .field { fill: #10141a; stroke: rgba(255, 255, 255, .35); stroke-width: 6; }
+#bpSvg .g1 { stroke: rgba(255, 255, 255, .05); stroke-width: 2; } #bpSvg .g5 { stroke: rgba(255, 255, 255, .14); stroke-width: 3; }
+#bpSvg .axis { fill: var(--muted); }
+#bpSvg .it rect { stroke-width: 8; fill-opacity: .28; cursor: move; }
+#bpSvg .it text { fill: #fff; font-weight: 700; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, .7); stroke-width: 6; }
+#bpSvg .work rect { fill: #3987e5; stroke: #3987e5; } #bpSvg .material rect { fill: #c98500; stroke: #c98500; }
+#bpSvg .obstacle rect { fill: #e66767; stroke: #e66767; } #bpSvg .target rect { fill: #199e70; stroke: #199e70; stroke-dasharray: 30 16; }
+#bpSvg .it.sel rect { stroke: #fff; stroke-width: 12; fill-opacity: .4; }
+#bpSvg .ghost { fill: rgba(255, 255, 255, .1); stroke: #fff; stroke-width: 6; stroke-dasharray: 20 12; }
+.coord { margin-top: 8px; font-variant-numeric: tabular-nums; }

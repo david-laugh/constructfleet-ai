@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import itertools
 import json
 import logging
@@ -32,6 +33,10 @@ DEFAULT_ROBOTS = HERE.parent / "robots.json"
 ROBOT_PREFIX = "dogistics/robots"
 T_PROCESS = "dogistics/process/state"
 T_ORDER = "dogistics/site/order"          # Part D MQTT 초안 기준 (계약 확정 시 맞춤)
+T_BLUEPRINT = "dogistics/site/blueprint"  # 도면(기준 지도). retained — 늦게 붙은 프로그램도 최신 도면을 받음
+DATA = HERE.parent / "data"                 # 도면 저장 위치 (git 에 올리지 않음)
+BP_JSON, BP_PNG = DATA / "blueprint.json", DATA / "blueprint.png"
+BP_KINDS = {"work": "작업구역", "material": "자재", "obstacle": "장애물", "target": "목표 시공 구역"}
 
 log = logging.getLogger("dashboard")
 
@@ -129,10 +134,10 @@ class Dashboard:
         return {**r, "age_s": age}
 
     # ------------------------------------------------------------ 보내기
-    def publish(self, topic: str, payload: dict, qos: int = 1) -> bool:
+    def publish(self, topic: str, payload: dict, qos: int = 1, retain: bool = False) -> bool:
         if not self.mqtt_ok:
             return False
-        info = self.mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos, retain=False)
+        info = self.mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos, retain=retain)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
 
     def robot_command(self, rid: str, action: str) -> bool:
@@ -252,6 +257,65 @@ class Dashboard:
             for rid in self.robot_ids:
                 self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
 
+    # ------------------------------------------------------------ 도면 (기준 지도)
+    async def bp_get(self, _request: web.Request) -> web.Response:
+        bp = json.loads(BP_JSON.read_text(encoding="utf-8")) if BP_JSON.is_file() else None
+        return web.json_response({"blueprint": bp, "has_image": BP_PNG.is_file()})
+
+    async def bp_image(self, _request: web.Request) -> web.StreamResponse:
+        if not BP_PNG.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(BP_PNG, headers={"Cache-Control": "no-store"})
+
+    async def bp_save(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        bp = body.get("blueprint") or {}
+        try:
+            w, h = float(bp["width_m"]), float(bp["height_m"])
+            items = [{"id": str(i["id"])[:40], "type": i["type"], "name": str(i.get("name") or "")[:40],
+                      **{k: round(float(i[k]), 3) for k in ("x", "y", "w", "h")}}
+                     for i in bp.get("items", []) if i.get("type") in BP_KINDS]
+            assert 0.2 <= w <= 20 and 0.2 <= h <= 20
+        except (KeyError, TypeError, ValueError, AssertionError):
+            return web.json_response({"ok": False, "error": "도면 크기·항목 형식 오류"}, status=400)
+        DATA.mkdir(parents=True, exist_ok=True)
+        img = body.get("image")
+        if img:  # data:image/png;base64,...
+            head, _, b64 = img.partition(",")
+            if "image/png" not in head:
+                return web.json_response({"ok": False, "error": "PNG 만 올릴 수 있습니다"}, status=400)
+            BP_PNG.write_bytes(base64.b64decode(b64))
+        bp = {"blueprint_id": bp.get("blueprint_id") or f"bp-{time.strftime('%Y%m%d-%H%M%S')}", "width_m": w, "height_m": h,
+              "items": items, "saved_at": now_iso()}
+        BP_JSON.write_text(json.dumps(bp, ensure_ascii=False, indent=2), encoding="utf-8")
+        msg = f"도면 저장 — {len(items)}개 항목 ({w:g} m × {h:g} m)"
+        published = False
+        if body.get("publish"):
+            published = self.publish(T_BLUEPRINT, self.blueprint_message(bp), qos=1, retain=True)
+            msg += ", 현장 적용 " + ("전송" if published else "실패 (MQTT 끊김)")
+        self.note("info" if not body.get("publish") or published else "warn", msg)
+        return web.json_response({"ok": True, "blueprint": bp, "published": published})
+
+    @staticmethod
+    def blueprint_message(bp: dict) -> dict:
+        """공정 엔진(Part D)·경로(Part B)용 도면 메시지. 좌표는 m, 원점은 도면 왼쪽 아래, x 오른쪽·y 위쪽."""
+        def rect(i):
+            x, y, w, h = (round(float(i[k]), 3) for k in ("x", "y", "w", "h"))
+            return {"x_m": x, "y_m": y, "w_m": w, "h_m": h,
+                    "polygon": [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]}
+        out = {"schema_version": "site-blueprint.v1", "blueprint_id": bp["blueprint_id"], "map_id": bp["blueprint_id"],
+               "timestamp": now_iso(), "frame": "origin bottom-left, x right, y up, metres",
+               "width_m": bp["width_m"], "height_m": bp["height_m"], "zones": [], "materials": [], "obstacles": []}
+        for i in bp["items"]:
+            base = {"name": i.get("name") or BP_KINDS[i["type"]], **rect(i)}
+            if i["type"] in ("work", "target"):
+                out["zones"].append({"zone_id": i["id"], "kind": i["type"], **base})
+            elif i["type"] == "material":
+                out["materials"].append({"object_id": i["id"], **base})
+            else:
+                out["obstacles"].append({"obstacle_id": i["id"], **base})
+        return out
+
     # ------------------------------------------------------------ 시작
     async def on_startup(self, _app):
         self.loop = asyncio.get_running_loop()
@@ -270,11 +334,14 @@ class Dashboard:
 def make_app(args) -> web.Application:
     cfg = json.loads(Path(args.robots).read_text(encoding="utf-8"))
     dash = Dashboard(cfg, args)
-    app = web.Application()
+    app = web.Application(client_max_size=20 * 1024 * 1024)  # 도면 PNG 업로드
     app["dash"] = dash
     app.router.add_get("/ws", dash.ws_handler)
     app.router.add_get("/", lambda _r: web.FileResponse(STATIC / "index.html"))
     app.router.add_static("/static", STATIC)
+    app.router.add_get("/api/blueprint", dash.bp_get)
+    app.router.add_post("/api/blueprint", dash.bp_save)
+    app.router.add_get("/blueprint.png", dash.bp_image)
     app.on_startup.append(dash.on_startup)
     app.on_cleanup.append(dash.on_cleanup)
     return app
