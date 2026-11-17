@@ -7,81 +7,71 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<div class="app">
-  <header class="top">
-    <div class="title">
-      <h1>현장 관제</h1>
-      <span class="sub">MechDog 협동 작업</span>
+<div id="stage">
+<header>
+  <h1>현장 관제 <small>MechDog</small></h1>
+  <div class="badges">
+    <span id="wsBadge" class="badge">서버 연결 중</span>
+    <span id="mqttBadge" class="badge">MQTT ?</span>
+    <span id="llmBadge" class="badge">LLM ?</span>
+  </div>
+</header>
+
+<section class="stages card">
+  <div class="stage-row" id="stages"></div>
+  <div id="stageText" class="muted">공정 상태 없음</div>
+</section>
+
+<main class="grid">
+  <section class="card">
+    <h2>로봇</h2>
+    <div id="robots" class="robots"></div>
+  </section>
+
+  <section class="card">
+    <h2>카메라 <select id="camSel"></select></h2>
+    <div class="camwrap">
+      <img id="cam" alt="">
+      <div id="camMsg" class="cam-msg">카메라 꺼짐</div>
     </div>
-    <div class="conn">
-      <span id="wsBadge" class="dot-label">서버</span>
-      <span id="mqttBadge" class="dot-label">로봇 통신</span>
-      <span id="llmBadge" class="dot-label">LLM</span>
+    <div class="row">
+      <button id="camOn" class="secondary">영상 켜기</button>
+      <button id="camOff" class="secondary">끄기</button>
+      <span class="muted small">노트북이 로봇 카메라 와이파이에 연결돼 있어야 보입니다</span>
     </div>
-  </header>
+  </section>
 
-  <ol class="steps" id="stages" aria-label="공정 단계"></ol>
+  <section class="card controls">
+    <h2>명령</h2>
+    <button id="btnStop" class="stop">정지<small>Space</small></button>
+    <div class="cmds">
+      <button data-cmd="start">작업 시작</button>
+      <button data-cmd="approve">승인</button>
+      <button data-cmd="pause">일시정지</button>
+      <button data-cmd="resume">재개</button>
+      <button data-cmd="status" class="secondary">로봇 상태</button>
+      <button data-cmd="warmup" class="secondary">준비운동</button>
+    </div>
 
-  <main class="main">
-    <section class="card robots-card">
-      <div class="card-head"><h2>로봇</h2><span id="kOnline" class="count">0 / 0 연결</span></div>
-      <div id="robots" class="robots"></div>
-    </section>
-
-    <section class="card view-card">
-      <div class="card-head">
-        <div class="seg" role="tablist">
-          <button class="on" data-view="map" role="tab">현장 지도</button>
-          <button data-view="cam" role="tab">카메라</button>
-        </div>
-        <div id="camBar" class="cam-bar hidden">
-          <select id="camSel" aria-label="카메라 로봇"></select>
-          <button id="camOn" class="small">켜기</button>
-          <button id="camOff" class="small ghost">끄기</button>
-        </div>
+    <h2>음성</h2>
+    <button id="mic" class="mic">🎤 누르고 말하기<small>V 키를 누르고 있어도 됨</small></button>
+    <div id="heard" class="heard muted">—</div>
+    <div id="confirm" class="confirm hidden">
+      <div id="confirmText"></div>
+      <div class="row">
+        <button id="yes">실행</button>
+        <button id="no" class="secondary">취소</button>
       </div>
-      <div id="mapView" class="view-body">
-        <svg id="map" viewBox="-160 -120 3320 3330" aria-label="현장 지도 3 m × 3 m"></svg>
-        <div id="mapMsg" class="empty">로봇 위치 정보가 아직 없습니다<br><small>위치 추정이 연결되면 여기에 표시됩니다</small></div>
-      </div>
-      <div id="camView" class="view-body hidden">
-        <img id="cam" alt="">
-        <div id="camMsg" class="empty">카메라 꺼짐<br><small>노트북이 로봇 카메라 와이파이에 연결돼 있어야 보입니다</small></div>
-      </div>
-    </section>
+    </div>
+  </section>
 
-    <section class="side">
-      <button id="btnStop" class="stop"><span>비상 정지</span><small>Space</small></button>
-
-      <div class="card">
-        <div class="card-head"><h2>작업 명령</h2></div>
-        <div class="cmds">
-          <button data-cmd="start" class="primary">작업 시작</button>
-          <button data-cmd="approve" class="primary">승인</button>
-          <button data-cmd="pause">일시정지</button>
-          <button data-cmd="resume">재개</button>
-          <button data-cmd="status" class="ghost">로봇 상태</button>
-          <button data-cmd="warmup" class="ghost">준비운동</button>
-        </div>
-      </div>
-
-      <div class="card voice">
-        <div class="card-head"><h2>음성 명령</h2><span class="hint">V 키를 누른 채 말하기</span></div>
-        <button id="mic" class="mic"><span class="mic-icon" aria-hidden="true"></span><span id="micText">누르고 말하기</span></button>
-        <div id="heard" class="heard">"작업 시작", "승인", "멈춰" 처럼 말해 보세요</div>
-        <div id="confirm" class="confirm hidden">
-          <div id="confirmText"></div>
-          <div class="row"><button id="yes" class="primary">실행 <small>Enter</small></button><button id="no" class="ghost">취소 <small>Esc</small></button></div>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <section class="card logbar">
-    <div class="card-head"><h2>기록</h2></div>
+  <section class="card logcard">
+    <h2>기록</h2>
     <ul id="log" class="log"></ul>
   </section>
+</main>
 </div>
+
 <script src="/static/app.js"></script>
 </body>
 </html>
