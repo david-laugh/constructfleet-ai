@@ -1,0 +1,294 @@
+"""Dogistics 관제 대시보드 서버 — MQTT ↔ 브라우저(WebSocket) 중계 + 음성 명령 해석.
+
+    python -m dashboard.server                       # 브로커 127.0.0.1:1883 (익명), http://localhost:8095/
+    python -m dashboard.server --host 172.30.1.89 --user pc --password-env DASHBOARD_MQTT_PASSWORD
+
+로봇 토픽은 팀 로봇 브리지(firmware/mechdog/dogistics_bridge/dgmqtt.py) 형식을 그대로 쓴다.
+  받음  dogistics/robots/<id>/telemetry, status, command_result, dogistics/process/state
+  보냄  dogistics/robots/<id>/command (EMERGENCY_STOP, CLEAR_ESTOP), dogistics/site/order
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import itertools
+import json
+import logging
+import os
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import paho.mqtt.client as mqtt
+from aiohttp import WSMsgType, web
+
+from dashboard.voice import LABELS, LlmInterpreter, interpret
+
+HERE = Path(__file__).resolve().parent
+STATIC = HERE / "static"
+DEFAULT_ROBOTS = HERE.parent / "robots.json"
+
+ROBOT_PREFIX = "dogistics/robots"
+T_PROCESS = "dogistics/process/state"
+T_ORDER = "dogistics/site/order"          # Part D MQTT 초안 기준 (계약 확정 시 맞춤)
+
+log = logging.getLogger("dashboard")
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class Dashboard:
+    def __init__(self, cfg: dict, args):
+        self.cfg = cfg
+        self.args = args
+        self.robot_ids = [r["robot_id"] for r in cfg["robots"]]
+        self.robots: dict[str, dict] = {rid: {"telemetry": None, "status": None, "last_seen": None,
+                                              "last_result": None} for rid in self.robot_ids}
+        self.process: dict | None = None
+        self.clients: set[web.WebSocketResponse] = set()
+        self.history: list[dict] = []
+        self.mqtt_ok = False
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.seq = itertools.count(1)
+        self.llm = None if args.no_llm else LlmInterpreter()
+        self.mqtt = self._make_mqtt()
+
+    # ------------------------------------------------------------ MQTT (paho 스레드 → asyncio)
+    def _make_mqtt(self) -> mqtt.Client:
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"dashboard-{os.getpid()}")
+        if self.args.user:
+            c.username_pw_set(self.args.user, os.environ.get(self.args.password_env or "", "") or None)
+        c.on_connect = self._on_connect
+        c.on_disconnect = self._on_disconnect
+        c.on_message = self._on_message
+        c.reconnect_delay_set(1, 5)
+        return c
+
+    def _on_connect(self, c, _ud, _flags, rc, _props=None):
+        ok = not rc.is_failure
+        if ok:
+            c.subscribe([(f"{ROBOT_PREFIX}/+/telemetry", 0), (f"{ROBOT_PREFIX}/+/status", 0),
+                         (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1)])
+        self._call(self._set_mqtt, ok, str(rc))
+
+    def _on_disconnect(self, _c, _ud, _flags, rc, _props=None):
+        self._call(self._set_mqtt, False, str(rc))
+
+    def _on_message(self, _c, _ud, msg):
+        try:
+            data = json.loads(msg.payload.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return
+        self._call(self._handle, msg.topic, data)
+
+    def _call(self, fn, *a):
+        if self.loop:
+            self.loop.call_soon_threadsafe(fn, *a)
+
+    def _set_mqtt(self, ok: bool, why: str):
+        if ok != self.mqtt_ok:
+            self.note("info" if ok else "warn", "MQTT 연결됨" if ok else f"MQTT 끊김 ({why})")
+        self.mqtt_ok = ok
+        self.broadcast({"type": "mqtt", "ok": ok})
+
+    def _handle(self, topic: str, data: dict):
+        if topic == T_PROCESS:
+            self.process = data
+            self.broadcast({"type": "process", "data": data})
+            return
+        parts = topic.split("/")
+        if len(parts) != 4 or parts[2] not in self.robots:
+            return
+        rid, kind = parts[2], parts[3]
+        r = self.robots[rid]
+        if kind == "telemetry":
+            r["telemetry"] = data
+            r["last_seen"] = time.time()
+        elif kind == "status":
+            r["status"] = data
+            if data.get("connection") == "online":
+                r["last_seen"] = time.time()
+        elif kind == "command_result":
+            r["last_result"] = data
+            if str(data.get("command_id", "")).startswith("dash-"):
+                self.note("info", f"{rid} 응답: {data.get('status')} {data.get('reason') or ''}".strip())
+        self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
+
+    def _robot_view(self, rid: str) -> dict:
+        r = self.robots[rid]
+        age = None if r["last_seen"] is None else round(time.time() - r["last_seen"], 1)
+        return {**r, "age_s": age}
+
+    # ------------------------------------------------------------ 보내기
+    def publish(self, topic: str, payload: dict, qos: int = 1) -> bool:
+        if not self.mqtt_ok:
+            return False
+        info = self.mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos, retain=False)
+        return info.rc == mqtt.MQTT_ERR_SUCCESS
+
+    def robot_command(self, rid: str, action: str) -> bool:
+        r = self.robots[rid]
+        tel, st = r["telemetry"] or {}, r["status"] or {}
+        msg = {"command_id": f"dash-{int(time.time() * 1000)}-{next(self.seq)}", "action": action,
+               "parameters": {}, "timestamp": now_iso(), "ttl_ms": 1000}
+        if action not in ("EMERGENCY_STOP", "STOP"):
+            # 브리지는 정지 외 명령에 현재 세션·부팅 번호를 요구한다 (로봇이 status/telemetry 로 알려 준 값)
+            if not st.get("session_id") or not (tel.get("boot_id") or st.get("boot_id")):
+                return False
+            msg["session_id"] = st["session_id"]
+            msg["boot_id"] = tel.get("boot_id") or st.get("boot_id")
+        return self.publish(f"{ROBOT_PREFIX}/{rid}/command", msg)
+
+    def site_order(self, order: str, source: str, text: str | None) -> bool:
+        return self.publish(T_ORDER, {"schema_version": "site-order.v1", "message_id": f"so-{next(self.seq)}",
+                                      "timestamp": now_iso(), "order": order, "source": source, "text": text})
+
+    def execute(self, command: str, source: str, text: str | None = None) -> None:
+        label = LABELS.get(command, command)
+        who = "음성" if source == "voice" else "버튼"
+        if command == "stop":
+            sent = [rid for rid in self.robot_ids if self.robot_command(rid, "EMERGENCY_STOP")]
+            self.site_order("pause", source, text)
+            if sent:
+                self.note("alarm", f"[{who}] 정지 → EMERGENCY_STOP {len(sent)}/{len(self.robot_ids)}대")
+            else:
+                self.note("alarm", f"[{who}] 정지 전송 실패 — MQTT 연결 확인! 로봇 전원 스위치로 멈추세요")
+        elif command == "resume":
+            cleared = [rid for rid in self.robot_ids if self.robot_command(rid, "CLEAR_ESTOP")]
+            ok = self.site_order("resume", source, text)
+            self.note("info" if ok else "warn",
+                      f"[{who}] 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(self.robot_ids)}대")
+        elif command in ("start", "approve", "pause"):
+            ok = self.site_order(command, source, text)
+            self.note("info" if ok else "warn", f"[{who}] {label} → {'전송' if ok else '전송 실패 (MQTT 끊김)'}")
+        elif command == "status":
+            self.note("info", f"[{who}] 로봇 상태: " + self.status_summary())
+        elif command == "warmup":
+            if not self.cfg.get("warmup_enabled"):
+                self.note("warn", f"[{who}] 준비운동: 아직 로봇 브리지가 내장 동작 명령을 받지 않습니다 "
+                                  "(run_preset_action 추가 협의 중)")
+            else:
+                self.note("warn", f"[{who}] 준비운동: 브리지 명령 형식이 정해지면 연결합니다")
+        else:
+            self.note("warn", f"알 수 없는 명령: {command}")
+
+    def status_summary(self) -> str:
+        parts = []
+        for rid in self.robot_ids:
+            v = self._robot_view(rid)
+            tel = v["telemetry"] or {}
+            online = (v["status"] or {}).get("connection") == "online" and v["age_s"] is not None and v["age_s"] < 10
+            mv = tel.get("battery_mv")
+            bat = f"{mv / 1000:.2f} V" if isinstance(mv, (int, float)) else "배터리 ?"
+            est = " 정지중" if tel.get("estop") else ""
+            parts.append(f"{rid} {'연결' if online else '끊김'} {bat}{est}")
+        return ", ".join(parts)
+
+    # ------------------------------------------------------------ 브라우저
+    def note(self, level: str, text: str):
+        item = {"t": now_iso(), "level": level, "text": text}
+        self.history = (self.history + [item])[-200:]
+        log.info("%s %s", level, text)
+        self.broadcast({"type": "log", **item})
+
+    def broadcast(self, msg: dict):
+        if not self.clients:
+            return
+        data = json.dumps(msg, ensure_ascii=False)
+        for ws in list(self.clients):
+            if ws.closed:
+                self.clients.discard(ws)
+                continue
+            asyncio.ensure_future(ws.send_str(data))
+
+    def snapshot(self) -> dict:
+        return {"type": "hello", "config": {k: v for k, v in self.cfg.items()},
+                "llm": bool(self.llm and self.llm.available), "mqtt": self.mqtt_ok,
+                "robots": {rid: self._robot_view(rid) for rid in self.robot_ids},
+                "process": self.process, "log": self.history[-50:]}
+
+    async def ws_handler(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=15)
+        await ws.prepare(request)
+        self.clients.add(ws)
+        await ws.send_str(json.dumps(self.snapshot(), ensure_ascii=False))
+        async for m in ws:
+            if m.type != WSMsgType.TEXT:
+                continue
+            try:
+                req = json.loads(m.data)
+            except ValueError:
+                continue
+            await self.on_client(ws, req)
+        self.clients.discard(ws)
+        return ws
+
+    async def on_client(self, ws, req: dict):
+        kind = req.get("type")
+        if kind == "command":
+            self.execute(str(req.get("command")), req.get("source", "button"), req.get("text"))
+        elif kind == "voice":
+            text = str(req.get("text", ""))[:200]
+            it = await interpret(text, self.llm)
+            self.note("voice", f"음성 \"{text}\" → {it.to_dict()['label'] or '명령 아님'} ({it.via}"
+                               f"{', ' + it.note if it.note else ''})")
+            await ws.send_str(json.dumps({"type": "interpretation", **it.to_dict()}, ensure_ascii=False))
+            if it.command and it.immediate:
+                self.execute(it.command, "voice", text)
+
+    async def tick(self):
+        """1 s 마다 '마지막 응답 몇 초 전' 갱신 (끊김 표시용)."""
+        while True:
+            await asyncio.sleep(1.0)
+            for rid in self.robot_ids:
+                self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
+
+    # ------------------------------------------------------------ 시작
+    async def on_startup(self, _app):
+        self.loop = asyncio.get_running_loop()
+        self.mqtt.connect_async(self.args.host, self.args.port, keepalive=15)
+        self.mqtt.loop_start()
+        self._tick = asyncio.create_task(self.tick())
+        self.note("info", f"대시보드 시작 — 브로커 {self.args.host}:{self.args.port}, 로봇 {len(self.robot_ids)}대, "
+                          f"LLM {'켜짐 (' + self.llm.model + ')' if self.llm and self.llm.available else '꺼짐'}")
+
+    async def on_cleanup(self, _app):
+        self._tick.cancel()
+        self.mqtt.loop_stop()
+        self.mqtt.disconnect()
+
+
+def make_app(args) -> web.Application:
+    cfg = json.loads(Path(args.robots).read_text(encoding="utf-8"))
+    dash = Dashboard(cfg, args)
+    app = web.Application()
+    app["dash"] = dash
+    app.router.add_get("/ws", dash.ws_handler)
+    app.router.add_get("/", lambda _r: web.FileResponse(STATIC / "index.html"))
+    app.router.add_static("/static", STATIC)
+    app.on_startup.append(dash.on_startup)
+    app.on_cleanup.append(dash.on_cleanup)
+    return app
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Dogistics 관제 대시보드")
+    ap.add_argument("--host", default=os.environ.get("MQTT_HOST", "127.0.0.1"), help="MQTT 브로커 주소")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("MQTT_PORT", "1883")))
+    ap.add_argument("--user", default=os.environ.get("MQTT_USER"), help="브로커 사용자 (LAN 리스너)")
+    ap.add_argument("--password-env", default="DASHBOARD_MQTT_PASSWORD",
+                    help="브로커 비밀번호를 담은 환경변수 이름 (비밀번호를 명령줄에 쓰지 않기 위함)")
+    ap.add_argument("--robots", default=str(DEFAULT_ROBOTS), help="로봇 목록 JSON")
+    ap.add_argument("--web-port", type=int, default=8095)
+    ap.add_argument("--no-llm", action="store_true", help="LLM 해석 끄기 (규칙만)")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    web.run_app(make_app(args), host="127.0.0.1", port=args.web_port, print=lambda *_: print(
+        f"대시보드: http://localhost:{args.web_port}/  (Chrome 으로 여세요)"))
+
+
+if __name__ == "__main__":
+    main()
