@@ -118,12 +118,12 @@ Docker 없이 Windows 에서 연결한 방법:
   PNG 는 선택 사항인 배경으로만 쓴다.
 - **지도 관리**: 지도를 여러 개 두고, 저장할 때마다 버전(v1, v2 …)이 남는다. 예전 버전을 열어 볼 수 있다.
   **현재 지도로 적용**하면 검사(지도 밖·구역 겹침·장애물 안 출발/자재·로봇 중복)를 통과한 버전만
-   (retained, ) 로 공정 엔진·경로 프로그램에 보낸다.
-  저장 위치  (git 제외). 코드: .
+  `dogistics/site/blueprint` (retained, `site-blueprint.v1`) 로 공정 엔진·경로 프로그램에 보낸다.
+  저장 위치 `services/dashboard/data/maps/` (git 제외). 코드: `dashboard/maps.py`.
 - **현장 트윈** (관제 화면 가운데 [현장 트윈 | 카메라]): 현재 지도 위에 로봇 위치·방향·배터리·정지를 실시간으로 그린다.
-  위치는  또는  (RobotPose). 위치가 없으면 출발 위치에 점선으로 표시.
+  위치는 `dogistics/robots/<id>/pose` 또는 `dogistics/v1/robots/<id>/pose` (RobotPose). 위치가 없으면 출발 위치에 점선으로 표시.
 - 좌표: m, 원점은 지도 왼쪽 아래, x 오른쪽·y 위쪽, 방향은 +x 기준 반시계 (RobotPose 와 같음).
-- 팀 브로커 ACL 의  에  쓰기,  읽기가 필요하다.
+- 팀 브로커 ACL 의 `dogistics-pc` 에 `dogistics/site/blueprint` 쓰기, `dogistics/robots/+/pose` 읽기가 필요하다.
 
 ## 아직 안 된 것
 
