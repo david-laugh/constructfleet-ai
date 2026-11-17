@@ -29,16 +29,9 @@
   </section>
 
   <section class="card">
-    <h2>카메라 <select id="camSel"></select></h2>
-    <div class="camwrap">
-      <img id="cam" alt="">
-      <div id="camMsg" class="cam-msg">카메라 꺼짐</div>
-    </div>
-    <div class="row">
-      <button id="camOn" class="secondary">영상 켜기</button>
-      <button id="camOff" class="secondary">끄기</button>
-      <span class="muted small">노트북이 로봇 카메라 와이파이에 연결돼 있어야 보입니다</span>
-    </div>
+    <h2>카메라 <span class="cam-actions"><button id="camAllOn" class="secondary small-btn">모두 켜기</button><button id="camAllOff" class="secondary small-btn">모두 끄기</button></span></h2>
+    <div id="camGrid" class="cam-grid"></div>
+    <div class="muted small cam-hint">화면을 누르면 크게 보기 · 다시 누르면 4분할</div>
   </section>
 
   <section class="card controls">

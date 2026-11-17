@@ -30,7 +30,7 @@ function onMsg(m) {
     cfg = m.config;
     badge("mqttBadge", m.mqtt ? "MQTT 연결" : "MQTT 끊김", m.mqtt);
     badge("llmBadge", m.llm ? "LLM 켜짐" : "LLM 꺼짐 (규칙만)", m.llm ? true : null);
-    buildRobots(); buildCamSelect();
+    buildRobots(); buildCams();
     Object.entries(m.robots).forEach(([id, d]) => updateRobot(id, d));
     showProcess(m.process);
     $("log").innerHTML = ""; m.log.forEach(addLog);
@@ -82,18 +82,41 @@ function showProcess(p) {
 }
 
 // ---------------------------------------------------------------- 카메라
-function buildCamSelect() {
-  $("camSel").innerHTML = cfg.robots.map((r) => `<option value="${r.robot_id}">${r.name || r.robot_id}</option>`).join("");
+// ---------------------------------------------------------------- 카메라 4분할 (로봇마다 MJPEG 를 브라우저가 직접 받음)
+let camFocus = null;
+function buildCams() {
+  $("camGrid").innerHTML = "";
+  cfg.robots.forEach((r) => {
+    const t = document.createElement("div");
+    t.className = "cam-tile"; t.id = "cam-" + r.robot_id;
+    t.innerHTML = `<img alt=""><div class="cam-msg"></div><div class="cam-label"><span class="cam-dot"></span><b></b></div>
+      <button class="cam-toggle secondary small-btn">켜기</button>`;
+    t.querySelector("b").textContent = r.name || r.robot_id;
+    t.querySelector(".cam-toggle").onclick = (e) => { e.stopPropagation(); camOn(r.robot_id, !t.classList.contains("live")); };
+    t.onclick = () => { camFocus = camFocus === r.robot_id ? null : r.robot_id; layoutCams(); };
+    $("camGrid").appendChild(t);
+    camOn(r.robot_id, false);
+  });
+  layoutCams();
 }
-function camOn() {
-  const r = cfg.robots.find((x) => x.robot_id === $("camSel").value);
-  if (!r || !r.camera_url) { $("camMsg").textContent = "카메라 주소 없음 (robots.json)"; return; }
-  $("camMsg").classList.add("hidden");   // MJPEG 는 onload 가 안 올 수 있어 오류일 때만 안내
-  $("cam").onerror = () => { $("camMsg").textContent = "영상 없음 — 카메라 와이파이 연결 확인"; $("camMsg").classList.remove("hidden"); };
-  $("cam").src = r.camera_url;
+function layoutCams() {
+  $("camGrid").classList.toggle("focus", !!camFocus);
+  document.querySelectorAll(".cam-tile").forEach((t) => t.classList.toggle("big", t.id === "cam-" + camFocus));
 }
-function camOff() { $("cam").removeAttribute("src"); $("camMsg").textContent = "카메라 꺼짐"; $("camMsg").classList.remove("hidden"); }
-$("camOn").onclick = camOn; $("camOff").onclick = camOff; $("camSel").onchange = () => { if ($("cam").src) camOn(); };
+function camOn(id, on) {
+  const r = cfg.robots.find((x) => x.robot_id === id), t = $("cam-" + id);
+  if (!r || !t) return;
+  const img = t.querySelector("img"), msg = t.querySelector(".cam-msg"), btn = t.querySelector(".cam-toggle");
+  const show = (text) => { msg.textContent = text; msg.classList.remove("hidden"); };
+  t.classList.remove("live", "err");
+  if (!on) { img.removeAttribute("src"); btn.textContent = "켜기"; return show(r.camera_url ? "꺼짐" : "카메라 주소 미설정"); }
+  if (!r.camera_url) return show("카메라 주소 미설정 (robots.json)");
+  msg.classList.add("hidden"); btn.textContent = "끄기"; t.classList.add("live");
+  img.onerror = () => { t.classList.remove("live"); t.classList.add("err"); btn.textContent = "다시"; show("영상 없음 — 네트워크 확인"); };
+  img.src = r.camera_url + (r.camera_url.includes("?") ? "&" : "?") + "t=" + Date.now();  // 다시 켤 때 새 연결
+}
+$("camAllOn").onclick = () => cfg.robots.forEach((r) => camOn(r.robot_id, true));
+$("camAllOff").onclick = () => cfg.robots.forEach((r) => camOn(r.robot_id, false));
 
 // ---------------------------------------------------------------- 명령
 function request(command, source, text) {

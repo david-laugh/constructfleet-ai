@@ -77,11 +77,24 @@ h2 select { margin-left: auto; letter-spacing: 0; }
 .tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; margin-left: 4px; background: rgba(255, 255, 255, .07); color: var(--text-2); }
 .tag.estop { background: var(--bad); color: #fff; }
 
-/* ---------- 카메라 */
-.camwrap { position: relative; flex: 1; min-height: 0; background: #05070a; border-radius: 11px; overflow: hidden; border: 1px solid var(--line); }
-#cam { width: 100%; height: 100%; object-fit: contain; display: block; }
-.cam-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 14px;
+/* ---------- 카메라 4분할 */
+.cam-actions { margin-left: auto; display: flex; gap: 6px; letter-spacing: 0; }
+.small-btn { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
+.cam-grid { flex: 1; min-height: 0; display: grid; gap: 8px; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.cam-grid.focus { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.cam-grid.focus .cam-tile:not(.big) { display: none; }
+.cam-tile { position: relative; min-height: 0; background: #05070a; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); cursor: zoom-in; }
+.cam-tile.big { cursor: zoom-out; }
+.cam-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 8px;
   background: repeating-linear-gradient(135deg, transparent 0 14px, rgba(255, 255, 255, .015) 14px 28px); }
+.cam-label { position: absolute; left: 8px; top: 8px; display: flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 99px;
+  font-size: 12px; background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); }
+.cam-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--off); }
+.cam-tile.live .cam-dot { background: var(--bad); box-shadow: 0 0 0 3px rgba(240, 82, 82, .25); }
+.cam-tile.err .cam-dot { background: var(--warn); }
+.cam-toggle { position: absolute; right: 8px; top: 8px; background: rgba(0, 0, 0, .55); }
+.cam-hint { margin-top: 8px; }
 select { color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid var(--line-2); border-radius: 8px; padding: 4px 10px; }
 
 /* ---------- 버튼 */
