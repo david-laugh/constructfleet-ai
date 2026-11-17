@@ -3,73 +3,104 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>현장 관제</title>
+<title>현장 관제 시스템</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>현장 관제 <small>MechDog</small></h1>
-  <div class="badges">
-    <span id="wsBadge" class="badge">서버 연결 중</span>
-    <span id="mqttBadge" class="badge">MQTT ?</span>
-    <span id="llmBadge" class="badge">LLM ?</span>
+<div class="frame">
+<header class="top">
+  <div class="brand">
+    <div class="brand-name">DOGISTICS</div>
+    <div class="brand-sub">현장 관제 시스템 · MechDog</div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-view="map" role="tab"><span>현장 지도</span></button>
+    <button class="tab" data-view="cam" role="tab"><span>카메라</span></button>
+  </nav>
+  <div class="conn">
+    <span id="wsBadge" class="pill">서버</span>
+    <span id="mqttBadge" class="pill">MQTT</span>
+    <span id="llmBadge" class="pill">LLM</span>
   </div>
 </header>
 
-<section class="stages card">
-  <div class="stage-row" id="stages"></div>
-  <div id="stageText" class="muted">공정 상태 없음</div>
-</section>
-
-<main class="grid">
-  <section class="card">
-    <h2>로봇</h2>
+<main class="board">
+  <!-- 왼쪽 -->
+  <section class="panel robots-panel">
+    <h2>로봇 상태</h2>
     <div id="robots" class="robots"></div>
   </section>
+  <section class="panel log-panel">
+    <h2>이벤트 기록</h2>
+    <ul id="log" class="log"></ul>
+  </section>
 
-  <section class="card">
-    <h2>카메라 <select id="camSel"></select></h2>
-    <div class="camwrap">
-      <img id="cam" alt="">
-      <div id="camMsg" class="cam-msg">카메라 꺼짐</div>
+  <!-- 가운데 -->
+  <section class="center">
+    <div class="hero">
+      <div class="hero-label">현재 시각</div>
+      <div id="clock" class="digits" aria-live="off"></div>
     </div>
-    <div class="row">
-      <button id="camOn" class="secondary">영상 켜기</button>
-      <button id="camOff" class="secondary">끄기</button>
-      <span class="muted small">노트북이 로봇 카메라 와이파이에 연결돼 있어야 보입니다</span>
+    <div class="kpis">
+      <div class="kpi"><span>연결 로봇</span><b id="kOnline">0 / 0</b></div>
+      <div class="kpi"><span>평균 배터리</span><b id="kBatt">— V</b></div>
+      <div class="kpi"><span>정지 중</span><b id="kEstop">0</b></div>
+      <div class="kpi"><span>공정 단계</span><b id="kStage">—</b></div>
+    </div>
+    <div class="stages" id="stages"></div>
+    <div class="panel view">
+      <div id="mapView" class="map-view">
+        <svg id="map" viewBox="-150 -150 3300 3300" aria-label="현장 지도 3 m × 3 m"></svg>
+        <div id="mapMsg" class="overlay-msg">위치 정보 없음 — 위치 추정(Part B)이 연결되면 로봇이 표시됩니다</div>
+      </div>
+      <div id="camView" class="cam-view hidden">
+        <div class="cam-bar">
+          <select id="camSel" aria-label="카메라 로봇 선택"></select>
+          <button id="camOn" class="ghost">영상 켜기</button>
+          <button id="camOff" class="ghost">끄기</button>
+          <span class="muted">노트북이 로봇 카메라 와이파이에 연결돼 있어야 보입니다</span>
+        </div>
+        <div class="camwrap"><img id="cam" alt=""><div id="camMsg" class="overlay-msg">카메라 꺼짐</div></div>
+      </div>
+    </div>
+  </section>
+  <section class="panel chart-panel">
+    <h2>배터리 전압 추이 <small>최근 10분</small></h2>
+    <div id="legend" class="legend"></div>
+    <div class="chart-wrap">
+      <svg id="chart" aria-label="로봇별 배터리 전압 추이"></svg>
+      <div id="tip" class="tip hidden"></div>
     </div>
   </section>
 
-  <section class="card controls">
+  <!-- 오른쪽 -->
+  <section class="panel gauges">
+    <div class="gauge-box"><svg id="gOnline" viewBox="0 0 120 120"></svg><span>연결률</span></div>
+    <div class="gauge-box"><svg id="gBatt" viewBox="0 0 120 120"></svg><span>평균 배터리</span></div>
+  </section>
+  <section class="panel cmd-panel">
     <h2>명령</h2>
-    <button id="btnStop" class="stop">정지<small>Space</small></button>
+    <button id="btnStop" class="stop">비상 정지 <small>Space</small></button>
     <div class="cmds">
       <button data-cmd="start">작업 시작</button>
       <button data-cmd="approve">승인</button>
       <button data-cmd="pause">일시정지</button>
       <button data-cmd="resume">재개</button>
-      <button data-cmd="status" class="secondary">로봇 상태</button>
-      <button data-cmd="warmup" class="secondary">준비운동</button>
+      <button data-cmd="status" class="ghost">로봇 상태</button>
+      <button data-cmd="warmup" class="ghost">준비운동</button>
     </div>
-
-    <h2>음성</h2>
-    <button id="mic" class="mic">🎤 누르고 말하기<small>V 키를 누르고 있어도 됨</small></button>
-    <div id="heard" class="heard muted">—</div>
+  </section>
+  <section class="panel voice-panel">
+    <h2>음성 명령</h2>
+    <button id="mic" class="mic"><span class="mic-dot"></span>누르고 말하기 <small>V 키</small></button>
+    <div id="heard" class="heard">—</div>
     <div id="confirm" class="confirm hidden">
       <div id="confirmText"></div>
-      <div class="row">
-        <button id="yes">실행</button>
-        <button id="no" class="secondary">취소</button>
-      </div>
+      <div class="row"><button id="yes">실행 <small>Enter</small></button><button id="no" class="ghost">취소 <small>Esc</small></button></div>
     </div>
   </section>
-
-  <section class="card logcard">
-    <h2>기록</h2>
-    <ul id="log" class="log"></ul>
-  </section>
 </main>
-
+</div>
 <script src="/static/app.js"></script>
 </body>
 </html>

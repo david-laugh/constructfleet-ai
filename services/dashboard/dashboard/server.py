@@ -48,6 +48,7 @@ class Dashboard:
         self.robots: dict[str, dict] = {rid: {"telemetry": None, "status": None, "last_seen": None,
                                               "last_result": None} for rid in self.robot_ids}
         self.process: dict | None = None
+        self.poses: dict[str, dict] = {}
         self.clients: set[web.WebSocketResponse] = set()
         self.history: list[dict] = []
         self.mqtt_ok = False
@@ -71,7 +72,8 @@ class Dashboard:
         ok = not rc.is_failure
         if ok:
             c.subscribe([(f"{ROBOT_PREFIX}/+/telemetry", 0), (f"{ROBOT_PREFIX}/+/status", 0),
-                         (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1)])
+                         (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1),
+                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0)])
         self._call(self._set_mqtt, ok, str(rc))
 
     def _on_disconnect(self, _c, _ud, _flags, rc, _props=None):
@@ -100,6 +102,10 @@ class Dashboard:
             self.broadcast({"type": "process", "data": data})
             return
         parts = topic.split("/")
+        if parts[-1] == "pose" and len(parts) >= 4 and parts[-2] in self.robots:   # RobotPose (Part B), v1 토픽 포함
+            self.poses[parts[-2]] = data
+            self.broadcast({"type": "pose", "robot_id": parts[-2], "data": data})
+            return
         if len(parts) != 4 or parts[2] not in self.robots:
             return
         rid, kind = parts[2], parts[3]
@@ -208,7 +214,7 @@ class Dashboard:
         return {"type": "hello", "config": {k: v for k, v in self.cfg.items()},
                 "llm": bool(self.llm and self.llm.available), "mqtt": self.mqtt_ok,
                 "robots": {rid: self._robot_view(rid) for rid in self.robot_ids},
-                "process": self.process, "log": self.history[-50:]}
+                "process": self.process, "poses": self.poses, "log": self.history[-50:]}
 
     async def ws_handler(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=15)
