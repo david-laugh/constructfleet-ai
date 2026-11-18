@@ -1,6 +1,9 @@
 {
   "robots": [
-    {"robot_id": "mechdog-01", "name": "1호기", "camera_url": "http://192.168.5.1:81/stream"}
+    {"robot_id": "mechdog-01", "name": "1호기", "camera_url": "http://192.168.5.1:81/stream"},
+    {"robot_id": "mechdog-02", "name": "2호기", "camera_url": ""},
+    {"robot_id": "mechdog-03", "name": "3호기", "camera_url": ""},
+    {"robot_id": "mechdog-04", "name": "4호기", "camera_url": ""}
   ],
   "battery_v": {"ok": 7.4, "low": 7.0},
   "stale_s": 10,

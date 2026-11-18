@@ -23,7 +23,9 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 from aiohttp import WSMsgType, web
 
-from dashboard.voice import LABELS, LlmInterpreter, interpret
+from dashboard.fall import FALL_DEG, RECOVER_DEG, FallWatch
+from dashboard.maps import MapStore, to_message, validate
+from dashboard.voice import LABELS, interpret, make_llm
 
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
@@ -32,6 +34,8 @@ DEFAULT_ROBOTS = HERE.parent / "robots.json"
 ROBOT_PREFIX = "dogistics/robots"
 T_PROCESS = "dogistics/process/state"
 T_ORDER = "dogistics/site/order"          # Part D MQTT 초안 기준 (계약 확정 시 맞춤)
+T_BLUEPRINT = "dogistics/site/blueprint"  # 도면(기준 지도). retained — 늦게 붙은 프로그램도 최신 도면을 받음
+DATA = HERE.parent / "data"                 # 지도 저장 위치 (git 에 올리지 않음)
 
 log = logging.getLogger("dashboard")
 
@@ -46,14 +50,20 @@ class Dashboard:
         self.args = args
         self.robot_ids = [r["robot_id"] for r in cfg["robots"]]
         self.robots: dict[str, dict] = {rid: {"telemetry": None, "status": None, "last_seen": None,
-                                              "last_result": None} for rid in self.robot_ids}
+                                              "last_result": None, "fallen": False, "tilt_deg": None}
+                                        for rid in self.robot_ids}
+        fall_deg = float(cfg.get("fall_deg", FALL_DEG))   # robots.json 에서 바꿀 수 있음
+        self.falls = {rid: FallWatch(fall_deg, min(RECOVER_DEG, fall_deg - 10)) for rid in self.robot_ids}
         self.process: dict | None = None
+        self.poses: dict[str, dict] = {}
+        self.maps = MapStore(DATA / "maps")
         self.clients: set[web.WebSocketResponse] = set()
         self.history: list[dict] = []
         self.mqtt_ok = False
         self.loop: asyncio.AbstractEventLoop | None = None
         self.seq = itertools.count(1)
-        self.llm = None if args.no_llm else LlmInterpreter()
+        self.acks: dict[str, tuple[str, float]] = {}   # command_id → (음성 측정 uid, 보낸 시각) — 지연 측정용
+        self.llm = None if args.no_llm else make_llm(args.llm)
         self.mqtt = self._make_mqtt()
 
     # ------------------------------------------------------------ MQTT (paho 스레드 → asyncio)
@@ -71,7 +81,8 @@ class Dashboard:
         ok = not rc.is_failure
         if ok:
             c.subscribe([(f"{ROBOT_PREFIX}/+/telemetry", 0), (f"{ROBOT_PREFIX}/+/status", 0),
-                         (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1)])
+                         (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1),
+                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0)])
         self._call(self._set_mqtt, ok, str(rc))
 
     def _on_disconnect(self, _c, _ud, _flags, rc, _props=None):
@@ -100,6 +111,10 @@ class Dashboard:
             self.broadcast({"type": "process", "data": data})
             return
         parts = topic.split("/")
+        if parts[-1] == "pose" and len(parts) >= 4 and parts[-2] in self.robots:   # RobotPose (Part B), v1 토픽 포함
+            self.poses[parts[-2]] = data
+            self.broadcast({"type": "pose", "robot_id": parts[-2], "data": data})
+            return
         if len(parts) != 4 or parts[2] not in self.robots:
             return
         rid, kind = parts[2], parts[3]
@@ -107,13 +122,25 @@ class Dashboard:
         if kind == "telemetry":
             r["telemetry"] = data
             r["last_seen"] = time.time()
+            fw = self.falls[rid]
+            change = fw.update(data)
+            r["fallen"], r["tilt_deg"] = fw.fallen, None if fw.tilt is None else round(fw.tilt)
+            if change == "fell":
+                self.note("alarm", f"⚠ {self.name(rid)} 넘어짐 — 기울기 {r['tilt_deg']}°. 주변 확인 후 로봇을 세워 주세요")
+            elif change == "recovered":
+                self.note("info", f"{self.name(rid)} 다시 섰음 (기울기 {r['tilt_deg']}°)")
         elif kind == "status":
             r["status"] = data
             if data.get("connection") == "online":
                 r["last_seen"] = time.time()
         elif kind == "command_result":
             r["last_result"] = data
-            if str(data.get("command_id", "")).startswith("dash-"):
+            cid = str(data.get("command_id", ""))
+            if cid in self.acks:   # 음성 명령 → 로봇 응답 시간 (지연 측정)
+                uid, t0 = self.acks.pop(cid)
+                self.broadcast({"type": "ack", "uid": uid, "robot_id": rid, "status": data.get("status"),
+                                "ms": round((time.perf_counter() - t0) * 1000)})
+            if cid.startswith("dash-"):
                 self.note("info", f"{rid} 응답: {data.get('status')} {data.get('reason') or ''}".strip())
         self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
 
@@ -123,13 +150,13 @@ class Dashboard:
         return {**r, "age_s": age}
 
     # ------------------------------------------------------------ 보내기
-    def publish(self, topic: str, payload: dict, qos: int = 1) -> bool:
+    def publish(self, topic: str, payload: dict, qos: int = 1, retain: bool = False) -> bool:
         if not self.mqtt_ok:
             return False
-        info = self.mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos, retain=False)
+        info = self.mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos, retain=retain)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
 
-    def robot_command(self, rid: str, action: str) -> bool:
+    def robot_command(self, rid: str, action: str, uid: str | None = None) -> bool:
         r = self.robots[rid]
         tel, st = r["telemetry"] or {}, r["status"] or {}
         msg = {"command_id": f"dash-{int(time.time() * 1000)}-{next(self.seq)}", "action": action,
@@ -140,27 +167,62 @@ class Dashboard:
                 return False
             msg["session_id"] = st["session_id"]
             msg["boot_id"] = tel.get("boot_id") or st.get("boot_id")
+        if uid:
+            self.acks[msg["command_id"]] = (uid, time.perf_counter())
+            if len(self.acks) > 200:
+                self.acks.pop(next(iter(self.acks)))
         return self.publish(f"{ROBOT_PREFIX}/{rid}/command", msg)
 
-    def site_order(self, order: str, source: str, text: str | None) -> bool:
-        return self.publish(T_ORDER, {"schema_version": "site-order.v1", "message_id": f"so-{next(self.seq)}",
-                                      "timestamp": now_iso(), "order": order, "source": source, "text": text})
+    def site_order(self, order: str, source: str, text: str | None, robots: list[str] | None = None) -> bool:
+        msg = {"schema_version": "site-order.v1", "message_id": f"so-{next(self.seq)}",
+               "timestamp": now_iso(), "order": order, "source": source, "text": text}
+        if robots:   # 일부 로봇만 (없으면 현장 전체)
+            msg["robot_ids"] = robots
+        return self.publish(T_ORDER, msg)
 
-    def execute(self, command: str, source: str, text: str | None = None) -> None:
+    def name(self, rid: str) -> str:
+        return next((r.get("name") or rid for r in self.cfg["robots"] if r["robot_id"] == rid), rid)
+
+    def execute(self, command: str, source: str, text: str | None = None, uid: str | None = None,
+                robots: list[str] | None = None) -> None:
         label = LABELS.get(command, command)
         who = "음성" if source == "voice" else "버튼"
-        if command == "stop":
-            sent = [rid for rid in self.robot_ids if self.robot_command(rid, "EMERGENCY_STOP")]
+        robots = [r for r in (robots or []) if r in self.robots]
+        if robots and command in ("stop", "pause"):
+            # 로봇별 일시정지: 그 로봇만 정지 상태로 잡아 둔다 (재개할 때까지 공정 엔진이 다시 움직이지 못함)
+            names = "·".join(self.name(r) for r in robots)
+            sent = [rid for rid in robots if self.robot_command(rid, "EMERGENCY_STOP", uid)]
+            self.site_order("pause", source, text, robots)
+            if sent:
+                self.note("alarm", f"[{who}] {names} 일시정지 → EMERGENCY_STOP 전송 ({self.reach(sent, robots)}) (나머지 로봇은 계속)")
+                if not any(self.is_online(r) for r in sent):
+                    self.note("alarm", f"[{who}] {names} 연결 안 됨 — 명령이 로봇에 닿지 않습니다. 로봇 전원 스위치로 멈추세요")
+            else:
+                self.note("alarm", f"[{who}] {names} 정지 전송 실패 — MQTT 연결 확인! 로봇 전원 스위치로 멈추세요")
+        elif robots and command == "resume":
+            names = "·".join(self.name(r) for r in robots)
+            cleared = [rid for rid in robots if self.robot_command(rid, "CLEAR_ESTOP", uid)]
+            ok = self.site_order("resume", source, text, robots)
+            self.note("info" if ok else "warn",
+                      f"[{who}] {names} 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(robots)}대"
+                      + ("" if all(self.is_online(r) for r in robots) else
+                         f" · 연결 안 됨: {'·'.join(self.name(r) for r in robots if not self.is_online(r))}"))
+        elif robots and command == "status":
+            self.note("info", f"[{who}] 로봇 상태: " + self.status_summary(robots))
+        elif command == "stop":
+            sent = [rid for rid in self.robot_ids if self.robot_command(rid, "EMERGENCY_STOP", uid)]
             self.site_order("pause", source, text)
             if sent:
-                self.note("alarm", f"[{who}] 정지 → EMERGENCY_STOP {len(sent)}/{len(self.robot_ids)}대")
+                self.note("alarm", f"[{who}] 정지 → EMERGENCY_STOP 전송 ({self.reach(sent, self.robot_ids)})")
             else:
                 self.note("alarm", f"[{who}] 정지 전송 실패 — MQTT 연결 확인! 로봇 전원 스위치로 멈추세요")
         elif command == "resume":
-            cleared = [rid for rid in self.robot_ids if self.robot_command(rid, "CLEAR_ESTOP")]
+            cleared = [rid for rid in self.robot_ids if self.robot_command(rid, "CLEAR_ESTOP", uid)]
             ok = self.site_order("resume", source, text)
             self.note("info" if ok else "warn",
-                      f"[{who}] 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(self.robot_ids)}대")
+                      f"[{who}] 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(self.robot_ids)}대"
+                      + ("" if all(self.is_online(r) for r in self.robot_ids) else
+                         f" · 연결 안 됨: {'·'.join(self.name(r) for r in self.robot_ids if not self.is_online(r))}"))
         elif command in ("start", "approve", "pause"):
             ok = self.site_order(command, source, text)
             self.note("info" if ok else "warn", f"[{who}] {label} → {'전송' if ok else '전송 실패 (MQTT 끊김)'}")
@@ -175,12 +237,27 @@ class Dashboard:
         else:
             self.note("warn", f"알 수 없는 명령: {command}")
 
-    def status_summary(self) -> str:
+    def is_online(self, rid: str) -> bool:
+        """로봇이 지금 브로커에 붙어 있나: status 가 online 이고 10초 안에 소식이 있었다."""
+        r = self.robots[rid]
+        return ((r["status"] or {}).get("connection") == "online" and r["last_seen"] is not None
+                and time.time() - r["last_seen"] < 10)
+
+    def reach(self, sent: list[str], robots: list[str]) -> str:
+        """전송 결과 문구. 브로커로 보낸 것과 로봇이 실제로 받을 수 있는 것(연결됨)을 나눠 적는다."""
+        live = [r for r in sent if self.is_online(r)]
+        txt = f"{len(live)}/{len(robots)}대 연결됨"
+        off = [self.name(r) for r in robots if not self.is_online(r)]
+        if off:
+            txt += f" · 연결 안 됨: {'·'.join(off)}"
+        return txt
+
+    def status_summary(self, only: list[str] | None = None) -> str:
         parts = []
-        for rid in self.robot_ids:
+        for rid in only or self.robot_ids:
             v = self._robot_view(rid)
             tel = v["telemetry"] or {}
-            online = (v["status"] or {}).get("connection") == "online" and v["age_s"] is not None and v["age_s"] < 10
+            online = self.is_online(rid)
             mv = tel.get("battery_mv")
             bat = f"{mv / 1000:.2f} V" if isinstance(mv, (int, float)) else "배터리 ?"
             est = " 정지중" if tel.get("estop") else ""
@@ -208,7 +285,7 @@ class Dashboard:
         return {"type": "hello", "config": {k: v for k, v in self.cfg.items()},
                 "llm": bool(self.llm and self.llm.available), "mqtt": self.mqtt_ok,
                 "robots": {rid: self._robot_view(rid) for rid in self.robot_ids},
-                "process": self.process, "log": self.history[-50:]}
+                "process": self.process, "poses": self.poses, "map": self.active_map(), "log": self.history[-50:]}
 
     async def ws_handler(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=15)
@@ -229,15 +306,32 @@ class Dashboard:
     async def on_client(self, ws, req: dict):
         kind = req.get("type")
         if kind == "command":
-            self.execute(str(req.get("command")), req.get("source", "button"), req.get("text"))
+            rb = req.get("robots")
+            self.execute(str(req.get("command")), req.get("source", "button"), req.get("text"), req.get("uid"),
+                         [str(x) for x in rb] if isinstance(rb, list) else None)
+        elif kind == "latency":
+            self.record_latency(req)
         elif kind == "voice":
             text = str(req.get("text", ""))[:200]
-            it = await interpret(text, self.llm)
+            uid = str(req.get("uid") or "")[:40] or None
+            t0 = time.perf_counter()
+            it = await interpret(text, self.llm, {rid: self.name(rid) for rid in self.robot_ids})
+            ms = round((time.perf_counter() - t0) * 1000, 1)
             self.note("voice", f"음성 \"{text}\" → {it.to_dict()['label'] or '명령 아님'} ({it.via}"
                                f"{', ' + it.note if it.note else ''})")
-            await ws.send_str(json.dumps({"type": "interpretation", **it.to_dict()}, ensure_ascii=False))
+            await ws.send_str(json.dumps({"type": "interpretation", **it.to_dict(), "uid": uid, "ms": ms}, ensure_ascii=False))
             if it.command and it.immediate:
-                self.execute(it.command, "voice", text)
+                self.execute(it.command, "voice", text, uid, it.robots)
+
+    def record_latency(self, req: dict) -> None:
+        """브라우저가 잰 음성 지연 한 건을 data/latency.jsonl 에 한 줄로 남긴다 (tools/latency_report.py 로 요약)."""
+        row = {"t": now_iso(), **{k: req.get(k) for k in ("uid", "text", "command", "via", "label", "segments", "total_ms", "ref")}}
+        try:
+            DATA.mkdir(parents=True, exist_ok=True)
+            with open(DATA / "latency.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError as e:
+            log.warning("latency 기록 실패: %s", e)
 
     async def tick(self):
         """1 s 마다 '마지막 응답 몇 초 전' 갱신 (끊김 표시용)."""
@@ -245,6 +339,81 @@ class Dashboard:
             await asyncio.sleep(1.0)
             for rid in self.robot_ids:
                 self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
+
+    # ------------------------------------------------------------ 지도 관리 (여러 지도 + 버전)
+    def active_map(self) -> dict | None:
+        act = self.maps.active()
+        if not act:
+            return None
+        try:
+            got = self.maps.get(act["map_id"], act["v"])
+            return {"map_id": got["map_id"], "v": got["v"], "doc": got["doc"]}
+        except KeyError:
+            return None
+
+    async def api_maps(self, _r: web.Request) -> web.Response:
+        return web.json_response({"maps": self.maps.list(), "active": self.maps.active()})
+
+    async def api_map_create(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            got = self.maps.create(str(b.get("name") or "새 지도"), float(b.get("width_m", 3)), float(b.get("height_m", 2)))
+        except (ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        self.note("info", f"지도 만듦: {got['meta']['name']}")
+        return web.json_response({"ok": True, **got})
+
+    async def api_map_get(self, r: web.Request) -> web.Response:
+        try:
+            v = int(r.query["v"]) if "v" in r.query else None
+            got = self.maps.get(r.match_info["map_id"], v)
+        except (KeyError, ValueError):
+            raise web.HTTPNotFound()
+        return web.json_response({"ok": True, **got, "check": validate(got["doc"])})
+
+    async def api_map_save(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            got = self.maps.save(r.match_info["map_id"], b["doc"], b.get("image"), b.get("note", ""))
+        except KeyError:
+            raise web.HTTPNotFound()
+        except (ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        self.note("info", f"지도 저장: {got['doc']['name']} v{got['v']} ({len(got['doc']['items'])}개 항목)")
+        return web.json_response({"ok": True, **got})
+
+    async def api_map_rename(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            self.maps.rename(r.match_info["map_id"], str(b.get("name", "")))
+        except KeyError:
+            raise web.HTTPNotFound()
+        return web.json_response({"ok": True})
+
+    async def api_map_apply(self, r: web.Request) -> web.Response:
+        b = await r.json()
+        try:
+            got = self.maps.apply(r.match_info["map_id"], int(b["v"]))
+        except (KeyError, ValueError, TypeError):
+            raise web.HTTPNotFound()
+        if not got["check"]["ok"]:
+            self.note("warn", f"현재 지도 적용 거절 — {got['doc']['name']} v{got['v']}: " + "; ".join(got["check"]["errors"]))
+            return web.json_response({"ok": False, "check": got["check"]})
+        sent = self.publish(T_BLUEPRINT, to_message(got["map_id"], got["v"], got["doc"]), qos=1, retain=True)
+        self.note("info" if sent else "warn",
+                  f"현재 지도 적용: {got['doc']['name']} v{got['v']} — 팀 전송 {'완료' if sent else '실패 (MQTT 끊김, 다시 적용하세요)'}")
+        self.broadcast({"type": "map", "map": self.active_map()})
+        return web.json_response({"ok": True, "published": sent, "check": got["check"]})
+
+    async def api_map_bg(self, r: web.Request) -> web.StreamResponse:
+        try:
+            p = self.maps.background(r.match_info["map_id"], r.match_info["name"])
+        except KeyError:
+            raise web.HTTPNotFound()
+        return web.FileResponse(p)
+
+    async def api_active(self, _r: web.Request) -> web.Response:
+        return web.json_response({"map": self.active_map()})
 
     # ------------------------------------------------------------ 시작
     async def on_startup(self, _app):
@@ -264,11 +433,19 @@ class Dashboard:
 def make_app(args) -> web.Application:
     cfg = json.loads(Path(args.robots).read_text(encoding="utf-8"))
     dash = Dashboard(cfg, args)
-    app = web.Application()
+    app = web.Application(client_max_size=20 * 1024 * 1024)  # 도면 PNG 업로드
     app["dash"] = dash
     app.router.add_get("/ws", dash.ws_handler)
     app.router.add_get("/", lambda _r: web.FileResponse(STATIC / "index.html"))
     app.router.add_static("/static", STATIC)
+    app.router.add_get("/api/maps", dash.api_maps)
+    app.router.add_post("/api/maps", dash.api_map_create)
+    app.router.add_get("/api/maps/{map_id}", dash.api_map_get)
+    app.router.add_post("/api/maps/{map_id}/versions", dash.api_map_save)
+    app.router.add_post("/api/maps/{map_id}/rename", dash.api_map_rename)
+    app.router.add_post("/api/maps/{map_id}/apply", dash.api_map_apply)
+    app.router.add_get("/api/maps/{map_id}/bg/{name}", dash.api_map_bg)
+    app.router.add_get("/api/active", dash.api_active)
     app.on_startup.append(dash.on_startup)
     app.on_cleanup.append(dash.on_cleanup)
     return app
@@ -283,11 +460,16 @@ def main():
                     help="브로커 비밀번호를 담은 환경변수 이름 (비밀번호를 명령줄에 쓰지 않기 위함)")
     ap.add_argument("--robots", default=str(DEFAULT_ROBOTS), help="로봇 목록 JSON")
     ap.add_argument("--web-port", type=int, default=8095)
+    ap.add_argument("--web-host", default="127.0.0.1",
+                    help="화면을 열 주소. 같은 와이파이의 팀원도 보게 하려면 0.0.0.0 (로그인 없음, 시연장 와이파이에서만)")
     ap.add_argument("--no-llm", action="store_true", help="LLM 해석 끄기 (규칙만)")
+    ap.add_argument("--llm", choices=["gemini", "claude"], default=None,
+                    help="LLM 종류 (기본: Gemini 키가 있으면 gemini, 아니면 claude)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    web.run_app(make_app(args), host="127.0.0.1", port=args.web_port, print=lambda *_: print(
-        f"대시보드: http://localhost:{args.web_port}/  (Chrome 으로 여세요)"))
+    web.run_app(make_app(args), host=args.web_host, port=args.web_port, print=lambda *_: print(
+        f"대시보드: http://localhost:{args.web_port}/  (Chrome 으로 여세요)"
+        + (f"  · 같은 와이파이: http://<이 노트북 IP>:{args.web_port}/" if args.web_host != "127.0.0.1" else "")))
 
 
 if __name__ == "__main__":

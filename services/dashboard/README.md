@@ -1,7 +1,7 @@
 # dashboard — 현장 관제 대시보드 + 음성 명령
 
 > 상태: **1차 구현 (2026-11-17).** 로봇 상태·배터리 경고·카메라·명령 버튼·음성 명령(규칙 + LLM).
-> 가짜 로봇 4대로 시험 완료, **실제 로봇 미시험.** 계획: `docs/reports/member-01/2026-11-16-part-a-dashboard-voice-plan.md`
+> 가짜 로봇 4대 + 실제 mechdog-01 (정지·재개) 시험 완료. 계획: `docs/reports/member-01/2026-11-16-part-a-dashboard-voice-plan.md`
 
 | 항목 | 내용 |
 |---|---|
@@ -44,6 +44,18 @@
 - 음성: 마이크 버튼을 누르고 있는 동안 듣는다 (V 키를 누르고 있어도 됨). 손을 떼면 해석한다. "정지"는 손을 떼기 전에 바로 보낸다.
 - 해석 순서: 규칙(`dashboard/voice.py` RULES) → 안 맞으면 LLM → 6개 명령 중 하나가 아니면 **아무것도 안 보냄**.
 - "잠깐 멈춰"처럼 '멈'이 들어가면 안전하게 정지로 본다.
+- **로봇별 명령**: "2호기 멈춰", "이호기 일시정지", "1호기랑 3호기 멈춰" → 말한 로봇만 `EMERGENCY_STOP` (나머지는 계속),
+  `site/order pause` 에 `robot_ids` 를 붙여 보낸다. "2호기 재개" → 그 로봇만 `CLEAR_ESTOP` (확인 후). "3호기 상태" → 그 로봇만 요약.
+  로봇 이름을 **먼저** 말한다 ("멈춰"가 먼저 들리면 말하는 도중 전체 정지로 바로 보낸다). 로봇 이름이 없으면 전체.
+- 로봇 이름은 "1호기" = "1번" = "일번" = "1번 로봇" = "로봇 1번" 모두 같다. 음성 인식이 자주 잘못 적는 "1억이"·"1역이"·"1호이" 도
+  1호기로 받는다. 횟수·때를 뜻하는 "두 번", "한번", "이번에", "1번째" 는 로봇 번호로 보지 않는다 (→ 전체).
+- 끊긴 로봇에 보낸 명령은 기록에 "연결 안 됨: N호기" 로 따로 적는다 (보낸 대수가 아니라 **연결된** 대수를 센다).
+
+## 넘어짐 경고
+텔레메트리 `roll_deg`·`pitch_deg` 중 하나가 **45° 이상으로 연속 2번**(약 1초) 들어오면 화면 위에 노란 ⚠ **WARNING** 표지판이 뜨고,
+로봇 카드에 "⚠ 넘어짐" 표시, 기록에 경보가 남는다. 30° 아래로 2번 들어오면 "다시 섰음" 으로 풀린다.
+'확인' 을 누르면 지금 넘어진 로봇의 표지판만 숨긴다 (다른 로봇이 넘어지면 다시 뜬다). 기준 각도는 `robots.json` 의 `"fall_deg"` 로 바꾼다.
+자동으로 정지 명령을 보내지는 않는다 (경고만).
 
 ## 설정 `robots.json`
 
@@ -77,6 +89,13 @@ python -m dashboard.server --host <PC LAN IP> --user <pc 사용자>
 ```
 브로커·로봇 브리지 실행과 비밀번호는 `infra/mqtt/README.md`, `services/localization` (`mqtt-secrets`) 을 따른다. 비밀번호는 명령줄이 아니라 환경변수로 넘긴다.
 
+**시연장에서 팀원도 보기 (같은 와이파이)**: `--web-host 0.0.0.0` 을 붙여 실행하고 팀원은 `http://<노트북 IP>:8095/` 로 연다.
+Windows 방화벽에서 8095 포트(개인/사설 네트워크) 허용이 한 번 필요하다. 로그인이 없어 접속한 누구나 정지·재개를 누를 수 있으므로
+시연장 와이파이에서만 쓴다. 음성 인식(마이크)은 `localhost` 로 연 노트북 Chrome 에서만 된다 (브라우저 보안 규칙).
+
+**공유용 데모 (인터넷 주소)**: 로봇 없이 화면만 보여 줄 때는 claude.ai 아티팩트로 올린 데모를 쓴다. 같은 화면 코드에 가짜 로봇 4대·예시 지도를
+브라우저 안에서 돌린다 (실제 로봇·카메라·팀 프로그램과 연결 안 됨, 지도는 새로고침하면 처음으로 돌아감).
+
 **LLM 켜기**: `ANTHROPIC_API_KEY` 환경변수를 설정하고 실행. 모델 기본값 `claude-opus-5-5` (effort low),
 `DASHBOARD_LLM_MODEL` 로 바꿀 수 있다. 거절 시 서버 측 대체 모델(`fallbacks: "default"`)을 쓴다. 키가 없으면 규칙만 쓴다.
 
@@ -86,9 +105,71 @@ python -m dashboard.server --host <PC LAN IP> --user <pc 사용자>
 python -m pytest -q tests
 ```
 
+**실제 로봇 (2026-11-17, mechdog-01):** 팀 브리지 0.4.0 으로 MQTT 연결, 대시보드에 배터리 8.02 V·초음파·연결 상태 표시,
+정지 버튼 → 로봇 `estop` 표시, 재개 → 해제 확인. 로봇은 서 있는 상태에서만 시험 (걷는 중 정지는 미시험).
+
+Docker 없이 Windows 에서 연결한 방법:
+- 브로커: 설치된 `mosquitto.exe` + `infra/mqtt/acl.robot-lan` 에 아래 "팀원 연결" 토픽을 더한 ACL. mosquitto 가 한글 경로를
+  못 읽어서 passwd·acl·conf 를 영문 경로(예: `C:\Users\<사용자>\.dogistics-broker\`)에 둔다. 비밀번호 해시는 `mosquitto_passwd.exe -U`.
+- 로봇: `pip install mpy-cross==1.21.0` 후 `python -m localization.robot mqtt-setup --port COM5 --host <PC IP>`.
+  `install-boot` 는 팀장님 로봇의 공장 파일 해시만 받으므로, 다른 로봇은 그 로봇의 공장 main.py 백업을 `factory_main.py` 로,
+  `dg_main.py` 를 `main.py` 로 직접 써 넣었다.
+- 와이파이 정보 `services/localization/data/secrets/wifi.json` 은 git 에 올리지 않는다 (개인 와이파이).
+
+## 팀원 연결 (공정 엔진·경로·인식 프로그램이 붙는 곳)
+
+대시보드는 아래 메시지만 맞으면 다른 프로그램 내용과 관계없이 표시·전달한다. 코드 수정 없이 붙는다.
+
+| 누가 | 보내거나 받는 것 | 대시보드에서 |
+|---|---|---|
+| 공정 엔진 (Part D) | `dogistics/process/state` 보냄 (`state_id` 가 `P2-03` 처럼 `P0`–`P6` 로 시작) | 상단 단계 막대 |
+| 공정 엔진 (Part D) | `dogistics/site/order` 받음 (`order`: start / approve / pause / resume, `source`: button / voice, `text`) | 버튼·음성 지시 |
+| 로봇 브리지 | `dogistics/robots/<id>/telemetry`, `status`, `command_result` | 로봇 카드 |
+| 경로·인식 (Part B, C) | 아직 표시 안 함 — 위치·검출 표시가 필요하면 토픽을 알려 주세요 | — |
+
+브로커 ACL 의 `dogistics-pc` 사용자에 `dogistics/process/state`, `dogistics/site/#` 읽기·쓰기를 추가해야 한다
+(팀 `acl.robot-lan` 에는 아직 없음).
+
+## 지도 편집 · 지도 관리 · 디지털 트윈
+
+- **지도 편집** (머리의 [관제 | 지도 편집]): 작업구역·자재·장애물·목표 시공 구역(사각형·다각형·원), 벽·경계선(선), 버켓(위치·입구 방향·폭),
+  로봇 출발 위치(로봇별·방향)를 직접 그린다. 5 cm 맞춤, 꼭짓점 끌기, 화살표 이동, R 회전, Delete, Ctrl+Z/Y, Ctrl+S.
+  PNG 는 선택 사항인 배경으로만 쓴다.
+- **지도 관리**: 지도를 여러 개 두고, 저장할 때마다 버전(v1, v2 …)이 남는다. 예전 버전을 열어 볼 수 있다.
+  **현재 지도로 적용**하면 검사(지도 밖·구역 겹침·장애물 안 출발/자재·로봇 중복)를 통과한 버전만
+  `dogistics/site/blueprint` (retained, `site-blueprint.v1`) 로 공정 엔진·경로 프로그램에 보낸다.
+  저장 위치 `services/dashboard/data/maps/` (git 제외). 코드: `dashboard/maps.py`.
+- **현장 트윈** (관제 화면 가운데 [현장 트윈 | 카메라]): 현재 지도 위에 로봇 위치·방향·배터리·정지를 실시간으로 그린다.
+  위치는 `dogistics/robots/<id>/pose` 또는 `dogistics/v1/robots/<id>/pose` (RobotPose). 위치가 없으면 출발 위치에 점선으로 표시.
+- 좌표: m, 원점은 지도 왼쪽 아래, x 오른쪽·y 위쪽, 방향은 +x 기준 반시계 (RobotPose 와 같음).
+- 팀 브로커 ACL 의 `dogistics-pc` 에 `dogistics/site/blueprint` 쓰기, `dogistics/robots/+/pose` 읽기가 필요하다.
+
+## 음성 지연 측정
+
+마이크로 말할 때마다 음성 칸 아래에 지연 시간이 나오고 `data/latency.jsonl` 에 한 줄씩 남는다 (git 제외).
+
+| 구간 | 뜻 |
+|---|---|
+| 총 | 말을 끝낸 순간(브라우저 `speechend`, 없으면 손 뗀 순간)부터 결과까지. 사람이 '실행'을 누르는 시간은 뺀다 |
+| 확정 | 말 끝 → STT 최종 문장 (Chrome 음성 인식, 인터넷 왕복 포함) |
+| 해석 | 문장을 서버에 보내고 명령을 받기까지 (규칙 약 1 ms, LLM 은 수백 ms 이상) |
+| 로봇 응답 | 정지·재개를 보내고 첫 로봇의 `command_result` 까지 |
+| 마이크 열림 · 첫 글자 | 누름 → 마이크 켜짐, 말 시작 → 첫 중간 글자 |
+
+"정지"처럼 말하는 도중 바로 보낸 경우는 **말 시작부터** 잰다. 요약: `python tools/latency_report.py` (명령별 중앙값·p90·최대).
+시험 방법 예: 명령마다 10회씩, 조용한 곳 / 로봇 소음 곳을 나눠 말하고 요약표를 보고서에 붙인다.
+
 ## 아직 안 된 것
 
-- 실제 mechdog-01 연결 시험 (정지 버튼 → 로봇 정지 시간 측정)
+- 걷는 중 정지 시험, 정지 버튼 → 로봇 정지 시간 측정
 - 준비운동 (브리지 `run_preset_action` 협의)
 - LLM 실제 호출 시험, 음성 인식률 측정
 - 4대 동시 카메라, 도면 편집기, LED·행동 의사소통
+
+## LLM (Gemini 또는 Claude)
+규칙에 없는 말만 LLM 으로 6개 명령 중 하나로 분류한다 (정지는 항상 규칙). 종류는 `--llm gemini|claude`,
+비우면 **Gemini 키가 있으면 Gemini**, 아니면 Claude.
+
+- Gemini 키: 환경변수 `GEMINI_API_KEY`, 또는 `data/secrets/gemini.json` 에 `{"api_key": "..."}` (git 에 안 올라감)
+- 모델: `DASHBOARD_LLM_MODEL` (Gemini 기본 `gemini-3.5-flash-lite` (실측 0.8~1.7 s, flash 계열은 기한 초과가 잦았음), 생각 LOW·온도 0·JSON 스키마 출력)
+- 켜려면 `--no-llm` 을 빼고 실행. 화면 배지에 "LLM 켜짐 (모델)" 이 보이면 된다.

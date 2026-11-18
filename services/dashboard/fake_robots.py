@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import time
 
@@ -102,6 +103,12 @@ def main():
                     "state": "idle", "action": None, "ready": 1, "estop": s["estop"], "estop_reason": s["reason"],
                     "near_lock": 0, "link_ok": 1, "sonar_cm": round(40 + 10 * random.random(), 1),
                     "yaw_deg": 0.0, "battery_mv": int(s["bat"] * 1000), "rssi": -55 - random.randrange(10)}))
+            for i, rid in enumerate(ids):   # 가짜 위치: 3 m × 2 m 현장 안에서 타원을 그리며 이동 (RobotPose v1 필드)
+                ang = (now - t0) * 0.15 + i * math.pi / 2
+                c.publish(f"{PREFIX}/{rid}/pose", json.dumps({
+                    "schema_version": "robot-pose.v1", "robot_id": rid, "map_id": "fake", "timestamp": None,
+                    "x_m": round(1.5 + 0.9 * math.cos(ang), 3), "y_m": round(1.0 + 0.6 * math.sin(ang), 3),
+                    "heading_rad": round(ang + math.pi / 2, 3), "uncertainty": {}, "tracking_status": "fake"}))
             if a.process and int((now - t0) // 10) != stage:
                 stage = int((now - t0) // 10)
                 sid = STAGES[stage % len(STAGES)]
