@@ -1454,7 +1454,8 @@ def cmd_bladecmp(args):
 
 
 BALL_D = 0.06       # 공 지름 (가정) - 블레이드 사이 틈이 이보다 좁으면 공이 못 빠져나감
-BLADE_FWD = 0.12    # 로봇 중심에서 블레이드까지 앞쪽 거리 (가정, 실물 확인 필요)
+BLADE_FWD = 0.13    # 로봇 중심에서 블레이드까지 앞쪽 거리: 전체 길이 23.7 cm(이성민 실측)의 절반 + 1 cm (가정, 실물 확인 필요)
+SPIN_R = 0.145      # 로봇 몸 제자리 회전 반경 (이규혁 Part B, P0-2 유도값)
 
 
 def blade_gaps(k, blade_w, feedback):
@@ -1504,9 +1505,17 @@ def cmd_bladefit(args):
             leak = sum(1 for g in res if g[1] > BALL_D)
             same_row_touch = sum(1 for g in res if g[0] + 0.30 < 0)   # 앞줄끼리(1·3), 뒷줄끼리(2·4) 거리 ≈ 이웃 틈 + 30 cm
             print(f"{bw * 100:7.0f} cm  {'켬' if fb else '끔':6s} {leak:17d}/{n} {sum(g[1] for g in res) / n * 100:12.1f} cm  {same_row_touch}/{n}")
-    r = math.hypot(0.30 / 2, BLADE_FWD)
-    print(f"\n제자리 회전: 블레이드 30 cm, 로봇 중심에서 블레이드까지 {BLADE_FWD * 100:.0f} cm(가정)이면 블레이드 끝이 그리는 원 지름 "
-          f"{2 * r * 100:.0f} cm > 줄 간격 30 cm → 4대가 나란히 서서 동시에 돌면 옆 로봇과 부딪힘. 한 대씩 돌거나 후진으로 돌아가야 함.")
+    bw = P["blade_w"]
+    r = max(SPIN_R, math.hypot(bw / 2, BLADE_FWD))
+    st = P["blade_stagger_m"]
+    diag = math.hypot(0.30, st)
+    print(f"\n제자리 회전 (블레이드 {bw * 100:.0f} cm, 로봇 중심에서 블레이드까지 {BLADE_FWD * 100:.0f} cm 가정, 몸 회전 반경 {SPIN_R * 100:.1f} cm):")
+    print(f"  블레이드 끝이 그리는 원 반지름 {r * 100:.0f} cm (지름 {2 * r * 100:.0f} cm)")
+    print(f"  같은 줄 옆 로봇(60 cm)과: 둘 다 돌아도 {'안 닿음' if 2 * r < 0.60 else '닿음'} (필요 {2 * r * 100:.0f} cm)")
+    print(f"  앞뒤 엇갈린 이웃(가로 30 cm, 앞뒤 {st * 100:.0f} cm → {diag * 100:.0f} cm)과: "
+          f"둘 다 돌면 {'안 닿음' if 2 * r < diag else '닿음'}, 한쪽만 돌아도 {'안 닿음' if r + SPIN_R < diag else '닿을 수 있음'} "
+          f"(블레이드 원 {r * 100:.0f} + 이웃 몸 {SPIN_R * 100:.1f} = {(r + SPIN_R) * 100:.0f} cm)")
+    print("  → 붙어 있을 때는 돌지 않고 후진. 꼭 돌아야 하면 앞줄(1·3번)과 뒷줄(2·4번)을 따로, 지그재그 간격을 더 벌림.")
 
 
 def cmd_plankfix(args):
