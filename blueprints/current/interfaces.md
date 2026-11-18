@@ -115,6 +115,22 @@
 - Part D 는 공유 지도를 읽기만 한다 (작업 할당·상태 머신은 Part D 소관, Part B 는 중복 구현하지 않음). 로봇 상태표의 `current_goal` 은 `nav/request`, `navigation_status` 는 `nav/status` 에서 채운다.
 - ACL: 세 토픽 모두 기존 `dogistics-pc` 의 `dogistics/nav/#`, `dogistics/robots/+/nav/#` readwrite 범위 안이라 **변경 없음**. 로봇이 직접 관측을 발행하게 되면 그때 `pattern write dogistics/robots/%u/nav/observation` 한 줄만 추가한다 (아직 추가하지 않음).
 
+### 4.3 Navigation Mode 선택 — Part B (2026-11-19, 제안·미구현 토픽)
+
+Part B 는 같은 Mission Map·Shared World Model 위에서 두 Navigation 전략을 제공한다: `astar` (독립 A* + 경로 추종 규칙, 기본값) 와 `marl` (QMIX 학습 정책, 학습 Checkpoint 필요).
+현재 선택 방법은 PC 쪽 설정·CLI 뿐이다: `services/localization/config/navigation/navigation.v1.json` 의 `default_mode`, 또는 `python -m localization.nav simulate --navigation-mode astar|marl`.
+
+Part A 대시보드에서 고를 수 있도록 다음 인터페이스를 **제안**한다. 이번 작업에서 대시보드 코드는 바꾸지 않았고 토픽도 아직 구독하지 않는다.
+
+| Topic | 내용 | 방향 | QoS | Retain |
+|---|---|---|---|---|
+| `dogistics/nav/config` (제안) | `{"navigation_mode": "astar"\|"marl", "checkpoint": "<id>"\|null, "fallback": null\|"astar", "requested_by": "...", "timestamp": "..."}` | dashboard → Part B | 1 | yes |
+| `dogistics/nav/config/status` (제안) | 적용 결과 `{"navigation_mode", "applied": bool, "error": str\|null, "checkpoint", "fallback_from": str\|null}` | Part B → dashboard | 1 | yes |
+
+- `marl` 인데 Checkpoint 가 없거나 환경과 맞지 않으면 **오류로 거부**한다. A* 로 바꾸는 것은 `fallback: "astar"` 를 명시했을 때만이며, 그때도 `fallback_from` 으로 알린다.
+- 두 토픽 모두 기존 ACL `dogistics/nav/#` 범위라 ACL 변경은 필요 없다.
+- `navigation-status.v1` 의 `plan` 객체에 `mode` 등 키를 추가할 수 있다(스키마가 추가 키 허용). 모드 정보를 `nav/status` 에 넣는 것은 Part D 와 합의 후 정한다.
+
 ## 5. 영상 인터페이스 (MQTT 외부)
 
 | 항목 | 상태 |

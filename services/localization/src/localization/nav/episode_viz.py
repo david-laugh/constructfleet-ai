@@ -119,4 +119,53 @@ b.forEach(x=>x.onclick=()=>pick(+x.dataset.i));sl.oninput=draw;pick(0);
     return out
 
 
-__all__ = ["render_episode_frame", "frames_b64", "write_compare_html", "BGR", "PATH_BGR"]
+def plot_training_curves(runs: dict, out: Path, w: int = 900, h: int = 360) -> Path:
+    """runs: {label: metrics.json dict}. Left: validation success per evaluation (stages shaded); right: training
+    team return (moving average of 50 episodes) per episode. One colour per run."""
+    import cv2
+
+    img = np.full((h, w, 3), 255, np.uint8)
+    pad, gap = 46, 30
+    pw = (w - 2 * pad - gap) // 2
+    boxes = [(pad, 30, pad + pw, h - 40), (pad + pw + gap, 30, w - pad, h - 40)]
+    cols = [(200, 90, 0), (0, 120, 220), (150, 0, 150), (0, 140, 110)]
+
+    def frame(b, title, ylo, yhi, yt):
+        x0, y0, x1, y1 = b
+        cv2.rectangle(img, (x0, y0), (x1, y1), (180, 180, 180), 1)
+        cv2.putText(img, title, (x0, y0 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (40, 40, 40), 1, cv2.LINE_AA)
+        for v in yt:
+            y = int(y1 - (v - ylo) / (yhi - ylo) * (y1 - y0))
+            cv2.line(img, (x0, y), (x1, y), (235, 235, 235), 1)
+            cv2.putText(img, f"{v:g}", (x0 - 40, y + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (90, 90, 90), 1, cv2.LINE_AA)
+
+    maxep = max((r["history"][-1]["ep"] for r in runs.values() if r.get("history")), default=1)
+    rets = [hh["ret"] for r in runs.values() for hh in r.get("history", [])]
+    rlo, rhi = (min(rets), max(rets)) if rets else (-1, 1)
+    frame(boxes[0], "validation success rate (greedy, validation missions)", 0, 1, [0, 0.25, 0.5, 0.75, 1])
+    frame(boxes[1], "training team return (moving avg 50 episodes)", rlo, rhi,
+          [round(v) for v in np.linspace(rlo, rhi, 5)])
+    for k, (label, r) in enumerate(runs.items()):
+        c = cols[k % 4]
+        ev = r.get("evals", [])
+        x0, y0, x1, y1 = boxes[0]
+        pts = [(int(x0 + e["total_episodes"] / maxep * (x1 - x0)), int(y1 - e["success_rate"] * (y1 - y0))) for e in ev]
+        if len(pts) > 1:
+            cv2.polylines(img, [np.array(pts, np.int32)], False, c, 2, cv2.LINE_AA)
+        hist = r.get("history", [])
+        if hist:
+            ret = np.convolve([hh["ret"] for hh in hist], np.ones(50) / 50, mode="valid") if len(hist) >= 50 else \
+                np.array([hh["ret"] for hh in hist])
+            x0, y0, x1, y1 = boxes[1]
+            xs = np.linspace(x0, x0 + len(ret) / maxep * (x1 - x0), len(ret))
+            ys = y1 - (ret - rlo) / max(1e-9, rhi - rlo) * (y1 - y0)
+            cv2.polylines(img, [np.stack([xs, ys], 1).astype(np.int32)], False, c, 1, cv2.LINE_AA)
+        cv2.putText(img, label, (pad + 110 * k, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.45, c, 1, cv2.LINE_AA)
+    cv2.putText(img, f"x: training episodes (0-{maxep}), all stages", (w - 330, h - 12), cv2.FONT_HERSHEY_SIMPLEX,
+                0.38, (90, 90, 90), 1, cv2.LINE_AA)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(_encode_png(img))
+    return out
+
+
+__all__ = ["render_episode_frame", "frames_b64", "write_compare_html", "plot_training_curves", "BGR", "PATH_BGR"]
