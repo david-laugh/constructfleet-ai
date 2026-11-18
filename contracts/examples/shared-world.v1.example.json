@@ -1,0 +1,234 @@
+{
+  "schema_version": "shared-world.v1",
+  "message_id": "world-76875e45-3",
+  "timestamp": "2027-01-15T08:00:01.000Z",
+  "map_id": "site-demo",
+  "map_version": 1,
+  "frame_id": "map",
+  "shared_map_version": 3,
+  "resolution_m": 0.05,
+  "grid_size": [
+    60,
+    60
+  ],
+  "origin_m": [
+    0.0,
+    0.0
+  ],
+  "row_order": "bottom_to_top",
+  "state_names": {
+    "0": "unknown",
+    "1": "free",
+    "2": "occupied",
+    "3": "conflict"
+  },
+  "state_zlib_b64": "eNrt00EOABAMBdGW+99ZrBCxqK9W82yNIJgBAPCYu9J2SjvlXor1EWk3ue15iVhXhXaNYxuuX8+r3PM8e0Sh9uqBu/IdACBbA96FAPQ=",
+  "static_layer": "blueprint (dogistics/nav/map); not repeated here",
+  "counts": {
+    "unknown": 3242,
+    "free": 226,
+    "occupied": 4,
+    "conflict": 3
+  },
+  "dynamic_obstacles": [
+    {
+      "obstacle_id": "obs-cluster-1",
+      "cells": 2,
+      "centroid_m": [
+        1.4,
+        1.475
+      ],
+      "bbox_m": [
+        1.35,
+        1.45,
+        1.45,
+        1.5
+      ],
+      "sources": [
+        "mechdog-03"
+      ],
+      "first_seen": "2027-01-15T08:00:00.500Z",
+      "last_seen": "2027-01-15T08:00:00.500Z",
+      "confidence": 0.9,
+      "needs_reobservation": false
+    },
+    {
+      "obstacle_id": "obs-cluster-2",
+      "cells": 1,
+      "centroid_m": [
+        1.525,
+        1.475
+      ],
+      "bbox_m": [
+        1.5,
+        1.45,
+        1.55,
+        1.5
+      ],
+      "sources": [
+        "mechdog-03"
+      ],
+      "first_seen": "2027-01-15T08:00:00.500Z",
+      "last_seen": "2027-01-15T08:00:00.500Z",
+      "confidence": 0.9,
+      "needs_reobservation": false
+    },
+    {
+      "obstacle_id": "obs-cluster-3",
+      "cells": 1,
+      "centroid_m": [
+        1.625,
+        1.475
+      ],
+      "bbox_m": [
+        1.6,
+        1.45,
+        1.65,
+        1.5
+      ],
+      "sources": [
+        "mechdog-03"
+      ],
+      "first_seen": "2027-01-15T08:00:00.500Z",
+      "last_seen": "2027-01-15T08:00:00.500Z",
+      "confidence": 0.9,
+      "needs_reobservation": false
+    }
+  ],
+  "conflicts": [
+    {
+      "cell": [
+        33,
+        21
+      ],
+      "x_m": 1.075,
+      "y_m": 1.675,
+      "detected_at": "2027-01-15T08:00:01.000Z",
+      "claims": [
+        {
+          "robot_id": "mechdog-03",
+          "observation_id": "obs-mechdog-03-000001",
+          "state": "free",
+          "timestamp": "2027-01-15T08:00:00.500Z"
+        },
+        {
+          "robot_id": "mechdog-04",
+          "observation_id": "obs-mechdog-04-000001",
+          "state": "occupied",
+          "timestamp": "2027-01-15T08:00:01.000Z"
+        }
+      ],
+      "status": "needs_reobservation"
+    }
+  ],
+  "needs_reobservation_cells": 3,
+  "static_contradictions": 0,
+  "robots": [
+    {
+      "robot_id": "mechdog-01",
+      "pose": {
+        "x_m": 0.6,
+        "y_m": 0.25,
+        "heading_rad": 1.5708
+      },
+      "localization_status": "localized",
+      "pose_source": "simulated",
+      "last_seen": "2027-01-15T08:00:00.000Z",
+      "map_consistent": true,
+      "map_issue": null,
+      "current_goal": null,
+      "navigation_status": null,
+      "nav_reason": null,
+      "last_observation_id": null,
+      "last_observation_time": null,
+      "observations_accepted": 0,
+      "observations_rejected": 0,
+      "last_rejection": null,
+      "pose_stale": false,
+      "pose_timestamp": "2027-01-15T08:00:00.000Z"
+    },
+    {
+      "robot_id": "mechdog-02",
+      "pose": {
+        "x_m": 2.4,
+        "y_m": 0.25,
+        "heading_rad": 1.5708
+      },
+      "localization_status": "localized",
+      "pose_source": "simulated",
+      "last_seen": "2027-01-15T08:00:00.000Z",
+      "map_consistent": true,
+      "map_issue": null,
+      "current_goal": null,
+      "navigation_status": null,
+      "nav_reason": null,
+      "last_observation_id": null,
+      "last_observation_time": null,
+      "observations_accepted": 0,
+      "observations_rejected": 0,
+      "last_rejection": null,
+      "pose_stale": false,
+      "pose_timestamp": "2027-01-15T08:00:00.000Z"
+    },
+    {
+      "robot_id": "mechdog-03",
+      "pose": {
+        "x_m": 0.55,
+        "y_m": 1.72,
+        "heading_rad": 0.0
+      },
+      "localization_status": "localized",
+      "pose_source": "simulated",
+      "last_seen": "2027-01-15T08:00:00.500Z",
+      "map_consistent": true,
+      "map_issue": null,
+      "current_goal": null,
+      "navigation_status": null,
+      "nav_reason": null,
+      "last_observation_id": "obs-mechdog-03-000001",
+      "last_observation_time": "2027-01-15T08:00:00.500Z",
+      "observations_accepted": 1,
+      "observations_rejected": 0,
+      "last_rejection": null,
+      "pose_stale": false,
+      "pose_timestamp": "2027-01-15T08:00:00.500Z"
+    },
+    {
+      "robot_id": "mechdog-04",
+      "pose": {
+        "x_m": 1.65,
+        "y_m": 1.72,
+        "heading_rad": 3.14159
+      },
+      "localization_status": "localized",
+      "pose_source": "simulated",
+      "last_seen": "2027-01-15T08:00:01.000Z",
+      "map_consistent": true,
+      "map_issue": null,
+      "current_goal": null,
+      "navigation_status": null,
+      "nav_reason": null,
+      "last_observation_id": "obs-mechdog-04-000001",
+      "last_observation_time": "2027-01-15T08:00:01.000Z",
+      "observations_accepted": 1,
+      "observations_rejected": 0,
+      "last_rejection": null,
+      "pose_stale": false,
+      "pose_timestamp": "2027-01-15T08:00:01.000Z"
+    }
+  ],
+  "policy": {
+    "max_obs_age_s": 5.0,
+    "max_future_s": 1.0,
+    "conflict_window_s": 2.0,
+    "clear_confirmations": 2,
+    "dynamic_stale_after_s": 15.0,
+    "dynamic_expire_after_s": 60.0,
+    "free_expire_after_s": 30.0,
+    "min_confidence": 0.5,
+    "require_localized_observer": true,
+    "pose_stale_after_s": 2.0,
+    "history_limit": 500,
+    "max_conflicts_listed": 200
+  }
+}

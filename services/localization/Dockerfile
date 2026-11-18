@@ -32,6 +32,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # During development compose.yaml bind-mounts ./src over this copy.
 COPY src/ ./src/
+# Part B navigation: fleet template (config/fleet) and demo blueprint (config/blueprints). No secrets in here.
+COPY config/ ./config/
 
 # ---------------------------------------------------------------------------
 FROM base AS test

@@ -1,0 +1,15 @@
+{
+  "schema_version": "shared-world-event.v1",
+  "message_id": "wev-3",
+  "timestamp": "2027-01-15T08:00:01.000Z",
+  "event": "conflict_detected",
+  "robot_id": "mechdog-04",
+  "map_id": "site-demo",
+  "map_version": 1,
+  "shared_map_version": 3,
+  "detail": {
+    "observation_id": "obs-mechdog-04-000001",
+    "cells": 3,
+    "shared_map_version": 3
+  }
+}

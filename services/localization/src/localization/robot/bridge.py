@@ -27,10 +27,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from localization.common import repo_root
 from localization.explore.robot import Health, Outcome, RangeReading
 from localization.scan.mechdog_serial import RawRepl, ReplError
 
-FW_DIR = Path(__file__).resolve().parents[5] / "firmware" / "mechdog" / "dogistics_bridge"
+FW_DIR = repo_root() / "firmware" / "mechdog" / "dogistics_bridge"
 BRIDGE_SOURCE = FW_DIR / "dgbridge.py"
 NET_SOURCE = FW_DIR / "dgnet.py"
 MODULE_SOURCES = {"dgbridge": FW_DIR / "dgbridge.py", "dgnet": FW_DIR / "dgnet.py", "dgmqtt": FW_DIR / "dgmqtt.py"}

@@ -1,0 +1,257 @@
+"""Part B navigation foundation CLI (host run: cd services/localization; PYTHONPATH=src python -m localization.nav ...)
+
+    build-map   <blueprint.json> [--out DIR] [--resolution 0.05]      grid JSON + PNG, round-trip verified
+    replay-slam <slam run dir> --blueprint <bp.json> [--robot-id ID]   saved stella_vslam frames -> RobotPose stream
+                [--initial-pose x,y,yaw_deg] [--scale M_PER_UNIT]      (operator anchor / scale: TEST ONLY, labelled)
+    fleet-check [--config-dir DIR]                                     common / per-robot config validation
+    demo-loopback                                                      blueprint -> grid -> pose -> nav request over the
+                                                                       in-process fake broker (no network)
+    serve-mqtt  --host H [--port P] [--secrets] [--blueprint F]        run the MQTT node against a real broker
+    sim-shared-world [--seed N] [--out DIR]                            4 virtual robots: A* + local observations +
+                                                                       shared world model + re-planning (scenarios
+                                                                       A-D, loopback bus, SIMULATED poses), PNG/HTML
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+from localization.common import utc_iso
+
+from . import messages as M
+from .fleet import load_fleet
+from .grid import GridConfig, NavGrid
+from .localization import LocConfig
+from .mqtt_node import LoopbackBroker, NavMqttNode, PahoTransport
+from .service import NavigationFoundation
+
+ROOT = Path(__file__).resolve().parents[3]
+OUT = ROOT / "data" / "outputs" / "nav"
+
+
+class SimClock:
+    def __init__(self, t: float):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def cmd_build_map(a) -> int:
+    nav = NavigationFoundation(GridConfig(resolution_m=a.resolution))
+    bp = nav.load_blueprint(a.blueprint)
+    g = nav.build_occupancy_map(bp)
+    out = Path(a.out or OUT / f"map_{bp.map_id}_v{bp.map_version}")
+    gp = g.save(out / "navgrid.json")
+    NavGrid.load(gp)  # round trip + consistency check (raises on mismatch)
+    poses = {s.robot_id: (s.x, s.y, s.yaw) for s in bp.robot_starts}
+    png = g.render_png(out / "navgrid.png", poses=poses)
+    print(json.dumps({"blueprint": bp.summary(), "grid": {**g.version(), "size": [g.ny, g.nx],
+                      "counts": g.counts(), "config": g.cfg.to_dict()},
+                      "starts": {s.robot_id: g.class_at(s.x, s.y) for s in bp.robot_starts},
+                      "files": [str(gp), str(png)],
+                      "note": "robot markers = PLANNED start spots from the blueprint, not localization"},
+                     indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_replay_slam(a) -> int:
+    run = Path(a.run_dir)
+    frames = [json.loads(l) for l in (run / "frames.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8")) if (run / "run.json").is_file() else {}
+    base = time.time() - (frames[-1]["ts"] if frames else 0) - 1.0
+    clock = SimClock(base)
+    nav = NavigationFoundation(loc_cfg=LocConfig(allow_operator_initial_pose=a.initial_pose is not None), clock=clock)
+    nav.build_occupancy_map(nav.load_blueprint(a.blueprint))
+    out = Path(a.out or OUT / f"replay_{run.name}")
+    out.mkdir(parents=True, exist_ok=True)
+    counts, reasons = collections.Counter(), collections.Counter()
+    anchored = False
+    with (out / "poses.jsonl").open("w", encoding="utf-8") as fh:
+        for rec in frames:
+            clock.t = base + float(rec["ts"])
+            res = nav.feed_slam_frame(a.robot_id, rec, stamp=clock.t, timestamp_basis="replay")
+            if a.initial_pose and not anchored and rec.get("state") == "Tracking":
+                x, y, yd = (float(v) for v in a.initial_pose.split(","))
+                kw = {}
+                if a.scale:
+                    kw = {"scale_m_per_unit": a.scale, "scale_status": "estimated",
+                          "scale_source": "CLI --scale (operator supplied, not measured in this run)"}
+                nav.set_initial_pose(a.robot_id, x, y, math.radians(yd), **kw)
+                nav.feed_slam_frame(a.robot_id, rec, stamp=clock.t, timestamp_basis="replay")
+                anchored = True
+            msg = M.robot_pose_message(nav.get_robot_pose(a.robot_id))
+            counts[msg["localization_status"]] += 1
+            reasons[msg["status_reason"]] += 1
+            fh.write(json.dumps({"seq": rec.get("seq"), "engine_state": rec.get("state"), "accepted": res["accepted"],
+                                 "pose": msg}) + "\n")
+    summary = {"run": run.name, "source": (meta.get("source") or {}).get("kind"), "frames": len(frames),
+               "engine_states": dict(collections.Counter(r.get("state") for r in frames)),
+               "localization_status": dict(counts), "reasons": dict(reasons.most_common(6)),
+               "initial_pose": a.initial_pose, "scale": a.scale,
+               "label": "REPLAY of saved SLAM output; operator anchor / scale are test inputs, not measurements",
+               "final": nav.get_localization_status(a.robot_id), "file": str(out / "poses.jsonl")}
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_fleet_check(a) -> int:
+    f = load_fleet(a.config_dir, repo_data_dir=ROOT / "data")
+    print(json.dumps(f.report(), indent=2, ensure_ascii=False))
+    return 1 if f.errors else 0
+
+
+def cmd_demo_loopback(a) -> int:
+    """Everything over the fake broker: what Part A / C / D would see. Pose values are SIMULATED (labelled)."""
+    br = LoopbackBroker()
+    nav = NavigationFoundation(loc_cfg=LocConfig(allow_operator_initial_pose=True))
+    node = NavMqttNode(nav, br.client())
+    dash = br.client()
+    bp = json.loads(Path(a.blueprint).read_text(encoding="utf-8"))
+    dash.publish(M.T_BLUEPRINT, json.dumps(bp), 1, True)
+    rid = "mechdog-01"
+    from .frames import Pose2D
+    from .localization import MapPoseObservation
+    print("before any pose input :", json.dumps(nav.publish_robot_pose(rid), ensure_ascii=False))
+    nav.update_robot_pose(MapPoseObservation(rid, time.time(), Pose2D(0.6, 0.2, math.pi / 2), bp["map_id"],
+                                             bp["map_version"], source="simulated", timestamp_basis="simulated"))
+    print("simulated pose        :", json.dumps(nav.publish_robot_pose(rid), ensure_ascii=False))
+    dash.publish(M.T_NAV_REQUEST.format(robot_id=rid), json.dumps(
+        {"request_id": "req-1", "goal": {"map_id": bp["map_id"], "x_m": 2.5, "y_m": 2.6}}), 1, False)
+    print("nav status            :", json.dumps(br.messages(M.T_NAV_STATUS.format(robot_id=rid))[-1],
+                                                ensure_ascii=False))
+    print("topics seen           :", sorted({t for t, _ in br.log}))
+    print("node errors           :", node.errors)
+    return 0
+
+
+def cmd_serve_mqtt(a) -> int:
+    user = pw = None
+    if a.secrets:
+        from localization.robot.mqtt_link import load_mqtt_secrets
+        s = load_mqtt_secrets()["pc"]
+        user, pw = s["user"], s["password"]
+    nav = NavigationFoundation(loc_cfg=LocConfig())
+    tr = PahoTransport(a.host, a.port, user, pw)
+    node = NavMqttNode(nav, tr, pose_rate_hz=a.rate)
+    if a.blueprint:
+        tr.publish(M.T_BLUEPRINT, Path(a.blueprint).read_text(encoding="utf-8"), 1, True)
+    node.start(a.robot)
+    print(f"{utc_iso(time.time())} nav node on {a.host}:{a.port}; Ctrl+C to stop", flush=True)
+    try:
+        while True:
+            time.sleep(5)
+            if node.errors:
+                print("errors:", node.errors[-3:], flush=True)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.stop()
+        tr.close()
+    return 0
+
+
+def _plan_summary(r) -> dict:
+    d = r.to_dict()
+    return {k: d[k] for k in ("ok", "error_code", "reason", "length_m", "cost", "expanded", "planner",
+                              "grid_cells", "map_version", "waypoints_m")}
+
+
+def cmd_sim_shared_world(a) -> int:
+    from . import scenarios as S
+    from .sim_viz import write_frames, write_html
+
+    out = Path(a.out or OUT / f"shared_world_{time.strftime('%Y%m%dT%H%M%S')}")
+    out.mkdir(parents=True, exist_ok=True)
+    res = S.run_all(a.seed)
+    A, B, C, D = res["A"], res["B"], res["C"], res["D"]
+    a_png = A["grid"].render_png(out / "A_single_astar.png", poses={"mechdog-01": A["start"]},
+                                 path_xy=A["plan_with_box"].waypoints)
+    steps = [{"title": "A. single-robot A*", "png": a_png,
+              "caption": "dog1 start spot -> zone C on the blueprint grid + a known box (operator obstacle). "
+                         f"length {A['plan_with_box'].length_m:.2f} m, {A['plan_with_box'].expanded} nodes expanded."}]
+    for key, r in (("B", B), ("C", C), ("D", D)):
+        sim = r["sim"]
+        pngs = write_frames(sim.frames, sim.world.base, sim.sensor, out, key)
+        steps += [{"title": f.title, "caption": f.caption, "png": p} for f, p in zip(sim.frames, pngs)]
+    rp = C["replan"]
+    summary = {
+        "label": "PC SIMULATION: simulated poses, simulated sensor on a simulated ground truth; no robot moved",
+        "sensor": B["sim"].sensor.provenance(), "fusion_policy": B["sim"].world.world_message()["policy"],
+        "A": {"start": A["start"], "goal": A["goal"], "blueprint_only": _plan_summary(A["plan_blueprint_only"]),
+              "with_box": _plan_summary(A["plan_with_box"]), "with_box_blocked_samples": A["with_box_hits_blocked"],
+              "old_path_samples_in_box": A["plain_hits_box_now"], "turns": A["plan_with_box"].turns},
+        "B": {"seed": B["seed"], "poses": B["poses"], "placement_problems": B["placement_problems"],
+              "per_robot": B["per_robot"], "shared_counts": B["shared_counts"],
+              "shared_map_version": B["shared_map_version"], "observation_messages": B["messages_on_bus"],
+              "world_counters": B["world_counters"]},
+        "C": {"poses": S.C_POSES, "goal": C["goal"], "dog2_saw_box_itself": C["dog2_saw_box_itself"],
+              "dog2_local_unknown_box_cells": f"{C['dog2_local_box_cells_unknown']}/{C['box_cells']}",
+              "shared_map_version": [C["shared_version_before"], C["shared_version_after"]],
+              "before": {**_plan_summary(C["before"]), **C["before_truth"]},
+              "after": {**_plan_summary(C["after"]), **(C["after_truth"] or {})},
+              "replan_trigger": rp.trigger if rp else None, "blocked_cells": rp.blocked_cells if rp else None,
+              "central_plan_length_m": C["central_plan"].length_m,
+              "world_events": [e["event"] for e in C["events"]]},
+        "D": {"conflict_cells": D["conflict_cells"], "blocked_in_planning": D["blocked_in_planning"],
+              "after_one_reobservation": D["conflicts_after_one_reobs"],
+              "after_two_reobservations": D["conflicts_after_two_reobs"], "conflicts": D["conflicts"][:3]},
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    page = write_html(steps, summary, out / "index.html")
+    print(json.dumps({"out": str(out), "html": str(page), "A_len": summary["A"]["with_box"]["length_m"],
+                      "B_problems": B["placement_problems"], "C_before": summary["C"]["before"]["length_m"],
+                      "C_after": summary["C"]["after"]["length_m"],
+                      "C_truth_collision_before_after": [summary["C"]["before"]["collision_free_in_truth"],
+                                                         summary["C"]["after"].get("collision_free_in_truth")],
+                      "D": [D["conflict_cells"], D["conflicts_after_two_reobs"]]}, indent=2, default=str))
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m localization.nav")
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("build-map")
+    p.add_argument("blueprint")
+    p.add_argument("--out")
+    p.add_argument("--resolution", type=float, default=0.05)
+    p.set_defaults(fn=cmd_build_map)
+    p = sp.add_parser("replay-slam")
+    p.add_argument("run_dir")
+    p.add_argument("--blueprint", required=True)
+    p.add_argument("--robot-id", default="mechdog-01")
+    p.add_argument("--initial-pose", help="x_m,y_m,yaw_deg  (TEST ONLY operator anchor)")
+    p.add_argument("--scale", type=float, help="m per SLAM unit (TEST ONLY, labelled 'estimated')")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_replay_slam)
+    p = sp.add_parser("fleet-check")
+    p.add_argument("--config-dir")
+    p.set_defaults(fn=cmd_fleet_check)
+    p = sp.add_parser("demo-loopback")
+    p.add_argument("--blueprint", default=str(ROOT / "config" / "blueprints" / "site-demo.v1.json"))
+    p.set_defaults(fn=cmd_demo_loopback)
+    p = sp.add_parser("serve-mqtt")
+    p.add_argument("--host", required=True)
+    p.add_argument("--port", type=int, default=1883)
+    p.add_argument("--secrets", action="store_true", help="use data/secrets/mqtt.json pc user (1884 LAN listener)")
+    p.add_argument("--blueprint", help="publish this blueprint (retained) at start")
+    p.add_argument("--robot", action="append", help="robot ids to publish poses for (default: known robots)")
+    p.add_argument("--rate", type=float, default=5.0)
+    p.set_defaults(fn=cmd_serve_mqtt)
+    p = sp.add_parser("sim-shared-world")
+    p.add_argument("--seed", type=int, default=7, help="random placement seed (scenario B)")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_sim_shared_world)
+    a = ap.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

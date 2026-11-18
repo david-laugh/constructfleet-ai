@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 작성자 | Member 04 |
+| 작성자 | 이규혁 |
 | 담당 모듈 | services/localization (`src/localization/explore/`) |
 | 작업 날짜 | 2026-11-10 |
 | 관련 검증 항목 | P0-4 (Localization) 확장: 자율 탐색·지도 생성 |

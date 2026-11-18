@@ -23,9 +23,10 @@ import sys
 import threading
 import time as _time
 import types
-from pathlib import Path
 
-FW_DIR = Path(__file__).resolve().parents[5] / "firmware" / "mechdog" / "dogistics_bridge"
+from localization.common import repo_root
+
+FW_DIR = repo_root() / "firmware" / "mechdog" / "dogistics_bridge"
 
 
 # ------------------------------------------------------------------ MicroPython shims

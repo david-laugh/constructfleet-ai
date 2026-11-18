@@ -3,11 +3,12 @@ MechDog / sonar / IMU. Checks the robot-side safety: heartbeat timeout, obstacle
 time limit, gyro-stopped turn. No hardware is used."""
 
 import importlib.util
-from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).resolve().parents[3] / "firmware" / "mechdog" / "dogistics_bridge" / "dgbridge.py"
+from localization.common import repo_root
+
+SRC = repo_root() / "firmware" / "mechdog" / "dogistics_bridge" / "dgbridge.py"
 
 
 class VirtualTime:

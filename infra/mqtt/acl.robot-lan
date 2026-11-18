@@ -12,3 +12,11 @@ topic read dogistics/robots/+/status
 topic read dogistics/robots/+/command_result
 topic write dogistics/robots/+/command
 topic readwrite dogistics/robots/+/vision/frame
+# Part B navigation (2026-11-17): blueprint in, map / pose / nav status out, Part D nav requests in, Part C detections in.
+# All PC-side services share the dogistics-pc user, so producer and consumer topics are readwrite here.
+topic readwrite dogistics/site/blueprint
+topic readwrite dogistics/site/blueprint/status
+topic readwrite dogistics/nav/#
+topic readwrite dogistics/robots/+/pose
+topic readwrite dogistics/robots/+/nav/#
+topic read dogistics/robots/+/detections

@@ -10,7 +10,7 @@
     "schema_version": { "const": "robot-pose.v1" },
     "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
     "map_id": { "type": "string", "minLength": 1 },
-    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "추정 대상 프레임 촬영 시각 (UTC)" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "추정 대상 시각 (UTC). 어떤 시각인지는 timestamp_basis 참고 (MechDog 카메라는 촬영 시각을 주지 않아 실기 SLAM 은 PC 수신 시각)" },
     "x_m": { "type": ["number", "null"], "description": "[m]. 위치를 알 수 없으면 null (0 으로 채우지 않음)" },
     "y_m": { "type": ["number", "null"], "description": "[m]. 위치를 알 수 없으면 null" },
     "heading_rad": {
@@ -46,10 +46,28 @@
     },
     "source": {
       "type": "string",
-      "enum": ["visual_odometry", "visual_slam", "dead_reckoning", "fused", "external_reference"],
-      "description": "(optional) 추정 방식"
+      "enum": ["visual_odometry", "visual_slam", "dead_reckoning", "fused", "external_reference", "operator_initial", "simulated"],
+      "description": "(optional) 추정 방식. operator_initial = 사람이 입력한 초기 위치 (측정 아님), simulated = 시뮬레이터·테스트 값 (실측 아님), dead_reckoning = 명령·자이로 누적 (정답 아님)"
     },
-    "frame_id": { "type": ["string", "null"], "description": "(optional) 추정에 사용된 영상 프레임 ID" }
+    "frame_id": { "type": ["string", "null"], "description": "(optional) 추정에 사용된 영상 프레임 ID" },
+    "map_version": { "type": "integer", "minimum": 1, "description": "(optional) 이 위치의 기준 도면(site-blueprint) map_version. 현재 도면과 다르면 수신 측은 사용하지 않는다" },
+    "localization_status": {
+      "type": "string",
+      "enum": ["unlocalized", "assumed_initial", "localized", "degraded", "stale", "lost", "map_mismatch"],
+      "description": "(optional) Part B 위치 추정 상태. unlocalized = 지도 기준 위치 모름 (x_m/y_m null), assumed_initial = 운영자 입력 초기 위치 (SLAM 미확인), stale = 최근 관측 없음 (마지막 값), map_mismatch = 다른 도면 기준"
+    },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "(optional) 휴리스틱 신뢰도 0–1. 확률이 아님 (표시·순위용)" },
+    "alignment": {
+      "type": "string",
+      "enum": ["none", "pending_operator_anchor", "operator_anchor", "fitted", "external"],
+      "description": "(optional) SLAM 좌표를 지도 좌표로 옮긴 방법. operator_anchor = 운영자 초기 위치 기준 (자동 위치 추정 아님)"
+    },
+    "timestamp_basis": {
+      "type": "string",
+      "enum": ["capture", "pc_receive", "replay", "simulated", "estimate_time", "operator_entry", "publish_time"],
+      "description": "(optional) timestamp 가 나타내는 시각의 종류"
+    },
+    "status_reason": { "type": ["string", "null"], "description": "(optional) 상태 사유 (사람이 읽는 문장)" }
   },
   "allOf": [
     {

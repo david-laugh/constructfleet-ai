@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 작성자 | Member 04 |
+| 작성자 | 이규혁 |
 | 담당 모듈 | `firmware/mechdog/dogistics_bridge/` (dgbridge 0.3.2, dgnet 0.3.0), `services/localization` (`robot/`, `explore/room_grid.py`) |
 | 작업 날짜 | 2026-11-11 |
 | 관련 검증 항목 | P0-4 (Localization) 확장: 실기 자율 탐색·2D 지도 |

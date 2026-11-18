@@ -170,6 +170,11 @@ class SlamRun:
         self._events_fh = None
         self._maphist_fh = None
         self.loaded_map_meta: dict | None = None  # sidecar of a loaded map (who built it, was it a valid map)
+        # Optional consumers of every engine frame (e.g. nav: NavigationFoundation.feed_slam_frame). Called on the
+        # reader thread with a copy of the frame + "epoch" and "pc_receive_wall"; must return quickly. Exceptions
+        # are counted, never propagated into the SLAM session.
+        self.frame_listeners: list = []
+        self.frame_listener_errors = 0
 
     # ------------------------------------------------------------------ engine messages (reader thread)
     def _on_message(self, msg: dict) -> None:
@@ -221,6 +226,11 @@ class SlamRun:
             self.trajectory.append((self.map_epoch, int(msg["seq"]), float(msg["ts"]), msg["pose_wc"]))
         if self._frames_fh:
             self._frames_fh.write(json.dumps(msg) + "\n")
+        for cb in self.frame_listeners:
+            try:
+                cb(dict(msg, epoch=self.map_epoch, pc_receive_wall=wall_time()))
+            except Exception:  # noqa: BLE001 - a consumer bug must not stop SLAM
+                self.frame_listener_errors += 1
 
     # ------------------------------------------------------------------ control
     def start(self) -> None:

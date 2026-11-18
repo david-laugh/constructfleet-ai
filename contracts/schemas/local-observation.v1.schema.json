@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:local-observation:v1",
+  "title": "LocalObservation v1",
+  "description": "로봇 1대가 자기 센서로 관측한 공간 상태 (격자 셀 단위). Producer: 로봇별 관측 처리 (2026-11-18 은 PC 시뮬레이터, 이후 Part C 검출 투영 / SLAM). Consumer: Part B Shared World Model. 토픽 dogistics/robots/{id}/nav/observation (QoS 1, retain 아님). 셀 인덱스는 map_id·map_version·resolution_m·grid_size 로 정의되는 격자 기준이며, 수신 측 격자와 다르면 거부된다. 목록에 없는 셀 = unknown (관측 안 됨).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "observation_id", "robot_id", "timestamp", "map_id", "map_version", "frame_id", "resolution_m", "grid_size", "observer_pose", "cells", "confidence", "source"],
+  "properties": {
+    "schema_version": { "const": "local-observation.v1" },
+    "observation_id": { "type": "string", "minLength": 1, "description": "중복 판정 키. 같은 id 는 한 번만 반영된다" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "관측 시각 (UTC). 발행 시각이 아니다 (timestamp_basis 참고)" },
+    "timestamp_basis": { "enum": ["capture", "pc_receive", "replay", "simulated"], "description": "(optional) timestamp 의 의미" },
+    "map_id": { "type": "string" },
+    "map_version": { "type": "integer", "minimum": 1 },
+    "frame_id": { "const": "map", "description": "셀 좌표계. map 이외(slam 등)는 거부" },
+    "resolution_m": { "type": "number", "exclusiveMinimum": 0 },
+    "grid_size": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[ny, nx]" },
+    "cell_index": { "const": "iy_ix_bottom_left", "description": "(optional) [iy, ix], iy = y / resolution (행 0 = 아래), ix = x / resolution" },
+    "observer_pose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x_m", "y_m", "heading_rad", "localization_status"],
+      "properties": {
+        "x_m": { "type": ["number", "null"] }, "y_m": { "type": ["number", "null"] },
+        "heading_rad": { "type": ["number", "null"] },
+        "localization_status": { "type": ["string", "null"], "description": "robot-pose.v1 localization_status. localized / degraded 가 아니면 관측은 반영되지 않는다" },
+        "source": { "type": ["string", "null"], "description": "robot-pose.v1 source (simulated / visual_slam ...)" }
+      }
+    },
+    "sensor": {
+      "type": "object",
+      "description": "(optional) 관측 센서 정의",
+      "properties": {
+        "kind": { "type": "string" }, "range_m": { "type": "number" }, "hfov_rad": { "type": "number" },
+        "min_range_m": { "type": "number" }, "model": { "type": "string" }, "provenance": { "type": "string" }
+      }
+    },
+    "cells": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["free", "occupied"],
+      "properties": {
+        "free": { "type": "array", "items": { "$ref": "#/$defs/cell" } },
+        "occupied": { "type": "array", "items": { "$ref": "#/$defs/cell" } }
+      }
+    },
+    "objects": {
+      "type": "array",
+      "description": "(optional) 점유 셀 묶음 요약 (참고용, 융합은 cells 로 한다)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cells": { "type": "integer" },
+          "centroid_m": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+          "bbox_m": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+          "matches_blueprint": { "type": "boolean" }
+        }
+      }
+    },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "관측 신뢰도 (휴리스틱, 확률 아님). 정책 min_confidence 미만이면 지도에 반영하지 않는다" },
+    "source": { "enum": ["simulated", "camera_detection", "visual_slam", "ultrasonic", "operator"] }
+  },
+  "$defs": {
+    "cell": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 }
+  }
+}
