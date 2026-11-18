@@ -283,8 +283,10 @@ def cmd_simulate(a) -> int:
     marl_cfg = cfg.get("marl") or {}
     modes = (a.navigation_mode or cfg.get("default_mode") or "astar").split(",")
     cks = a.checkpoint or ([marl_cfg["checkpoint"]] if marl_cfg.get("checkpoint") else [None])
-    algos = (a.marl_algorithm or marl_cfg.get("algorithm") or "").split(",") if (a.marl_algorithm or
-                                                                               marl_cfg.get("algorithm")) else []
+    # the config's algorithm belongs to the config's checkpoint; CLI checkpoints use their own recorded algorithm
+    # unless --marl-algorithm is given (then it must match)
+    algo_src = a.marl_algorithm or (marl_cfg.get("algorithm") if not a.checkpoint and marl_cfg.get("checkpoint") else None)
+    algos = algo_src.split(",") if algo_src else []
     if "astar" in modes and a.marl_algorithm and modes == ["astar"]:
         raise ValueError("--marl-algorithm only applies to --navigation-mode marl")
     if algos and len(algos) not in (1, len(cks)):

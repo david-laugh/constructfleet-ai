@@ -16,6 +16,7 @@ def run_episode(env, controller, mission, seed: int = 0, record: bool = False, f
     obs, info = env.reset(seed=seed, options={"mission": mission})
     controller.reset(env)
     ret, frames, decisions = 0.0, [], []
+    last_frame = -10
     t0 = time.perf_counter()
     while True:
         need = [r for r in env.possible_agents if info[r]["needs_decision"]]
@@ -25,12 +26,14 @@ def run_episode(env, controller, mission, seed: int = 0, record: bool = False, f
         controller.feedback(env.last_decisions)
         ret += env.team_reward
         if record:
+            vetoed_now = {rid for rid, d in env.last_decisions.items() if d["safety"] and not d["safety"]["ok"]}
             for rid, d in env.last_decisions.items():
                 decisions.append({"tick": env.tick - 1, "robot_id": rid, "action": d["name"], "requested":
                                   env.cfg.motion.names[d["requested"]], "safety": d["safety"],
                                   "meta": dec[rid].meta if rid in dec else {}})
-            if env.tick % frame_every == 0 or any(term.values()) or any(trunc.values()):
+            if env.tick % frame_every == 0 or (vetoed_now and env.tick - last_frame >= 3) or any(term.values())                     or any(trunc.values()):
                 frames.append(snapshot(env, controller))
+                last_frame = env.tick
         if any(term.values()) or any(trunc.values()):
             break
     m = env.metrics()
@@ -59,6 +62,10 @@ def snapshot(env, controller) -> dict:
             "robots": {r: {"pose": env.robots[r].pose, "goal": env.robots[r].goal, "arrived": env.robots[r].arrived,
                            "action": None if env.robots[r].ex is None else env.robots[r].ex.spec.name,
                            "collided": bool(env.robots[r].collisions and env.robots[r].collisions[-1][0] == env.tick),
+                           "vetoed": bool((env.last_decisions.get(r) or {}).get("safety") and
+                                          not env.last_decisions[r]["safety"]["ok"]),
+                           "proposed": (lambda d: None if d is None else env.cfg.motion.names[d["requested"]])(
+                               env.last_decisions.get(r)),
                            "local": env.robots[r].local.state.copy(), "loc": env.robots[r].loc_status}
                        for r in env.agents},
             "paths": paths, "trails": {r: [p[1:3] for p in env.robots[r].trajectory] for r in env.agents}}
