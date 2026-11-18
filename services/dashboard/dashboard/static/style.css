@@ -254,3 +254,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .chk-list li.link { cursor: pointer; } .chk-list li.link:hover { text-decoration: underline; }
 .form .bg-row label.snap { flex-direction: row; }
 .form input[type=checkbox] { width: auto; }
+
+/* 음성 지연 측정 */
+.latency { margin-top: 6px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; line-height: 1.45; }
+.latency b { color: var(--text); font-size: 13px; }

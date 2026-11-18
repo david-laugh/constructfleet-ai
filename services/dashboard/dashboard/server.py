@@ -58,6 +58,7 @@ class Dashboard:
         self.mqtt_ok = False
         self.loop: asyncio.AbstractEventLoop | None = None
         self.seq = itertools.count(1)
+        self.acks: dict[str, tuple[str, float]] = {}   # command_id → (음성 측정 uid, 보낸 시각) — 지연 측정용
         self.llm = None if args.no_llm else LlmInterpreter()
         self.mqtt = self._make_mqtt()
 
@@ -123,7 +124,12 @@ class Dashboard:
                 r["last_seen"] = time.time()
         elif kind == "command_result":
             r["last_result"] = data
-            if str(data.get("command_id", "")).startswith("dash-"):
+            cid = str(data.get("command_id", ""))
+            if cid in self.acks:   # 음성 명령 → 로봇 응답 시간 (지연 측정)
+                uid, t0 = self.acks.pop(cid)
+                self.broadcast({"type": "ack", "uid": uid, "robot_id": rid, "status": data.get("status"),
+                                "ms": round((time.perf_counter() - t0) * 1000)})
+            if cid.startswith("dash-"):
                 self.note("info", f"{rid} 응답: {data.get('status')} {data.get('reason') or ''}".strip())
         self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
 
@@ -139,7 +145,7 @@ class Dashboard:
         info = self.mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos, retain=retain)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
 
-    def robot_command(self, rid: str, action: str) -> bool:
+    def robot_command(self, rid: str, action: str, uid: str | None = None) -> bool:
         r = self.robots[rid]
         tel, st = r["telemetry"] or {}, r["status"] or {}
         msg = {"command_id": f"dash-{int(time.time() * 1000)}-{next(self.seq)}", "action": action,
@@ -150,24 +156,28 @@ class Dashboard:
                 return False
             msg["session_id"] = st["session_id"]
             msg["boot_id"] = tel.get("boot_id") or st.get("boot_id")
+        if uid:
+            self.acks[msg["command_id"]] = (uid, time.perf_counter())
+            if len(self.acks) > 200:
+                self.acks.pop(next(iter(self.acks)))
         return self.publish(f"{ROBOT_PREFIX}/{rid}/command", msg)
 
     def site_order(self, order: str, source: str, text: str | None) -> bool:
         return self.publish(T_ORDER, {"schema_version": "site-order.v1", "message_id": f"so-{next(self.seq)}",
                                       "timestamp": now_iso(), "order": order, "source": source, "text": text})
 
-    def execute(self, command: str, source: str, text: str | None = None) -> None:
+    def execute(self, command: str, source: str, text: str | None = None, uid: str | None = None) -> None:
         label = LABELS.get(command, command)
         who = "음성" if source == "voice" else "버튼"
         if command == "stop":
-            sent = [rid for rid in self.robot_ids if self.robot_command(rid, "EMERGENCY_STOP")]
+            sent = [rid for rid in self.robot_ids if self.robot_command(rid, "EMERGENCY_STOP", uid)]
             self.site_order("pause", source, text)
             if sent:
                 self.note("alarm", f"[{who}] 정지 → EMERGENCY_STOP {len(sent)}/{len(self.robot_ids)}대")
             else:
                 self.note("alarm", f"[{who}] 정지 전송 실패 — MQTT 연결 확인! 로봇 전원 스위치로 멈추세요")
         elif command == "resume":
-            cleared = [rid for rid in self.robot_ids if self.robot_command(rid, "CLEAR_ESTOP")]
+            cleared = [rid for rid in self.robot_ids if self.robot_command(rid, "CLEAR_ESTOP", uid)]
             ok = self.site_order("resume", source, text)
             self.note("info" if ok else "warn",
                       f"[{who}] 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(self.robot_ids)}대")
@@ -239,15 +249,30 @@ class Dashboard:
     async def on_client(self, ws, req: dict):
         kind = req.get("type")
         if kind == "command":
-            self.execute(str(req.get("command")), req.get("source", "button"), req.get("text"))
+            self.execute(str(req.get("command")), req.get("source", "button"), req.get("text"), req.get("uid"))
+        elif kind == "latency":
+            self.record_latency(req)
         elif kind == "voice":
             text = str(req.get("text", ""))[:200]
+            uid = str(req.get("uid") or "")[:40] or None
+            t0 = time.perf_counter()
             it = await interpret(text, self.llm)
+            ms = round((time.perf_counter() - t0) * 1000, 1)
             self.note("voice", f"음성 \"{text}\" → {it.to_dict()['label'] or '명령 아님'} ({it.via}"
                                f"{', ' + it.note if it.note else ''})")
-            await ws.send_str(json.dumps({"type": "interpretation", **it.to_dict()}, ensure_ascii=False))
+            await ws.send_str(json.dumps({"type": "interpretation", **it.to_dict(), "uid": uid, "ms": ms}, ensure_ascii=False))
             if it.command and it.immediate:
-                self.execute(it.command, "voice", text)
+                self.execute(it.command, "voice", text, uid)
+
+    def record_latency(self, req: dict) -> None:
+        """브라우저가 잰 음성 지연 한 건을 data/latency.jsonl 에 한 줄로 남긴다 (tools/latency_report.py 로 요약)."""
+        row = {"t": now_iso(), **{k: req.get(k) for k in ("uid", "text", "command", "via", "label", "segments", "total_ms", "ref")}}
+        try:
+            DATA.mkdir(parents=True, exist_ok=True)
+            with open(DATA / "latency.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError as e:
+            log.warning("latency 기록 실패: %s", e)
 
     async def tick(self):
         """1 s 마다 '마지막 응답 몇 초 전' 갱신 (끊김 표시용)."""
