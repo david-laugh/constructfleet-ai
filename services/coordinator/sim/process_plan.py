@@ -44,11 +44,11 @@ STAGES = [
     (2, "로봇 점검", ["P0-03a", "P0-03b", "P0-04"]),
     (3, "현장 확인 (제자리)", ["P0-02b"]),
     (4, "계획·시작 승인", ["P0-05", "P0-06"]),
-    (5, "판대기 접근·정렬", ["P1-01", "P1-02", "P1-03a", "P1-03b", "P1-04"]),
-    (6, "판대기 결합", ["P1-05a", "P1-05b"]),
+    (5, "토공 출발 정렬", ["P1-01", "P1-02", "P1-03a", "P1-03b", "P1-04"]),
+    (6, "작업 승인 (긴 판: 붙기)", ["P1-05a", "P1-05b"]),
     (7, "토공 밀기", ["P2-01", "P2-02", "P2-03"]),
     (8, "잔재 확인·재작업", ["P2-04a", "P2-04b", "P2-05a", "P2-05b"]),
-    (9, "판대기 반납·검증", ["P3-01", "P3-02", "P3-03a", "P3-03b", "P3-04"]),
+    (9, "토공 검증 (긴 판: 반납)", ["P3-01", "P3-02", "P3-03a", "P3-03b", "P3-04"]),
     (10, "역할 배정", ["P4-01", "P4-03", "P4-04a", "P4-04b", "P4-02", "P4-05"]),
     (11, "자재 접근·결합", ["P5-02a", "P5-02b", "P5-02c", "P5-03", "P5-04"]),
     (12, "공동 이송·도착", ["P5-05a", "P5-05b", "P5-06", "P5-07"]),
@@ -109,6 +109,8 @@ class PlanEngine(pf.Engine):
         if s in DOCK_STATES or (s == "P2-05b" and self._p2_05b_moves == 1):
             return "DOCK", "붙기"
         if s in PUSH_STATES:
+            if self.blade and s.startswith("P2"):   # 블레이드는 낮게 달아 초음파를 안 가림 → 일반 전진으로 밂
+                return "FORWARD", "블레이드로 밀기"
             return "PUSH_STEP", "밀기"
         return "MOVE", "이동"
 
@@ -129,6 +131,8 @@ class PlanEngine(pf.Engine):
                 acts[rid] = f"BACKWARD {cm(d)} ({n}번)"
             elif kind in ("DOCK", "PUSH_STEP"):
                 acts[rid] = f"{kind} {cm(d)}"
+            elif kind == "FORWARD":
+                acts[rid] = f"FORWARD {cm(d)} (블레이드)"
             else:
                 want = math.degrees(math.atan2(gy - r.y, gx - r.x))
                 turn = (want - r.heading_deg + 180) % 360 - 180
@@ -213,7 +217,7 @@ def cmd_opt(args):
                 ("출발 일렬 · 하나씩", True, False, rng0)]
     variants += [(f"출발 일렬 · 동시 허용 (판정 거리 {r} m)", True, True, r) for r in (1.5, 2.0, 2.6)]
     print(f"정상 흐름, 이동 오차 없음. 직진 16 cm/s, 회전 10 °/s (이성민 측정). 카메라 화각 {fov:.0f}° (실측)\n")
-    print(f"{'방식':34s} {'총 시간':>7s} {'판대기 접근·결합':>9s} {'자재 이송':>7s} {'회전 합':>7s}  구역 진행")
+    print(f"{'방식':34s} {'총 시간':>7s} {'출발 정렬·결합':>9s} {'자재 이송':>7s} {'회전 합':>7s}  구역 진행")
     for name, inline, par, rng in variants:
         pf.P["cam_range_m"] = rng
         e = PlanEngine("normal", parallel=par)
