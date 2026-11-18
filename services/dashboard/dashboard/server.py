@@ -183,7 +183,9 @@ class Dashboard:
             sent = [rid for rid in robots if self.robot_command(rid, "EMERGENCY_STOP", uid)]
             self.site_order("pause", source, text, robots)
             if sent:
-                self.note("alarm", f"[{who}] {names} 일시정지 → EMERGENCY_STOP {len(sent)}/{len(robots)}대 (나머지 로봇은 계속)")
+                self.note("alarm", f"[{who}] {names} 일시정지 → EMERGENCY_STOP 전송 ({self.reach(sent, robots)}) (나머지 로봇은 계속)")
+                if not any(self.is_online(r) for r in sent):
+                    self.note("alarm", f"[{who}] {names} 연결 안 됨 — 명령이 로봇에 닿지 않습니다. 로봇 전원 스위치로 멈추세요")
             else:
                 self.note("alarm", f"[{who}] {names} 정지 전송 실패 — MQTT 연결 확인! 로봇 전원 스위치로 멈추세요")
         elif robots and command == "resume":
@@ -191,21 +193,25 @@ class Dashboard:
             cleared = [rid for rid in robots if self.robot_command(rid, "CLEAR_ESTOP", uid)]
             ok = self.site_order("resume", source, text, robots)
             self.note("info" if ok else "warn",
-                      f"[{who}] {names} 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(robots)}대")
+                      f"[{who}] {names} 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(robots)}대"
+                      + ("" if all(self.is_online(r) for r in robots) else
+                         f" · 연결 안 됨: {'·'.join(self.name(r) for r in robots if not self.is_online(r))}"))
         elif robots and command == "status":
             self.note("info", f"[{who}] 로봇 상태: " + self.status_summary(robots))
         elif command == "stop":
             sent = [rid for rid in self.robot_ids if self.robot_command(rid, "EMERGENCY_STOP", uid)]
             self.site_order("pause", source, text)
             if sent:
-                self.note("alarm", f"[{who}] 정지 → EMERGENCY_STOP {len(sent)}/{len(self.robot_ids)}대")
+                self.note("alarm", f"[{who}] 정지 → EMERGENCY_STOP 전송 ({self.reach(sent, self.robot_ids)})")
             else:
                 self.note("alarm", f"[{who}] 정지 전송 실패 — MQTT 연결 확인! 로봇 전원 스위치로 멈추세요")
         elif command == "resume":
             cleared = [rid for rid in self.robot_ids if self.robot_command(rid, "CLEAR_ESTOP", uid)]
             ok = self.site_order("resume", source, text)
             self.note("info" if ok else "warn",
-                      f"[{who}] 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(self.robot_ids)}대")
+                      f"[{who}] 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(self.robot_ids)}대"
+                      + ("" if all(self.is_online(r) for r in self.robot_ids) else
+                         f" · 연결 안 됨: {'·'.join(self.name(r) for r in self.robot_ids if not self.is_online(r))}"))
         elif command in ("start", "approve", "pause"):
             ok = self.site_order(command, source, text)
             self.note("info" if ok else "warn", f"[{who}] {label} → {'전송' if ok else '전송 실패 (MQTT 끊김)'}")
@@ -220,12 +226,27 @@ class Dashboard:
         else:
             self.note("warn", f"알 수 없는 명령: {command}")
 
+    def is_online(self, rid: str) -> bool:
+        """로봇이 지금 브로커에 붙어 있나: status 가 online 이고 10초 안에 소식이 있었다."""
+        r = self.robots[rid]
+        return ((r["status"] or {}).get("connection") == "online" and r["last_seen"] is not None
+                and time.time() - r["last_seen"] < 10)
+
+    def reach(self, sent: list[str], robots: list[str]) -> str:
+        """전송 결과 문구. 브로커로 보낸 것과 로봇이 실제로 받을 수 있는 것(연결됨)을 나눠 적는다."""
+        live = [r for r in sent if self.is_online(r)]
+        txt = f"{len(live)}/{len(robots)}대 연결됨"
+        off = [self.name(r) for r in robots if not self.is_online(r)]
+        if off:
+            txt += f" · 연결 안 됨: {'·'.join(off)}"
+        return txt
+
     def status_summary(self, only: list[str] | None = None) -> str:
         parts = []
         for rid in only or self.robot_ids:
             v = self._robot_view(rid)
             tel = v["telemetry"] or {}
-            online = (v["status"] or {}).get("connection") == "online" and v["age_s"] is not None and v["age_s"] < 10
+            online = self.is_online(rid)
             mv = tel.get("battery_mv")
             bat = f"{mv / 1000:.2f} V" if isinstance(mv, (int, float)) else "배터리 ?"
             est = " 정지중" if tel.get("estop") else ""

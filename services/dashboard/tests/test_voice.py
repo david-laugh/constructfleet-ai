@@ -48,3 +48,17 @@ def test_per_robot_interpret():
     assert it.command == "pause" and it.robots == ["mechdog-04"]
     it = asyncio.run(interpret("2호기 작업 시작", None, NAMES))   # 시작은 공정 전체
     assert it.command == "start" and it.robots == []
+
+
+def test_misheard_robot_names():
+    # 크롬 음성 인식 실측 오인식: "1호기" → "1억이"/"1역이", 말끝 잘림 "멈", "1호기 다시"
+    ids = ["mechdog-01", "mechdog-02", "mechdog-03", "mechdog-04"]
+    assert find_robots("1억이 멈춰", ids) == ["mechdog-01"]
+    assert find_robots("이역이 멈춰", ids) == ["mechdog-02"]
+    assert find_robots("3호이 정지", ids) == ["mechdog-03"]
+    it = asyncio.run(interpret("1억이 멈", None, {r: r for r in ids}))
+    assert it.command == "stop" and it.robots == ["mechdog-01"]
+    it = asyncio.run(interpret("1호기 다시", None, {r: r for r in ids}))
+    assert it.command == "resume" and it.robots == ["mechdog-01"]
+    assert match_rules("다시 말해 봐") is None      # '다시' 로 끝날 때만 재개
+    assert match_rules("일시정지") == "pause"       # '멈'·'정지' 보다 일시정지가 먼저
