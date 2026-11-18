@@ -32,7 +32,8 @@ P = {
     "turn_dps": 10.0,         # 회전 (이성민 측정 약 10 °/s)
     "back_mps": 0.068,        # 후진 step 50 (이성민 측정 6.8 cm/s, step 100 후진은 사용 금지)
     "resp_s": (0.34, 0.98),   # 명령 응답 왕복 p50~p95 (이수민 측정)
-    "resp_wait_s": 2.0,       # 여러 대 응답 대기 (P2-02, P5-04)
+    "resp_wait_s": 2.0,       # 여러 대 응답 대기 (P2-02, P5-04). 넘으면 재발행
+    "link_lost_s": 5.0,       # 이 시간 동안 신호가 없으면 로봇 이탈(고장)로 판정 (2026-11-18 팀장님 기준)
     "arrive_tol_m": 0.10,     # 도착 허용 오차
     "align_tol_m": 0.05,      # 판대기 줄 앞뒤 차이
     "align_tol_deg": 5.0,
@@ -524,7 +525,7 @@ class Engine:
             if down:
                 self.operator(f"연결 안 됨 {down}")
         self.t += 2.0
-        self.go("P0-03b", "4대 모두 최근 2초 안 telemetry")
+        self.go("P0-03b", "4대 모두 최근 5초 안 신호 (telemetry)")
 
     def s_P0_03b(self):
         bad = [r.rid for r in self.w.robots.values()
@@ -714,7 +715,8 @@ class Engine:
 
     def _group_dropout(self, missing: list[str]):
         """P1~P3 판대기 작업 중 이탈: 전원 정지 후 관리자 알림 (3대로 계속할지는 미정)."""
-        self.note(f"응답 없음 {missing} → 전원 STOP")
+        self.t += P["link_lost_s"] - P["resp_wait_s"]   # 응답 대기 뒤 신호 없음이 5초가 될 때까지
+        self.note(f"{missing} {P['link_lost_s']:.0f}초 동안 신호 없음 → 이탈 판정, 전원 STOP")
         what = "토공(블레이드) 중" if self.blade else "판대기 작업 중"
         self.operator(f"{what} 로봇 이탈 {missing} → 전원 정지, 재계획 필요")
 
@@ -1135,9 +1137,10 @@ class Engine:
 
     def _laborer_dropout(self, missing: list[str]):
         """P4~P5 이탈: 그 로봇을 빼고 P4-03 부터 다시 배정 (같은 구역)."""
+        self.t += P["link_lost_s"] - P["resp_wait_s"]   # 신호 없음이 5초가 될 때까지
         for rid in missing:
             self.excluded.add(rid)
-        self.note(f"레이버러 이탈 {missing} → 빼고 재배정")
+        self.note(f"레이버러 {missing} {P['link_lost_s']:.0f}초 동안 신호 없음 → 이탈 판정, 빼고 재배정")
         if self.jobs:   # 동시 진행 중: 이 구역 레이버러만 풀고 다른 구역은 계속
             for rid in self.laborers:
                 self.w.robots[rid].role = None
