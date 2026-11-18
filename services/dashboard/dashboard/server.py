@@ -23,6 +23,7 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 from aiohttp import WSMsgType, web
 
+from dashboard.fall import FALL_DEG, RECOVER_DEG, FallWatch
 from dashboard.maps import MapStore, to_message, validate
 from dashboard.voice import LABELS, LlmInterpreter, interpret
 
@@ -49,7 +50,10 @@ class Dashboard:
         self.args = args
         self.robot_ids = [r["robot_id"] for r in cfg["robots"]]
         self.robots: dict[str, dict] = {rid: {"telemetry": None, "status": None, "last_seen": None,
-                                              "last_result": None} for rid in self.robot_ids}
+                                              "last_result": None, "fallen": False, "tilt_deg": None}
+                                        for rid in self.robot_ids}
+        fall_deg = float(cfg.get("fall_deg", FALL_DEG))   # robots.json 에서 바꿀 수 있음
+        self.falls = {rid: FallWatch(fall_deg, min(RECOVER_DEG, fall_deg - 10)) for rid in self.robot_ids}
         self.process: dict | None = None
         self.poses: dict[str, dict] = {}
         self.maps = MapStore(DATA / "maps")
@@ -118,6 +122,13 @@ class Dashboard:
         if kind == "telemetry":
             r["telemetry"] = data
             r["last_seen"] = time.time()
+            fw = self.falls[rid]
+            change = fw.update(data)
+            r["fallen"], r["tilt_deg"] = fw.fallen, None if fw.tilt is None else round(fw.tilt)
+            if change == "fell":
+                self.note("alarm", f"⚠ {self.name(rid)} 넘어짐 — 기울기 {r['tilt_deg']}°. 주변 확인 후 로봇을 세워 주세요")
+            elif change == "recovered":
+                self.note("info", f"{self.name(rid)} 다시 섰음 (기울기 {r['tilt_deg']}°)")
         elif kind == "status":
             r["status"] = data
             if data.get("connection") == "online":

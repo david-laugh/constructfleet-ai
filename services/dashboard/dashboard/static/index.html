@@ -23,6 +23,20 @@
   </div>
 </header>
 
+<!-- 넘어짐 경고: 로봇이 쓰러지면 화면 위쪽 가운데에 뜬다 (확인을 누르면 숨김, 다른 로봇이 또 넘어지면 다시 뜸) -->
+<div id="fallAlert" class="fall-alert hidden" role="alert" aria-live="assertive">
+  <svg class="fall-sign" viewBox="0 0 100 88" aria-hidden="true">
+    <path d="M50 4 L96 84 H4 Z" fill="#f5c400" stroke="#111" stroke-width="7" stroke-linejoin="round"/>
+    <rect x="45" y="30" width="10" height="30" rx="3" fill="#111"/>
+    <circle cx="50" cy="71" r="6" fill="#111"/>
+  </svg>
+  <div class="fall-body">
+    <div class="fall-title">WARNING</div>
+    <div id="fallText" class="fall-text">로봇 넘어짐</div>
+  </div>
+  <button id="fallAck" class="fall-ack">확인</button>
+</div>
+
 <section class="stages card">
   <div class="stage-row" id="stages"></div>
   <div id="stageText" class="muted">공정 상태 없음</div>

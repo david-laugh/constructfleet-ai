@@ -71,8 +71,31 @@ function updateRobot(id, d) {
   el.querySelector(".volt").textContent = v === null ? "— V" :
     `${v.toFixed(2)} V` + (cls === "bad" ? " 교체!" : cls === "low" ? " 주의" : "");
   el.querySelector(".meta").textContent = stateText;
-  el.querySelector(".tags").innerHTML = tel.estop ? `<span class="tag estop">정지 ${tel.estop_reason || ""}</span>` : "";
+  el.querySelector(".tags").innerHTML = (d.fallen ? `<span class="tag fall">⚠ 넘어짐</span>` : "") +
+    (tel.estop ? `<span class="tag estop">정지 ${tel.estop_reason || ""}</span>` : "");
+  el.classList.toggle("fallen", !!d.fallen);
+  showFalls();
 }
+
+// ---------------------------------------------------------------- 넘어짐 경고
+// 넘어진 로봇이 있으면 WARNING 표지판을 띄운다. '확인' 은 지금 넘어진 로봇들만 숨김 — 다른 로봇이 넘어지거나
+// 같은 로봇이 일어섰다가 다시 넘어지면 또 뜬다.
+const fallAcked = new Set();
+function showFalls() {
+  const fallen = cfg.robots.filter((r) => robots[r.robot_id] && robots[r.robot_id].fallen);
+  for (const id of [...fallAcked]) if (!fallen.some((r) => r.robot_id === id)) fallAcked.delete(id);
+  const fresh = fallen.filter((r) => !fallAcked.has(r.robot_id));
+  $("fallAlert").classList.toggle("hidden", fresh.length === 0);
+  if (!fresh.length) return;
+  $("fallText").textContent = fresh.map((r) => {
+    const t = robots[r.robot_id].tilt_deg;
+    return `${r.name || r.robot_id} 넘어짐` + (typeof t === "number" ? ` (기울기 ${t}°)` : "");
+  }).join(" · ") + " — 주변 확인 후 세워 주세요";
+}
+$("fallAck").onclick = () => {
+  cfg.robots.forEach((r) => { if (robots[r.robot_id] && robots[r.robot_id].fallen) fallAcked.add(r.robot_id); });
+  showFalls();
+};
 
 // ---------------------------------------------------------------- 공정 단계
 function showProcess(p) {

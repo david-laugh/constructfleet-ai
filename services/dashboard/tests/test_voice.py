@@ -62,3 +62,19 @@ def test_misheard_robot_names():
     assert it.command == "resume" and it.robots == ["mechdog-01"]
     assert match_rules("다시 말해 봐") is None      # '다시' 로 끝날 때만 재개
     assert match_rules("일시정지") == "pause"       # '멈'·'정지' 보다 일시정지가 먼저
+
+
+def test_beon_same_as_hogi():
+    # "1번 멈춰" 류는 모두 "1호기 멈춰" 와 같은 결과
+    ids = ["mechdog-01", "mechdog-02", "mechdog-03", "mechdog-04"]
+    names = {r: r for r in ids}
+    want = asyncio.run(interpret("1호기 멈춰", None, names)).to_dict()
+    for t in ("1번 멈춰", "일번 멈춰", "1번 로봇 멈춰", "로봇 1번 멈춰", "1 번 멈춰", "일 번 멈춰"):
+        got = asyncio.run(interpret(t, None, names)).to_dict()
+        assert (got["command"], got["robots"], got["label"]) == (want["command"], want["robots"], want["label"]), t
+    assert find_robots("3번 정지", ids) == ["mechdog-03"]
+    assert find_robots("이번 로봇 멈춰", ids) == ["mechdog-02"]
+    assert find_robots("1번 2번 멈춰", ids) == ["mechdog-01", "mechdog-02"]
+    # 번호가 아닌 '번' 은 로봇으로 보지 않음 → 전체 정지
+    for t in ("이번에 멈춰", "두 번 멈춰", "한번 멈춰", "세 번째 멈춰", "1번째 멈춰"):
+        assert find_robots(t, ids) == [], t
