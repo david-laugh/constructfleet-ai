@@ -1,4 +1,4 @@
-"""QMIX / COMA / MAPPO on the common Dec-POMDP (2026-11-19 extension). Correctness of the algorithm pieces and the
+"""QMIX / COMA / MAPPO on the common Dec-POMDP (2026-11-18 extension). Correctness of the algorithm pieces and the
 shared interfaces; these tests say nothing about how well a policy performs."""
 
 from __future__ import annotations

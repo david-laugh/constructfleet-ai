@@ -1,4 +1,4 @@
-"""Navigation mode CLI + evaluation harness (2026-11-19). Simulation only."""
+"""Navigation mode CLI + evaluation harness (2026-11-18). Simulation only."""
 
 from __future__ import annotations
 

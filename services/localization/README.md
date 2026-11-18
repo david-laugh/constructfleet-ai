@@ -1409,9 +1409,9 @@ python -m pytest tests/test_nav_shared_world.py -q
 
 모든 Pose 는 `source: simulated` 이고 로봇은 실제로 움직이지 않는다. 경로는 격자 계획이며 주행 가능성(방향·드리프트·로봇 간 충돌)은 검증하지 않았다.
 
-## 23. A* / MARL(QMIX) 이중 Navigation — 가상 4대 이동 시뮬레이션 (2026-11-19)
+## 23. A* / MARL(QMIX) 이중 Navigation — 가상 4대 이동 시뮬레이션 (2026-11-18)
 
-상세: [`docs/reports/member-04/2026-11-19-part-b-astar-marl-navigation.md`](../../docs/reports/member-04/2026-11-19-part-b-astar-marl-navigation.md)
+상세: [`docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md`](../../docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md)
 
 | 파일 (`src/localization/nav/`) | 내용 |
 |---|---|
@@ -1436,7 +1436,7 @@ python -m localization.nav evaluate-nav --checkpoint <ck0> --checkpoint <ck1> --
 
 ### 23.1 직접 학습하기 (설정 파일)
 
-`config/navigation/qmix-train.v1.json` 이 편집용 학습 설정이다 (`train-marl --write-config <파일>` 로 새로 만들 수 있다). 11-19 실행보다 길게 잡아 두었다:
+`config/navigation/qmix-train.v1.json` 이 편집용 학습 설정이다 (`train-marl --write-config <파일>` 로 새로 만들 수 있다). 11-18 실행보다 길게 잡아 두었다:
 
 | 단계 | 에피소드 | 에피소드 최대 길이 | 통과 기준 (검증 성공률) |
 |---|---|---|---|
@@ -1447,8 +1447,8 @@ python -m localization.nav evaluate-nav --checkpoint <ck0> --checkpoint <ck1> --
 
 - `stages[].max_episodes` 에피소드 수, `stages[].env.max_ticks` 에피소드 길이(1 틱 = 0.5 s), `stages[].pass_success` 통과 기준, `stages[].stop_on_pass` (false 면 기준을 넘어도 예산을 끝까지 씀), `stages[].env` / `stages[].mission` 지도·장애물·노이즈 조건, `qmix` 학습률·탐색(`eps_decay_steps`)·버퍼 등. 모르는 키는 시작 전에 오류로 거부한다.
 - `motion` (최상위): 모든 단계에 적용되는 이동 모델. 기본값은 실측 — 전진 9.1 cm/s, **후진 6.8 cm/s**, 좌/우 회전 11.0 / 10.1 °/s (`docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md`, = `firmware/mechdog/config/calibration.json`), 출처는 `motion._sources` 에 적혀 있다. `noise` 로 옆 밀림·회전 오차를 켤 수 있다. 단계 `env.motion` 을 따로 주면 그 단계만 바뀐다.
-- 11-19 에 학습한 Checkpoint 는 후진 9.1 cm/s(가정값) 환경에서 학습했다. 후진 속도를 바꾼 뒤 새로 학습하는 결과와 직접 비교할 때 유의한다.
-- 예상 시간 (이 PC, seed 당 1 프로세스, 4 threads, 11-19 실측 속도 기준 추정): 단계 1 약 0.5 시간, 단계 2–4 각 2.5–4 시간, 전체 약 10–12 시간. 여러 seed 는 프로세스를 따로 띄운다.
+- 11-18 에 학습한 Checkpoint 는 후진 9.1 cm/s(가정값) 환경에서 학습했다. 후진 속도를 바꾼 뒤 새로 학습하는 결과와 직접 비교할 때 유의한다.
+- 예상 시간 (이 PC, seed 당 1 프로세스, 4 threads, 11-18 실측 속도 기준 추정): 단계 1 약 0.5 시간, 단계 2–4 각 2.5–4 시간, 전체 약 10–12 시간. 여러 seed 는 프로세스를 따로 띄운다.
 - 중단 후 재개: `--resume <out>/latest.pt` (검증 때마다 저장). 리플레이 버퍼는 저장하지 않으므로 재개 직후 다시 채운다.
 
 ```powershell

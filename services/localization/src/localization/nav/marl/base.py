@@ -33,7 +33,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 FORMAT = "dogistics-marl.v1"
-LEGACY_FORMATS = {"dogistics-qmix.v1": "qmix"}  # 11-19 pilot checkpoints
+LEGACY_FORMATS = {"dogistics-qmix.v1": "qmix"}  # 11-18 pilot checkpoints
 ALGORITHMS = ("qmix", "coma", "mappo")
 
 

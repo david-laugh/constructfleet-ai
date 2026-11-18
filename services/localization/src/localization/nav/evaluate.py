@@ -4,7 +4,7 @@ Same for every method: mission (blueprint, hidden obstacles, starts, goals), env
 fusion policy, comm delay, noise, dynamic events), seeds, execution safety checker, collision validator, metrics.
 Missions come from EVAL_SEEDS (never used for training or validation): every map / goal combination is unseen.
 
-Scenarios (task 2026-11-19 extension)
+Scenarios (task 2026-11-18 extension)
     A_single       1 robot, static map, known obstacles, random goal
     B_crossing     4 robots, known map, start->goal lines of >= 2 robot pairs cross (simultaneous-motion risk)
     C_partial      4 robots, limited FOV, hidden obstacles, shared world model
@@ -151,3 +151,71 @@ def table(results: dict) -> str:
                         f"{_fmt(a['sim_time_s_success'], 1)} | {_fmt(a['travel_m'])} | "
                         f"{_fmt(a['shared_map_coverage'])} | {_fmt(a['comm_kb'], 0)} | {f or '-'} |")
     return "\n".join(rows) + "\n"
+
+
+# ============================================================================================ results page
+ALGO_BGR = {"qmix": (200, 90, 0), "coma": (0, 120, 220), "mappo": (150, 0, 150), "astar": (60, 60, 60)}
+
+
+def plot_algorithm_curves(runs: dict, out: Path, w: int = 960, h: int = 380) -> Path:
+    """runs: {algorithm: [metrics.json dict per training seed]}. Validation success (greedy, validation missions of
+    the CURRENT stage) against environment steps; thin line per seed, thick line = mean over seeds at each
+    evaluation index. Stage boundaries (shared env-step budget) drawn as vertical lines."""
+    import cv2
+
+    from .sim_viz import _encode_png
+
+    img = np.full((h, w, 3), 255, np.uint8)
+    x0, y0, x1, y1 = 60, 40, w - 20, h - 60
+    maxx = max((e["env_steps"] for rs in runs.values() for r in rs for e in r.get("evals", [])), default=1)
+    cv2.rectangle(img, (x0, y0), (x1, y1), (180, 180, 180), 1)
+    for v in (0, 0.25, 0.5, 0.75, 1.0):
+        y = int(y1 - v * (y1 - y0))
+        cv2.line(img, (x0, y), (x1, y), (235, 235, 235), 1)
+        cv2.putText(img, f"{v:g}", (x0 - 36, y + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (90, 90, 90), 1, cv2.LINE_AA)
+    bounds, acc = [], 0
+    for rs in runs.values():
+        for sr in (rs[0].get("stage_results") or []) if rs else []:
+            acc += sr.get("env_steps", 0)
+            bounds.append(acc)
+        break
+    for b in bounds[:-1]:
+        x = int(x0 + b / maxx * (x1 - x0))
+        cv2.line(img, (x, y0), (x, y1), (200, 200, 200), 1)
+    px = lambda e: int(x0 + e["env_steps"] / maxx * (x1 - x0))  # noqa: E731
+    py = lambda v: int(y1 - v * (y1 - y0))  # noqa: E731
+    for k, (algo, rs) in enumerate(runs.items()):
+        col = ALGO_BGR.get(algo, (0, 0, 0))
+        for r in rs:
+            pts = [(px(e), py(e["success_rate"])) for e in r.get("evals", [])]
+            if len(pts) > 1:
+                cv2.polylines(img, [np.array(pts, np.int32)], False, tuple(int(c * 0.4 + 150) for c in col), 1,
+                              cv2.LINE_AA)
+        n = min((len(r.get("evals", [])) for r in rs), default=0)
+        if n > 1:
+            mean = [(int(np.mean([px(r["evals"][i]) for r in rs])), py(np.mean([r["evals"][i]["success_rate"] for r in rs])))
+                    for i in range(n)]
+            cv2.polylines(img, [np.array(mean, np.int32)], False, col, 2, cv2.LINE_AA)
+        cv2.putText(img, f"{algo.upper()} ({len(rs)} seeds)", (x0 + 10 + 170 * k, h - 30), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, col, 1, cv2.LINE_AA)
+    cv2.putText(img, "validation all-agent success (current stage) vs environment steps; grey lines = stage ends",
+                (x0, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (40, 40, 40), 1, cv2.LINE_AA)
+    cv2.putText(img, f"env steps 0 .. {maxx:,}", (x1 - 180, h - 30), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (90, 90, 90), 1,
+                cv2.LINE_AA)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(_encode_png(img))
+    return out
+
+
+def budget_table(runs: dict) -> list[dict]:
+    """Training cost per algorithm (mean / per seed): env steps, episodes, gradient updates, wall time, params."""
+    rows = []
+    for algo, rs in runs.items():
+        for r in rs:
+            hist = r.get("history") or []
+            rows.append({"algorithm": algo, "seed": (r.get("compute") or {}).get("seed", None),
+                         "env_steps": r.get("env_steps"), "episodes": len(hist), "updates": r.get("updates"),
+                         "wall_s": r.get("wall_s"), "params": r.get("model_size"),
+                         "stages_passed": [s.get("passed") for s in r.get("stage_results") or []],
+                         "compute": r.get("compute")})
+    return rows

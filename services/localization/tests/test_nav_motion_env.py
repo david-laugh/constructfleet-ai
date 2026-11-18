@@ -1,4 +1,4 @@
-"""Part B 2026-11-19 (P0): macro-action motion, collision checking, Dec-POMDP env, A* baseline, mode selection.
+"""Part B 2026-11-18 (P0): macro-action motion, collision checking, Dec-POMDP env, A* baseline, mode selection.
 
 All SIMULATED. Tests check the simulator / interfaces behave as specified, not that a real MechDog drives this way.
 """
@@ -27,7 +27,7 @@ RES = 0.05
 
 def bp(w=2.0, h=2.0, obstacles=()):
     return {"schema_version": "site-blueprint.v1", "blueprint_id": "t", "map_id": "t", "map_version": 1,
-            "timestamp": "2026-11-19T00:00:00.000Z",
+            "timestamp": "2026-11-18T00:00:00.000Z",
             "coordinate_frame": {"frame_id": "map", "origin": "bottom_left", "x_axis": "right", "y_axis": "up",
                                  "units": "m"},
             "width_m": w, "height_m": h, "zones": [], "obstacles": list(obstacles)}

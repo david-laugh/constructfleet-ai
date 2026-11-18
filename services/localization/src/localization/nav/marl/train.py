@@ -115,7 +115,7 @@ def motion_block() -> dict:
 
 def training_config_template(algorithm: str = "qmix", episodes=(2000, 4000, 3000, 2000),
                              max_ticks=(400, 600, 600, 600)) -> dict:
-    """An editable config for `train-marl --config`. Default = longer than the 11-19 pilot: 4-5x the episodes and
+    """An editable config for `train-marl --config`. Default = longer than the 11-18 pilot: 4-5x the episodes and
     1.5x the episode length (stage 1: 200 s, stages 2-4: 300 s of simulated time)."""
     from .coma import COMAConfig
     from .mappo import MAPPOConfig

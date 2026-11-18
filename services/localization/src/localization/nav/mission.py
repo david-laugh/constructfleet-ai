@@ -158,7 +158,7 @@ def generate_mission(seed: int, cfg: MissionConfig | None = None, robot_ids=ROBO
         hidden = {f"hidden-{i + 1}": _rand_shape(rng, cfg, size)
                   for i in range(int(rng.integers(cfg.n_hidden[0], cfg.n_hidden[1] + 1)))}
         bp = {"schema_version": "site-blueprint.v1", "blueprint_id": f"bp-sim-{seed}", "map_id": f"sim-{seed}",
-              "map_version": 1, "timestamp": "2026-11-19T00:00:00.000Z",
+              "map_version": 1, "timestamp": "2026-11-18T00:00:00.000Z",
               "coordinate_frame": {"frame_id": "map", "origin": "bottom_left", "x_axis": "right", "y_axis": "up",
                                    "units": "m"},
               "width_m": size, "height_m": size, "zones": _zones(rng, size), "obstacles": obstacles}

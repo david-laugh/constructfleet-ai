@@ -1,4 +1,4 @@
-"""QMIX / CTDE (2026-11-19): learning loop, checkpoints, decentralised inference, mode integration.
+"""QMIX / CTDE (2026-11-18): learning loop, checkpoints, decentralised inference, mode integration.
 
 These tests check the machinery runs and is reproducible; they say nothing about how good a trained policy is.
 """

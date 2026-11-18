@@ -115,7 +115,7 @@
 - Part D 는 공유 지도를 읽기만 한다 (작업 할당·상태 머신은 Part D 소관, Part B 는 중복 구현하지 않음). 로봇 상태표의 `current_goal` 은 `nav/request`, `navigation_status` 는 `nav/status` 에서 채운다.
 - ACL: 세 토픽 모두 기존 `dogistics-pc` 의 `dogistics/nav/#`, `dogistics/robots/+/nav/#` readwrite 범위 안이라 **변경 없음**. 로봇이 직접 관측을 발행하게 되면 그때 `pattern write dogistics/robots/%u/nav/observation` 한 줄만 추가한다 (아직 추가하지 않음).
 
-### 4.3 Navigation Mode 선택 — Part B (2026-11-19, 제안·미구현 토픽)
+### 4.3 Navigation Mode 선택 — Part B (2026-11-18, 제안·미구현 토픽)
 
 Part B 는 같은 Mission Map·Shared World Model 위에서 두 Navigation 전략을 제공한다: `astar` (독립 A* + 경로 추종 규칙, 기본값) 와 `marl` (QMIX 학습 정책, 학습 Checkpoint 필요).
 현재 선택 방법은 PC 쪽 설정·CLI 뿐이다: `services/localization/config/navigation/navigation.v1.json` 의 `default_mode`, 또는 `python -m localization.nav simulate --navigation-mode astar|marl`.
