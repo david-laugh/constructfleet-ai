@@ -157,7 +157,7 @@ def test_cli_train_from_config_file(tmp_path):
     out = tmp_path / "run"
     assert main(["train-marl", "--config", str(cfg), "--seed", "3", "--out", str(out)]) == 0
     meta = json.loads((out / "final.json").read_text(encoding="utf-8"))
-    assert meta["qmix_config"]["seed"] == 3 and meta["qmix_config"]["hidden"] == [16, 8]
+    assert meta["algorithm"] == "qmix" and meta["config"]["seed"] == 3 and meta["config"]["hidden"] == [16, 8]
     assert meta["train_state"]["total_episodes"] == 2 and meta["env_config"]["max_ticks"] == 30
 
 

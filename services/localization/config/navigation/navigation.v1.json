@@ -8,8 +8,10 @@
   "fallback": null,
   "fallback_note": "null = a marl failure is an error. 'astar' = explicit, logged fallback (recorded in the run summary).",
   "marl": {
+    "algorithm": "qmix",
+    "algorithm_note": "qmix | coma | mappo; must match the checkpoint (checked)",
     "checkpoint": null,
-    "checkpoint_note": "path to a dogistics-qmix.v1 checkpoint (python -m localization.nav train-marl); required for mode marl",
+    "checkpoint_note": "path to a dogistics-marl.v1 checkpoint (qmix, coma or mappo) (python -m localization.nav train-marl); required for mode marl",
     "execution_site": "central_pc",
     "execution_site_note": "where per-robot policies run on hardware: central_pc | robot (robot not possible today: ESP32 MicroPython firmware)"
   },

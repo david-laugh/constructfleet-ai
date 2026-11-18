@@ -12,20 +12,20 @@ from localization.nav.mission import EVAL_SEEDS
 
 
 def test_evaluation_missions_are_unseen_and_identical_across_modes():
-    a = missions_for("S3_partial", 3)
-    b = missions_for("S3_partial", 3)
+    a = missions_for("C_partial", 3)
+    b = missions_for("C_partial", 3)
     assert [m.to_dict() for m in a] == [m.to_dict() for m in b]
     assert all(m.seed >= EVAL_SEEDS.start for m in a)
     assert missions_for("demo", 5)[0].mission_id == "site-demo"
-    assert {m.mission_id for m in missions_for("S2_known", 3)}.isdisjoint({m.mission_id for m in a})
+    assert {m.mission_id for m in missions_for("B_crossing", 3)}.isdisjoint({m.mission_id for m in a})
 
 
 def test_evaluate_astar_reports_aggregates_and_table(tmp_path):
-    res = evaluate(["astar"], [], ["S1_single"], 2, tmp_path, log=lambda m: None)
-    agg = res["results"]["S1_single"]["astar"]["aggregate"]
+    res = evaluate(["astar"], [], ["A_single"], 2, tmp_path, log=lambda m: None)
+    agg = res["results"]["A_single"]["astar"]["aggregate"]
     assert agg["runs"] == 1 and 0 <= agg["success_rate"]["mean"] <= 1
-    assert (tmp_path / "evaluation.json").is_file() and "| S1_single | astar |" in table(res)
-    assert res["conditions"]["S1_single"]["env"] == SCENARIOS["S1_single"][0]
+    assert (tmp_path / "evaluation.json").is_file() and "| A_single | astar |" in table(res)
+    assert res["conditions"]["A_single"]["env"] == SCENARIOS["A_single"][0]
 
 
 def test_cli_simulate_astar_records_mode_and_rejects_bad_requests(tmp_path, capsys):
@@ -48,6 +48,8 @@ def test_cli_explicit_fallback_is_recorded(tmp_path):
     assert main(["simulate", "--navigation-mode", "marl", "--checkpoint", str(tmp_path / "none.pt"), "--fallback",
                  "astar", "--frame-every", "400", "--out", str(out)]) == 0
     s = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-    ctl = s["modes"]["marl"]["controller"]
+    (key,) = s["modes"]
+    assert key.startswith("marl:")  # requested mode stays visible in the record
+    ctl = s["modes"][key]["controller"]
     assert ctl["mode"] == "astar" and ctl["fallback_from"].startswith("marl:")
-    assert s["modes"]["marl"]["metrics"]["fallback_from"].startswith("marl:")
+    assert s["modes"][key]["metrics"]["fallback_from"].startswith("marl:")
