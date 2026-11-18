@@ -1,0 +1,205 @@
+"""QMIX training with a 4-stage curriculum, validation, checkpoints and resume. Simulation only.
+
+    stage 1  1 robot, small fields, few obstacles, blueprint complete            -> single-robot goal reaching
+    stage 2  4 robots, blueprint complete (no hidden obstacles), own goals each    -> joint goal completion
+    stage 3  4 robots, hidden obstacles, partial observation, shared world model   -> sharing obstacle information
+    stage 4  + dynamic obstacles, goal changes, comm delay, localization dropouts, observation noise
+A stage is passed when the greedy policy's success rate on its validation missions reaches `pass_success`, or after
+`max_episodes` (then the next stage starts anyway and the report says the threshold was NOT met).
+
+Seeds: training missions come from TRAIN_SEEDS, validation from a separate block of the training range
+(VALIDATION_BASE...), final evaluation (evaluate.py) from EVAL_SEEDS: three disjoint sets.
+Replay buffer contents are not saved; a resumed run refills the buffer.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from ..controllers import MARLNavigationController
+from ..episode import run_episode, summarize
+from ..mission import MissionConfig, generate_mission
+from .env import EnvConfig, MultiRobotNavEnv
+from .qmix import LearnerPolicy, QMixConfig, QMIXLearner
+
+VALIDATION_BASE = 900_000  # validation missions: 900000 + i (inside the training range, never sampled for training)
+TRAIN_SAMPLE_MAX = VALIDATION_BASE
+
+
+@dataclass
+class StageConfig:
+    name: str
+    env: dict  # EnvConfig overrides
+    mission: dict  # MissionConfig overrides
+    max_episodes: int
+    pass_success: float
+    eval_every: int = 50
+    eval_episodes: int = 20
+    eps_restart: float | None = None  # epsilon when the stage starts (None = keep decaying)
+
+
+def default_curriculum(scale: float = 1.0) -> list[StageConfig]:
+    e = lambda n: max(10, int(n * scale))  # noqa: E731
+    return [
+        StageConfig("stage1_single", {"knowledge": "blueprint_full", "max_ticks": 300},
+                    {"n_robots": 1, "sizes_m": (1.5, 2.0), "n_obstacles": (0, 2), "n_hidden": (0, 0)},
+                    e(600), 0.8, eval_every=e(50)),
+        StageConfig("stage2_four_known", {"knowledge": "blueprint_full", "max_ticks": 400},
+                    {"n_robots": 4, "n_hidden": (0, 0)}, e(800), 0.6, eval_every=e(50), eps_restart=0.3),
+        StageConfig("stage3_partial_shared", {"knowledge": "shared", "max_ticks": 400},
+                    {"n_robots": 4, "n_hidden": (0, 2)}, e(600), 0.5, eval_every=e(50), eps_restart=0.2),
+        StageConfig("stage4_dynamic_noisy", {"knowledge": "shared", "max_ticks": 400, "dynamic_obstacles": (0, 2),
+                                             "comm_delay_ticks": 1, "loc_dropout_prob": 0.005,
+                                             "obs_false_occupied": 0.002, "obs_missed_occupied": 0.02,
+                                             "goal_change_prob": 0.3},
+                    {"n_robots": 4, "n_hidden": (0, 2)}, e(400), 0.4, eval_every=e(50), eps_restart=0.15),
+    ]
+
+
+def make_env(stage: StageConfig) -> MultiRobotNavEnv:
+    return MultiRobotNavEnv(EnvConfig(**stage.env))
+
+
+def mission_cfg(stage: StageConfig) -> MissionConfig:
+    return MissionConfig(**stage.mission)
+
+
+def collect_episode(env: MultiRobotNavEnv, learner: QMIXLearner, mission, seed: int, explore: bool = True,
+                    train: bool = True) -> dict:
+    """One episode with the learner's agents; semi-MDP transitions at decision ticks go to the replay buffer."""
+    g = learner.cfg.gamma
+    obs, info = env.reset(seed=seed, options={"mission": mission})
+    agents = env.possible_agents
+    pending, R, k, ret, losses = None, 0.0, 0, 0.0, []
+
+    def pack():
+        O = np.stack([obs[a] for a in agents])
+        M = np.stack([info[a]["action_mask"] for a in agents])
+        act = np.array([info[a]["active"] for a in agents])
+        return O, env.state(), M, act
+
+    while True:
+        if any(info[a]["needs_decision"] for a in agents):
+            O, S, M, act = pack()
+            if pending is not None and train:
+                learner.buffer.add(*pending, R, g ** k, O, S, M, 0.0)
+            a = learner.act(O, M, explore)
+            pending = (O, S, a, M, act)
+            R, k = 0.0, 0
+            learner.steps += 1
+            if train and learner.steps % learner.cfg.update_every == 0:
+                loss = learner.update()
+                if loss is not None:
+                    losses.append(loss)
+            acts = {agents[i]: int(a[i]) for i in range(len(agents)) if info[agents[i]]["needs_decision"]}
+        else:
+            acts = {}
+        obs, rew, term, trunc, info = env.step(acts)
+        r = env.team_reward
+        R += (g ** k) * r
+        k += 1
+        ret += r
+        if any(term.values()) or any(trunc.values()):
+            if pending is not None and train:
+                O, S, M, act = pack()
+                learner.buffer.add(*pending, R, g ** k, O, S, M, 1.0 if any(term.values()) else 0.0)
+            break
+    m = env.metrics()
+    m.update(team_return=round(ret, 3), mean_loss=None if not losses else round(float(np.mean(losses)), 5))
+    return m
+
+
+def validate(learner: QMIXLearner, stage: StageConfig, n: int, base: int = VALIDATION_BASE) -> dict:
+    env = make_env(stage)
+    ctl = MARLNavigationController(None, policy=LearnerPolicy(learner), encoder=env.encoder)
+    mc = mission_cfg(stage)
+    res = [run_episode(env, ctl, generate_mission(base + i, mc), seed=base + i) for i in range(n)]
+    return summarize(res)
+
+
+@dataclass
+class TrainState:
+    stage_index: int = 0
+    stage_episode: int = 0
+    total_episodes: int = 0
+    stage_results: list = field(default_factory=list)
+    history: list = field(default_factory=list)  # per-episode summaries (compact)
+    evals: list = field(default_factory=list)
+    wall_s: float = 0.0
+    seed: int = 0
+
+
+def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, qcfg: QMixConfig | None = None,
+          seed: int = 0, resume: str | Path | None = None, log=print, stop_after_stage: int | None = None) -> dict:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    cur = curriculum or default_curriculum()
+    probe = make_env(cur[0])
+    if resume:
+        learner, ck = QMIXLearner.load(resume, probe.spec())
+        st = TrainState(**{k: v for k, v in ck["train_state"].items() if k in TrainState.__dataclass_fields__})
+        log(f"resumed from {resume}: stage {st.stage_index}, episode {st.total_episodes}, steps {learner.steps}")
+    else:
+        learner = QMIXLearner(probe.spec(), qcfg or QMixConfig(seed=seed))
+        st = TrainState(seed=seed)
+    rng = np.random.default_rng(seed + st.total_episodes)
+    t_start = time.time() - st.wall_s
+    (out / "curriculum.json").write_text(json.dumps([asdict(s) for s in cur], indent=2, default=str), encoding="utf-8")
+
+    def save(tag):
+        env_cfg = make_env(cur[min(st.stage_index, len(cur) - 1)]).cfg.to_dict()
+        st.wall_s = time.time() - t_start
+        p = learner.save(out / f"{tag}.pt", env_cfg, asdict(st), st.evals)
+        (out / "metrics.json").write_text(json.dumps({"evals": st.evals, "stage_results": st.stage_results,
+                                                      "history": st.history}, indent=1, default=str), encoding="utf-8")
+        return p
+
+    while st.stage_index < len(cur):
+        stage = cur[st.stage_index]
+        env, mc = make_env(stage), mission_cfg(stage)
+        if st.stage_episode == 0 and stage.eps_restart is not None:
+            c = learner.cfg
+            frac = (c.eps_start - stage.eps_restart) / max(1e-9, c.eps_start - c.eps_end)
+            learner.steps = min(learner.steps, int(frac * c.eps_decay_steps))
+        passed = False
+        log(f"== {stage.name}: up to {stage.max_episodes} episodes, pass at success >= {stage.pass_success}")
+        while st.stage_episode < stage.max_episodes:
+            s = int(rng.integers(0, TRAIN_SAMPLE_MAX))
+            m = collect_episode(env, learner, generate_mission(s, mc), s)
+            st.stage_episode += 1
+            st.total_episodes += 1
+            st.history.append({"ep": st.total_episodes, "stage": st.stage_index, "ret": m["team_return"],
+                               "succ": m["success"], "goals": m["goals_reached"], "coll": m["collisions"],
+                               "ticks": m["ticks"], "eps": round(learner.epsilon, 3), "loss": m["mean_loss"]})
+            if st.stage_episode % stage.eval_every == 0 or st.stage_episode == stage.max_episodes:
+                v = validate(learner, stage, stage.eval_episodes)
+                rec = {"stage": stage.name, "stage_episode": st.stage_episode, "total_episodes": st.total_episodes,
+                       "steps": learner.steps, "updates": learner.updates, "epsilon": round(learner.epsilon, 3),
+                       "wall_s": round(time.time() - t_start, 1), **v}
+                st.evals.append(rec)
+                recent = st.history[-stage.eval_every:]
+                log(f"[{stage.name} ep {st.stage_episode}] val success {v['success_rate']} goals {v['goal_rate']} "
+                    f"coll/ep {v['collisions']['mean'] if v['collisions'] else None} | train ret "
+                    f"{np.mean([h['ret'] for h in recent]):.1f} eps {learner.epsilon:.2f} "
+                    f"updates {learner.updates} t {time.time() - t_start:.0f}s")
+                save("latest")
+                if v["success_rate"] >= stage.pass_success:
+                    passed = True
+                    break
+        st.stage_results.append({"stage": stage.name, "episodes": st.stage_episode, "passed": passed,
+                                 "pass_success": stage.pass_success,
+                                 "final_validation": st.evals[-1] if st.evals else None})
+        save(f"{stage.name}")
+        log(f"== {stage.name} {'PASSED' if passed else 'NOT passed (episode budget used up)'}")
+        st.stage_index += 1
+        st.stage_episode = 0
+        if stop_after_stage is not None and st.stage_index > stop_after_stage:
+            break
+    final = save("final")
+    return {"checkpoint": str(final), "stage_results": st.stage_results, "episodes": st.total_episodes,
+            "steps": learner.steps, "updates": learner.updates, "wall_s": round(time.time() - t_start, 1)}

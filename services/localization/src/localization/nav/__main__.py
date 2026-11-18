@@ -7,6 +7,7 @@
     demo-loopback                                                      blueprint -> grid -> pose -> nav request over the
                                                                        in-process fake broker (no network)
     serve-mqtt  --host H [--port P] [--secrets] [--blueprint F]        run the MQTT node against a real broker
+    train-marl [--seed N] [--scale F] [--resume CKPT]                 QMIX curriculum training (CTDE, simulation)
     sim-shared-world [--seed N] [--out DIR]                            4 virtual robots: A* + local observations +
                                                                        shared world model + re-planning (scenarios
                                                                        A-D, loopback bus, SIMULATED poses), PNG/HTML
@@ -215,6 +216,22 @@ def cmd_sim_shared_world(a) -> int:
     return 0
 
 
+def cmd_train_marl(a) -> int:
+    from .marl.qmix import QMixConfig
+    from .marl.train import default_curriculum, train
+
+    out = Path(a.out or OUT / "qmix" / f"run_seed{a.seed}")
+    cur = default_curriculum(a.scale)
+    if a.stages:
+        keep = [int(x) for x in a.stages.split(",")]
+        cur = [s for i, s in enumerate(cur, 1) if i in keep]
+    print(f"{utc_iso(time.time())} train-marl: QMIX, {len(cur)} stage(s), seed {a.seed}, out {out}", flush=True)
+    res = train(out, cur, QMixConfig(seed=a.seed, threads=a.threads), seed=a.seed, resume=a.resume,
+                log=lambda m: print(f"{utc_iso(time.time())} {m}", flush=True))
+    print(json.dumps(res, indent=2, default=str))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m localization.nav")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -245,6 +262,14 @@ def main(argv=None) -> int:
     p.add_argument("--robot", action="append", help="robot ids to publish poses for (default: known robots)")
     p.add_argument("--rate", type=float, default=5.0)
     p.set_defaults(fn=cmd_serve_mqtt)
+    p = sp.add_parser("train-marl", help="QMIX curriculum training (simulation)")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out")
+    p.add_argument("--scale", type=float, default=1.0, help="multiply every stage's episode budget")
+    p.add_argument("--stages", help="comma list of stages to run, e.g. 1,2")
+    p.add_argument("--resume", help="checkpoint to continue from")
+    p.add_argument("--threads", type=int, default=4)
+    p.set_defaults(fn=cmd_train_marl)
     p = sp.add_parser("sim-shared-world")
     p.add_argument("--seed", type=int, default=7, help="random placement seed (scenario B)")
     p.add_argument("--out")

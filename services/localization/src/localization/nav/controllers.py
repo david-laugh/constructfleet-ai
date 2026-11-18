@@ -244,12 +244,14 @@ class MARLNavigationController(NavigationController):
 
     mode = "marl"
 
-    def __init__(self, checkpoint: str, env_spec: dict | None = None, encoder=None):
+    def __init__(self, checkpoint: str | None, env_spec: dict | None = None, encoder=None, policy=None):
+        """policy: an object with .spec / .train_state / .act(vec, slot, avail) (training-time validation uses the
+        learner's network in memory); otherwise the agent network is loaded from `checkpoint`."""
         from .marl.qmix import DecentralizedPolicy
 
-        self.policy = DecentralizedPolicy(checkpoint, env_spec)
+        self.policy = policy if policy is not None else DecentralizedPolicy(checkpoint, env_spec)
         self.encoder = encoder
-        self.checkpoint = str(checkpoint)
+        self.checkpoint = str(checkpoint) if checkpoint else "in-memory"
         self.n_decisions = 0
 
     def reset(self, env) -> None:
