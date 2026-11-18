@@ -77,6 +77,13 @@ python -m dashboard.server --host <PC LAN IP> --user <pc 사용자>
 ```
 브로커·로봇 브리지 실행과 비밀번호는 `infra/mqtt/README.md`, `services/localization` (`mqtt-secrets`) 을 따른다. 비밀번호는 명령줄이 아니라 환경변수로 넘긴다.
 
+**시연장에서 팀원도 보기 (같은 와이파이)**: `--web-host 0.0.0.0` 을 붙여 실행하고 팀원은 `http://<노트북 IP>:8095/` 로 연다.
+Windows 방화벽에서 8095 포트(개인/사설 네트워크) 허용이 한 번 필요하다. 로그인이 없어 접속한 누구나 정지·재개를 누를 수 있으므로
+시연장 와이파이에서만 쓴다. 음성 인식(마이크)은 `localhost` 로 연 노트북 Chrome 에서만 된다 (브라우저 보안 규칙).
+
+**공유용 데모 (인터넷 주소)**: 로봇 없이 화면만 보여 줄 때는 claude.ai 아티팩트로 올린 데모를 쓴다. 같은 화면 코드에 가짜 로봇 4대·예시 지도를
+브라우저 안에서 돌린다 (실제 로봇·카메라·팀 프로그램과 연결 안 됨, 지도는 새로고침하면 처음으로 돌아감).
+
 **LLM 켜기**: `ANTHROPIC_API_KEY` 환경변수를 설정하고 실행. 모델 기본값 `claude-opus-5-5` (effort low),
 `DASHBOARD_LLM_MODEL` 로 바꿀 수 있다. 거절 시 서버 측 대체 모델(`fallbacks: "default"`)을 쓴다. 키가 없으면 규칙만 쓴다.
 

@@ -376,11 +376,14 @@ def main():
                     help="브로커 비밀번호를 담은 환경변수 이름 (비밀번호를 명령줄에 쓰지 않기 위함)")
     ap.add_argument("--robots", default=str(DEFAULT_ROBOTS), help="로봇 목록 JSON")
     ap.add_argument("--web-port", type=int, default=8095)
+    ap.add_argument("--web-host", default="127.0.0.1",
+                    help="화면을 열 주소. 같은 와이파이의 팀원도 보게 하려면 0.0.0.0 (로그인 없음, 시연장 와이파이에서만)")
     ap.add_argument("--no-llm", action="store_true", help="LLM 해석 끄기 (규칙만)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    web.run_app(make_app(args), host="127.0.0.1", port=args.web_port, print=lambda *_: print(
-        f"대시보드: http://localhost:{args.web_port}/  (Chrome 으로 여세요)"))
+    web.run_app(make_app(args), host=args.web_host, port=args.web_port, print=lambda *_: print(
+        f"대시보드: http://localhost:{args.web_port}/  (Chrome 으로 여세요)"
+        + (f"  · 같은 와이파이: http://<이 노트북 IP>:{args.web_port}/" if args.web_host != "127.0.0.1" else "")))
 
 
 if __name__ == "__main__":
