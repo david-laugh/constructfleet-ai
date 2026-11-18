@@ -7,6 +7,8 @@
     demo-loopback                                                      blueprint -> grid -> pose -> nav request over the
                                                                        in-process fake broker (no network)
     serve-mqtt  --host H [--port P] [--secrets] [--blueprint F]        run the MQTT node against a real broker
+    simulate [--navigation-mode astar|marl|astar,marl] [--checkpoint P] [--mission demo|random]  one mission, viewer
+    evaluate-nav [--modes astar,marl] --checkpoint P [...] [--episodes N]   A* vs MARL, unseen missions
     train-marl [--seed N] [--scale F] [--resume CKPT]                 QMIX curriculum training (CTDE, simulation)
     sim-shared-world [--seed N] [--out DIR]                            4 virtual robots: A* + local observations +
                                                                        shared world model + re-planning (scenarios
@@ -232,6 +234,72 @@ def cmd_train_marl(a) -> int:
     return 0
 
 
+NAV_CONFIG = ROOT / "config" / "navigation" / "navigation.v1.json"
+
+
+def _nav_config(path) -> dict:
+    p = Path(path) if path else NAV_CONFIG
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+
+
+def cmd_simulate(a) -> int:
+    """One mission in one or more navigation modes (same mission / env / safety), episode viewer HTML."""
+    from .controllers import make_controller
+    from .episode import run_episode
+    from .episode_viz import frames_b64, write_compare_html
+    from .evaluate import SCENARIOS
+    from .marl.env import EnvConfig, MultiRobotNavEnv
+    from .mission import EVAL_SEEDS, MissionConfig, demo_mission, generate_mission
+
+    cfg = _nav_config(a.config)
+    modes = (a.navigation_mode or cfg.get("default_mode") or "astar").split(",")
+    ck = a.checkpoint or (cfg.get("marl") or {}).get("checkpoint")
+    fallback = a.fallback if a.fallback is not None else cfg.get("fallback")
+    env_over, mc = SCENARIOS[a.scenario]
+    if a.mission == "demo":
+        mission = demo_mission()
+    else:
+        mission = generate_mission(EVAL_SEEDS.start + a.seed, MissionConfig(**(mc or {})))
+    out = Path(a.out or OUT / f"simulate_{mission.mission_id}_{'-'.join(modes)}")
+    runs, summary = [], {"label": "PC SIMULATION ONLY: simulated poses / sensors / ground truth, no robot moved",
+                         "mission": mission.mission_id, "scenario": a.scenario, "env": env_over, "modes": {}}
+    for mode in modes:
+        env = MultiRobotNavEnv(EnvConfig(**env_over))
+        ctl = make_controller(mode, checkpoint=ck, env_spec=env.spec() if mode == "marl" else None, fallback=fallback)
+        print(f"{utc_iso(time.time())} navigation mode: {ctl.mode}"
+              + (f" (requested {mode}, FALLBACK: {ctl.fallback_from})" if ctl.fallback_from else "")
+              + (f" checkpoint {ck}" if ctl.mode == "marl" else ""), flush=True)
+        r = run_episode(env, ctl, mission, seed=mission.seed or 0, record=True, frame_every=a.frame_every)
+        summary["modes"][mode] = {"controller": ctl.describe(), "metrics": r["metrics"],
+                                  "env_config": env.cfg.to_dict(), "decisions": r["decisions"][-40:]}
+        runs.append({"label": f"{ctl.mode}" + (" (fallback)" if ctl.fallback_from else ""),
+                     "frames": frames_b64(r, env.base, ctl.mode, env.cfg.sensor), "metrics": r["metrics"]})
+        print(json.dumps(r["metrics"], ensure_ascii=False), flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    page = write_compare_html(runs, out / "index.html", f"Navigation simulation - {mission.mission_id}",
+                              "PC 시뮬레이션. 위치·센서·지형은 모두 시뮬레이션이며 실제 MechDog 주행 결과가 아니다.")
+    print(json.dumps({"out": str(out), "html": str(page)}))
+    return 0
+
+
+def cmd_evaluate_nav(a) -> int:
+    from .evaluate import SCENARIOS, evaluate
+
+    cks = [c for c in (a.checkpoint or [])]
+    modes = a.modes.split(",")
+    if "marl" in modes and not cks:
+        raise SystemExit("evaluate-nav: mode marl needs --checkpoint (repeat for several training seeds)")
+    scen = a.scenarios.split(",") if a.scenarios else list(SCENARIOS)
+    out = Path(a.out or OUT / "evaluation")
+    res = evaluate(modes, cks, scen, a.episodes, out, log=lambda m: print(m, flush=True))
+    from .evaluate import table
+
+    print(table(res))
+    print(json.dumps({"out": str(out)}))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m localization.nav")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -262,6 +330,24 @@ def main(argv=None) -> int:
     p.add_argument("--robot", action="append", help="robot ids to publish poses for (default: known robots)")
     p.add_argument("--rate", type=float, default=5.0)
     p.set_defaults(fn=cmd_serve_mqtt)
+    p = sp.add_parser("simulate", help="run one mission in astar and/or marl mode (simulation, viewer HTML)")
+    p.add_argument("--navigation-mode", help="astar | marl | astar,marl (default: config default_mode)")
+    p.add_argument("--checkpoint", help="QMIX checkpoint (mode marl)")
+    p.add_argument("--fallback", choices=["astar"], default=None, help="EXPLICIT fallback when marl cannot load")
+    p.add_argument("--config", help=f"navigation config (default {NAV_CONFIG.relative_to(ROOT)})")
+    p.add_argument("--mission", choices=["demo", "random"], default="demo")
+    p.add_argument("--scenario", default="S3_partial")
+    p.add_argument("--seed", type=int, default=0, help="random mission index inside the evaluation seed range")
+    p.add_argument("--frame-every", type=int, default=10)
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_simulate)
+    p = sp.add_parser("evaluate-nav", help="A* vs MARL on unseen missions, identical conditions")
+    p.add_argument("--modes", default="astar,marl")
+    p.add_argument("--checkpoint", action="append", help="QMIX checkpoint; repeat for several training seeds")
+    p.add_argument("--scenarios", help="comma list (default: all)")
+    p.add_argument("--episodes", type=int, default=30)
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_evaluate_nav)
     p = sp.add_parser("train-marl", help="QMIX curriculum training (simulation)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out")
@@ -275,7 +361,16 @@ def main(argv=None) -> int:
     p.add_argument("--out")
     p.set_defaults(fn=cmd_sim_shared_world)
     a = ap.parse_args(argv)
-    return a.fn(a)
+    try:
+        return a.fn(a)
+    except ValueError as e:  # bad mode / bad input: a clear message, no fallback
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except RuntimeError as e:
+        if type(e).__name__ != "CheckpointError":
+            raise
+        print(f"error: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
