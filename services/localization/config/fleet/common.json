@@ -1,0 +1,44 @@
+{
+  "schema": "dogistics-fleet-common.v1",
+  "_note": "Shared by all MechDogs. Copied from the reference robot (mechdog-01) measurements. Applying the SAME values to every robot is NOT a per-robot calibration: robot-to-robot speed / drift / turn differences are unmeasured (see docs/reports/member-04/2026-11-17-part-b-map-localization-interface.md).",
+  "reference_robot_id": "mechdog-01",
+  "motion": {
+    "step_forward": 50,
+    "step_backward": -50,
+    "turn_cmd": 30,
+    "speed_forward_mps": 0.091,
+    "speed_backward_mps": 0.068,
+    "turn_rate_left_dps": 11.0,
+    "turn_rate_right_dps": 10.1,
+    "lateral_drift_per_m": 0.16,
+    "provenance": "measured on mechdog-01 only: firmware/mechdog/config/calibration.json (2026-11-09/10), docs/benchmarks/mechdog-capability-spec.md"
+  },
+  "bridge_cfg_overrides": {},
+  "bridge_cfg_note": "dgbridge.CFG defaults are used unchanged. Safety keys (stop_cm, margin_cm, near_cm, hb_timeout_ms, v_max_cm_s, max_*_ms, jump_cm) are locked here: the loader refuses overrides. Safety changes go through firmware review, not this file.",
+  "navigation": {
+    "grid_resolution_m": 0.05,
+    "inflation_margin_m": 0.02,
+    "boundary_is_obstacle": true,
+    "obstacle_ttl_s": 10.0
+  },
+  "localization": {
+    "pose_rate_hz": 5.0,
+    "max_obs_age_s": 1.0,
+    "stale_after_s": 1.0,
+    "lost_after_s": 5.0,
+    "allow_operator_initial_pose": false
+  },
+  "mqtt": {
+    "topic_prefix": "dogistics/robots",
+    "broker_port": 1883,
+    "pose_qos": 0,
+    "command_qos": 1
+  },
+  "camera": {
+    "stream_path": ":81/stream",
+    "resolution_px": [320, 240],
+    "nominal_fps": 8,
+    "ap_ssid_default": "HW_ESP32S3CAM",
+    "ap_ip_default": "192.168.5.1"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:navigation-status:v1",
+  "title": "NavigationStatus v1",
+  "description": "경로 요청(dogistics/robots/{id}/nav/request)에 대한 Part B 응답·진행 상태. Producer: Part B navigation. Consumers: Part D 공정 엔진, dashboard. 토픽 dogistics/robots/{id}/nav/status (QoS 1). 2026-11-17 기준 Part B 는 이동 가능 여부(경로)만 판정하고 이동은 실행하지 않는다 (execution = not_implemented).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "message_id", "timestamp", "robot_id", "status", "map_id", "map_version", "error_code", "execution"],
+  "properties": {
+    "schema_version": { "const": "navigation-status.v1" },
+    "message_id": { "type": "string", "minLength": 1 },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "발행 시각 (UTC)" },
+    "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+    "request_id": { "type": ["string", "null"], "description": "응답 대상 nav/request 의 request_id" },
+    "task_id": { "type": ["string", "null"] },
+    "status": { "enum": ["idle", "planned", "moving", "arrived", "blocked", "failed", "rejected"], "description": "planned = 경로 있음 (이동 가능). rejected = 요청 형식·지도 문제, failed = 위치·경로 문제" },
+    "map_id": { "type": ["string", "null"] },
+    "map_version": { "type": ["integer", "null"], "minimum": 1 },
+    "current_pose": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "x_m": { "type": ["number", "null"] }, "y_m": { "type": ["number", "null"] },
+        "heading_rad": { "type": ["number", "null"] },
+        "localization_status": { "type": "string" }
+      }
+    },
+    "goal_pose": {
+      "type": ["object", "null"],
+      "description": "요청에 들어온 목표 그대로 (map_id, x_m, y_m, heading_rad ...)"
+    },
+    "error_code": {
+      "enum": [null, "UNLOCALIZED", "POSE_STALE", "NO_MAP", "MAP_MISMATCH", "OUT_OF_MAP", "START_BLOCKED", "GOAL_BLOCKED", "NO_PATH", "BAD_REQUEST", "EXECUTION_NOT_IMPLEMENTED"]
+    },
+    "reason": { "type": ["string", "null"] },
+    "plan": {
+      "type": ["object", "null"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "waypoints_m": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
+        "length_m": { "type": ["number", "null"] },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "execution": { "enum": ["not_implemented", "executing", "done"], "description": "이동 실행 여부. not_implemented 이면 planned 는 '갈 수 있다' 는 판정일 뿐 로봇은 움직이지 않는다" }
+  }
+}

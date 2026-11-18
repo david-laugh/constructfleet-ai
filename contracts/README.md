@@ -17,6 +17,8 @@ contracts/
 │   ├── task-assignment.v1.schema.json
 │   ├── robot-command.v1.schema.json
 │   ├── command-result.v1.schema.json
+│   ├── site-blueprint.v1.schema.json
+│   ├── navigation-status.v1.schema.json
 │   └── metrics/                   # 측정·실험 기록 (운영 메시지와 분리)
 │       ├── vision-metrics.v1.schema.json
 │       ├── motion-metrics.v1.schema.json
@@ -38,6 +40,8 @@ contracts/
 | `MotionMetrics` | 이동 명령 대비 실측 | robot-gateway (+수기 측정) | P0-2 |
 | `PipelineTiming` | 인식→판단→제어 단계별 시각 | 다수 서비스 | P0-3 |
 | `LocalizationMetrics` | 추정 위치 vs ground truth | localization | P0-4 |
+| `SiteBlueprint` | 현장 도면 (정적: 크기·구역·장애물·자재·계획 시작 위치), `map` 좌표계 정의 | dashboard | Part B 지도 |
+| `NavigationStatus` | 경로 요청 응답 (이동 가능 여부·오류 코드, 실행 여부) | localization (Part B) | Part B·D 연동 |
 
 ## 공통 규칙
 

@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:site-blueprint:v1",
+  "title": "SiteBlueprint v1",
+  "description": "현장 도면 (정적 정보만). Producer: dashboard (Part A). Consumers: Part B 지도 생성, Part D 공정 엔진. 토픽 dogistics/site/blueprint (QoS 1, retain). 로봇의 현재 위치는 담지 않는다 (RobotPose 가 담당). 기준 좌표계 map: 원점 = 대시보드에서 본 현장 왼쪽 아래 모서리, x 오른쪽, y 위쪽, 단위 m, 각도는 +x 기준 반시계 rad. coordinate_frame 의 units 가 m 가 아니면 (예: 캔버스 px) 모든 좌표·길이 숫자는 그 단위로 읽고 Part B 가 변환한다 (width_m/height_m 은 항상 m).",
+  "type": "object",
+  "required": ["schema_version", "blueprint_id", "map_id", "map_version", "width_m", "height_m", "coordinate_frame"],
+  "properties": {
+    "schema_version": { "const": "site-blueprint.v1" },
+    "message_id": { "type": "string", "description": "(optional) 메시지 고유 ID" },
+    "blueprint_id": { "type": "string", "minLength": 1 },
+    "map_id": { "type": "string", "minLength": 1, "description": "RobotPose.map_id 와 같은 값. 바뀌면 모든 로봇의 SLAM→지도 정렬을 다시 해야 한다" },
+    "map_version": { "type": "integer", "minimum": 1, "description": "내용이 바뀔 때마다 1 이상 증가. 같은 버전에 다른 내용은 거부된다. 더 낮은 버전(오래된 retain 메시지)도 거부된다" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "(optional) 도면 작성·발행 시각 (UTC)" },
+    "coordinate_frame": {
+      "type": "object",
+      "required": ["frame_id"],
+      "properties": {
+        "frame_id": { "const": "map" },
+        "origin": { "enum": ["bottom_left", "top_left"], "description": "도면 좌표 원점이 놓인 현장 모서리 (기본 bottom_left)" },
+        "x_axis": { "const": "right" },
+        "y_axis": { "enum": ["up", "down"], "description": "도면 y 증가 방향 (기본 up). down 이면 각도 부호가 반대로 변환된다" },
+        "units": { "enum": ["m", "cm", "mm", "px"], "description": "좌표·길이 단위 (기본 m)" },
+        "px_per_m": { "type": "number", "exclusiveMinimum": 0, "description": "units = px 일 때 필수" }
+      }
+    },
+    "width_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+    "height_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+    "zones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["zone_id", "kind", "shape"],
+        "properties": {
+          "zone_id": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["work_zone", "earthwork", "material_target", "plank_storage", "start_area", "keep_out"], "description": "keep_out 만 통행 불가. 나머지는 바닥 구역 표시" },
+          "name": { "type": "string" },
+          "shape": { "$ref": "#/$defs/shape" }
+        }
+      }
+    },
+    "obstacles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["obstacle_id", "shape"],
+        "properties": {
+          "obstacle_id": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "description": "(optional) 기본 static" },
+          "blocking": { "type": "boolean", "description": "(optional) 기본 true" },
+          "height_m": { "type": "number", "minimum": 0 },
+          "shape": { "$ref": "#/$defs/shape" }
+        }
+      }
+    },
+    "plank": {
+      "type": ["object", "null"],
+      "description": "판대기. shape 또는 x_m/y_m(중심)+heading_rad+length_m/width_m",
+      "required": ["object_id"],
+      "properties": {
+        "object_id": { "type": "string" },
+        "x_m": { "type": "number" }, "y_m": { "type": "number" }, "heading_rad": { "type": "number" },
+        "length_m": { "type": "number", "exclusiveMinimum": 0 }, "width_m": { "type": "number", "exclusiveMinimum": 0 },
+        "blocking": { "type": "boolean" },
+        "shape": { "$ref": "#/$defs/shape" }
+      }
+    },
+    "materials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["object_id"],
+        "properties": {
+          "object_id": { "type": "string" },
+          "x_m": { "type": "number" }, "y_m": { "type": "number" }, "heading_rad": { "type": "number" },
+          "size_class": { "enum": ["small", "medium", "large", "unknown"] },
+          "footprint_m": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 2, "maxItems": 2, "description": "(optional) [x 방향, y 방향] 크기. 없으면 Part B 기본값 0.15 m (가정)" },
+          "target_zone_id": { "type": "string" },
+          "blocking": { "type": "boolean" },
+          "shape": { "$ref": "#/$defs/shape" }
+        }
+      }
+    },
+    "robot_starts": {
+      "type": "array",
+      "description": "(optional) 계획된 시작 위치. 운영자가 로봇을 놓기로 한 자리이며 위치 추정 결과가 아니다",
+      "items": {
+        "type": "object",
+        "required": ["robot_id", "x_m", "y_m"],
+        "properties": {
+          "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+          "x_m": { "type": "number" }, "y_m": { "type": "number" },
+          "heading_rad": { "type": ["number", "null"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "shape": {
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        { "properties": { "type": { "const": "rect" } }, "required": ["cx_m", "cy_m", "width_m", "height_m"] },
+        { "properties": { "type": { "const": "circle" } }, "required": ["cx_m", "cy_m", "radius_m"] },
+        { "properties": { "type": { "const": "polygon" } }, "required": ["points_m"] }
+      ],
+      "properties": {
+        "type": { "enum": ["rect", "circle", "polygon"] },
+        "cx_m": { "type": "number" }, "cy_m": { "type": "number" },
+        "width_m": { "type": "number", "exclusiveMinimum": 0 }, "height_m": { "type": "number", "exclusiveMinimum": 0 },
+        "yaw_rad": { "type": "number", "description": "(optional) rect 회전, 기본 0" },
+        "radius_m": { "type": "number", "exclusiveMinimum": 0 },
+        "points_m": { "type": "array", "minItems": 3, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }
+      }
+    }
+  }
+}

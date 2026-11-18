@@ -41,7 +41,7 @@
 | 이동 기반 VO (자체) | 미구현 | 제자리 회전만으로는 시차가 없어 깊이·스케일 복원 불가 |
 | Visual SLAM (stella_vslam) | PoC | §14. 공개 데이터셋 검증 완료, MechDog 녹화는 초기화 실패/부분 추적. 지도 단위는 임의 스케일 |
 | 로봇 회전 스캔 | 조건부 | 호스트 실행 + `LOC_ROBOT_SERIAL_PORT=COM8` + 로봇에 `rotscan.py`. 15 s 카운트다운 후 로봇이 스스로 스텝 회전 (개루프), 회전량은 카메라로 측정 (§6.1) |
-| `RobotPose` 발행 | 미구현 | §10 참고 |
+| `RobotPose` 발행 | 인터페이스 구현 (2026-11-17) | §20. 위치를 모르면 `x_m`/`y_m` = null + `localization_status`. **실제 로봇의 절대 위치 추정은 미검증** (스케일·정렬 절차 없음) |
 
 ## 3. 실제 MechDog 연결 (2026-11-09 확인)
 
@@ -1344,6 +1344,50 @@ C4 마지막 프레임들은 B4 frame 293 근처와 72–91 inlier 로 맞는다
 - **Phase 4 (사용자 승인 후):** 단일 2 cm / 5 cm 전진, 10° 회전. 측정값으로 `config.py` 의 가정값을 교체한다.
 - 시뮬레이션 개선: 모서리·평행 벽 미검출을 줄이는 관측 전략 (벽을 수직으로 바라보는 추가 관측), 충돌 0 회가 될 때까지 Phase 5 로 넘어가지 않는다.
 
+## 20. Part B 내비게이션 기반 — 도면·지도·Localization 인터페이스 (2026-11-17)
+
+상세: [`docs/reports/member-04/2026-11-17-part-b-map-localization-interface.md`](../../docs/reports/member-04/2026-11-17-part-b-map-localization-interface.md)
+
+| 파일 (`src/localization/nav/`) | 내용 |
+|---|---|
+| `frames.py` | 좌표계 `map` (도면, 왼쪽 아래 원점, m) / `slam` (= §16.1 "M") / `robot_base` / `camera`, `Sim2` (slam→map, 스케일 없으면 위치 변환 거부), `DrawingFrame` (캔버스 px·cm → map) |
+| `blueprint.py` | `site-blueprint.v1` 파싱·검증 (오류 모아서 보고), 좌표계 정규화, 버전·좌표계 해시 |
+| `grid.py` | 5 cm Occupancy Grid: 장애물·keep_out·동적 장애물, 로봇 크기 팽창, 저장·불러오기 일관성 검사, PNG, `plan()` (도달 가능 여부) |
+| `localization.py` | 로봇별 상태 `unlocalized / assumed_initial / localized / degraded / stale / lost / map_mismatch`. 지어낸 위치 없음 |
+| `service.py` | `NavigationFoundation` — `load_blueprint`, `build_occupancy_map`, `get_robot_pose`, `update_robot_pose`, `get_localization_status`, `publish_robot_pose`, `update_obstacles`, `check_navigation` |
+| `messages.py`, `mqtt_node.py` | 브리지 형식 토픽 (`dogistics/site/blueprint`, `dogistics/robots/{id}/pose`, `.../nav/request|status`), 루프백 브로커 (테스트 전용), paho 연결 |
+| `fleet.py` + `config/fleet/` | 공통 템플릿 / 로봇별 식별·보정 분리, 식별자·비밀번호 복사와 안전 키 덮어쓰기 거부 |
+| `mapf.py` | MAPF 데이터 구조 (시간 경로, 충돌, 예약표). 알고리즘 없음 |
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.nav build-map config/blueprints/site-demo.v1.json     # data/outputs/nav/map_site-demo_v1/
+python -m localization.nav replay-slam data/outputs/slam/<run> --blueprint config/blueprints/site-demo.v1.json
+python -m localization.nav fleet-check
+python -m localization.nav demo-loopback
+python -m localization.nav serve-mqtt --host <PC LAN IP> --secrets          # 실제 브로커 (미시험)
+```
+
+`slam/session.py` 의 `SlamRun.frame_listeners` 에 `lambda rec: nav.feed_slam_frame(robot_id, rec, stamp=rec["pc_receive_wall"])` 를 넣으면 LIVE SLAM 이 Localization 인터페이스로 들어간다.
+`config/blueprints/site-demo.v1.json` 은 Part D `process_flow.make_world()` 배치를 옮긴 **시연용** 도면이다 (실측 아님).
+
+## 21. SLAM Tracking Lost 원인 계측 · 안정성 실험 E1–E6 (2026-11-17)
+
+상세: [`docs/reports/member-04/2026-11-17-slam-tracking-lost-analysis.md`](../../docs/reports/member-04/2026-11-17-slam-tracking-lost-analysis.md)
+
+| 파일 | 내용 |
+|---|---|
+| `slam/lost_study.py` | 저장된 실행 + 로봇 동작 로그(`room_map/*/log.jsonl`) 결합: 프레임별 회전/보행/정지 라벨, Lost·리셋 시점의 동작·추적 점 수·엔진 리셋 규칙(초기화 5 s 이내), 회전 vs 자이로. 녹화 재생이면 영상 선명도·특징점·프레임 간 회전 구간별 추적률 |
+| `slam/stability_eval.py` | E1 정지 / E3 제자리 회전 / E4 회전→정지→재위치 (사전 지도) / E6 초기 위치 모름 재위치 (오정합 검사 포함). 판정 기준은 `CRITERIA` 에 실행 전 고정 |
+| `nav/localization.py` (보강) | 재위치 후 연속 3 프레임 일치 전까지 `degraded`, 추적 점 < 40 이면 `degraded` (Lost 직전 경고), SLAM Lost 중 자이로 dead reckoning 최대 10 s `degraded` 후 `lost`, SLAM 지도 식별자(`slam_map_id`) + 사전 지도 정렬 저장·복원 |
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.slam.lost_study data/outputs/slam/<run> --motion data/outputs/room_map/<run>/log.jsonl
+python -m localization.slam.lost_study data/outputs/slam/<replay run> --recording data/recordings/<name>
+python -m localization.slam.stability_eval all --repeats 2     # SLAM 엔진 컨테이너 필요 (127.0.0.1:7100)
+```
+
 ## 디렉터리
 
 ```text
@@ -1363,6 +1407,7 @@ localization/
 │   │                  diagnostics.py(엔진 무관 시차·품질 진단), experiment.py(A/B/C 라벨, 일괄 비교)
 │   │                  analysis.py(궤적·왕복·프레임별 분석), report_bc.py(B/C 비교), perturb.py(통제 실험용 파생 녹화)
 │   │                  stages.py(실패 단계 A–D), settings_compare.py(설정 비교), overlap.py(같은 장소 검사), walk_eval.py(보행 녹화 평가), validity.py(자체 Map Validity)
+│   │                  lost_study.py(Lost 원인 계측), stability_eval.py(E1–E6 안정성 실험)
 │   ├── spatial/       2D 지도: 좌표계(frames.py), Occupancy Grid(occupancy.py), 거리 관측 계약·어댑터(ranges.py),
 │   │                  Projected SLAM 레이어(layers.py), API(api.py)
 │   ├── engine.py, server.py, cli.py, messages.py, synthetic.py

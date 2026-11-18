@@ -1,0 +1,58 @@
+{
+  "schema": "dogistics-fleet-robots.v1",
+  "_note": "Per-robot identity and sensor settings. NEVER copy identity (robot_id, MQTT user / client id, network address, camera endpoint) or credentials between robots. Passwords are not stored here: secret_ref points to the git-ignored secrets file. null = not known yet (do not guess).",
+  "robots": [
+    {
+      "robot_id": "mechdog-01",
+      "role_in_fleet": "reference",
+      "mqtt": {"user": "mechdog-01", "client_id": "mechdog-01", "secret_ref": "data/secrets/mqtt.json#robot"},
+      "network": {"main_board_ip": null, "main_board_ip_note": "DHCP on the lab router (e.g. 172.30.1.32 on 2026-11-11); not fixed"},
+      "camera": {"url": "http://192.168.5.1:81/stream", "ap_ssid": "HW_ESP32S3CAM", "ap_bssid": null, "pc_interface": null},
+      "calibration": {
+        "camera_intrinsics": {"file": "data/calibrations/mechdog-01.json", "provenance": "measured", "note": "principal point assumed at the image centre"},
+        "sonar": {"a": 0.9438, "b": 5.21, "provenance": "measured", "source": "dgbridge.CFG sonar_a / sonar_b (mechdog-01, 10-76.2 cm)"},
+        "motion": {"provenance": "measured", "source": "firmware/mechdog/config/calibration.json"},
+        "camera_extrinsics": {"provenance": "assumed", "note": "camera at body origin, pitch 0 (spatial/frames.py)"}
+      }
+    },
+    {
+      "robot_id": "mechdog-02",
+      "role_in_fleet": "member",
+      "mqtt": {"user": "mechdog-02", "client_id": "mechdog-02", "secret_ref": "data/secrets/mqtt.json#mechdog-02"},
+      "network": {"main_board_ip": null},
+      "camera": {"url": null, "ap_ssid": null, "ap_bssid": null, "pc_interface": null},
+      "calibration": {
+        "camera_intrinsics": {"file": null, "provenance": "missing"},
+        "sonar": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
+        "motion": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
+        "camera_extrinsics": {"provenance": "assumed"}
+      }
+    },
+    {
+      "robot_id": "mechdog-03",
+      "role_in_fleet": "member",
+      "mqtt": {"user": "mechdog-03", "client_id": "mechdog-03", "secret_ref": "data/secrets/mqtt.json#mechdog-03"},
+      "network": {"main_board_ip": null},
+      "camera": {"url": null, "ap_ssid": null, "ap_bssid": null, "pc_interface": null},
+      "calibration": {
+        "camera_intrinsics": {"file": null, "provenance": "missing"},
+        "sonar": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
+        "motion": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
+        "camera_extrinsics": {"provenance": "assumed"}
+      }
+    },
+    {
+      "robot_id": "mechdog-04",
+      "role_in_fleet": "member",
+      "mqtt": {"user": "mechdog-04", "client_id": "mechdog-04", "secret_ref": "data/secrets/mqtt.json#mechdog-04"},
+      "network": {"main_board_ip": null},
+      "camera": {"url": null, "ap_ssid": null, "ap_bssid": null, "pc_interface": null},
+      "calibration": {
+        "camera_intrinsics": {"file": null, "provenance": "missing"},
+        "sonar": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
+        "motion": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
+        "camera_extrinsics": {"provenance": "assumed"}
+      }
+    }
+  ]
+}

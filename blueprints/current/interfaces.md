@@ -55,6 +55,8 @@
 | MotionMetrics | `metrics/motion-metrics.v1` | robot-gateway + 수기 측정 | 실험 기록 | 실험 세션 중 |
 | PipelineTiming | `metrics/pipeline-timing.v1` | perception, coordinator, robot-gateway (단계별 기록 병합) | 실험 기록 | 실험 세션 중 |
 | LocalizationMetrics | `metrics/localization-metrics.v1` | localization | 실험 기록 | 실험 세션 중 |
+| SiteBlueprint | `site-blueprint.v1` | dashboard (Part A) | Part B 지도, Part D 공정 엔진 | 도면 변경 시 (retain, `map_version` 증가) |
+| NavigationStatus | `navigation-status.v1` | Part B navigation (localization 서비스) | Part D, dashboard | `nav/request` 응답·상태 변화 시 |
 
 ## 4. MQTT Topic 네이밍 (초안)
 
@@ -78,6 +80,26 @@
   `heartbeat`(1 s 주기, 2 s 끊기면 로봇 로컬 정지)와 `emergency-stop` 은 이 실험에서 추가했다. 로봇의 `command/result` 발행은 QoS 0 이다
   (MicroPython `umqtt.simple` 의 QoS 1 발행이 제어 루프를 막음). 채택 여부는 [daily 2026-11-10](../daily/2026-11-10.md) 참고.
 - QoS/Retain 값은 P0-3 측정 결과를 반영해 조정한다.
+
+### 4.1 브리지 형식 토픽 — Part B (2026-11-17)
+
+2026-11-15 팀 결정에 따라 새 토픽은 `v1` 없는 브리지 형식(`dogistics/robots/<id>/...`, `dogistics/<scope>/...`)을 쓴다.
+위 4장 `dogistics/v1/...` 표는 아직 바꾸지 않았다 (다른 파트 토픽 정리는 별도 PR). Part B 가 쓰는 토픽:
+
+| Topic | Message | 방향 | QoS | Retain |
+|---|---|---|---|---|
+| `dogistics/site/blueprint` | SiteBlueprint | dashboard → Part B, D | 1 | yes |
+| `dogistics/site/blueprint/status` | 도면 수락·거부 (`blueprint-status.v1`, 스키마 미등록 내부 메시지) | Part B → 모두 | 1 | yes |
+| `dogistics/nav/map` | 내비게이션 격자 + 버전 (`nav-map.v1`, 스키마 미등록) | Part B → 모두 | 1 | yes |
+| `dogistics/robots/{robot_id}/pose` | RobotPose | Part B → 모두 | 0 | no |
+| `dogistics/robots/{robot_id}/nav/request` | 경로 요청 (Part D 초안 형식: `request_id`, `goal{map_id,x_m,y_m,heading_rad}`) | Part D → Part B | 1 | no |
+| `dogistics/robots/{robot_id}/nav/status` | NavigationStatus | Part B → Part D, dashboard | 1 | no |
+| `dogistics/robots/{robot_id}/detections` | ObjectDetection (`doll` + `map_position` → 동적 장애물) | Part C → Part B | 1 | no |
+
+- 좌표계 `map`: 원점 = 대시보드에서 본 현장 왼쪽 아래 모서리, x 오른쪽, y 위쪽, m, heading 은 +x 기준 반시계 rad (Part D `process_flow.py` 와 같음).
+- RobotPose 는 위치를 모르면 `x_m`/`y_m` = null 이고 `localization_status` 로 이유를 구분한다 (`unlocalized`, `assumed_initial`, `stale`, `lost`, `map_mismatch`).
+  공정 엔진은 `tracking_status == "tracking"` 일 때만 도착 판정에 쓴다.
+- 로봇 LAN 브로커 권한: `infra/mqtt/acl.robot-lan` 의 `dogistics-pc` 사용자에 위 토픽을 추가했다.
 - `{robot_id}` 와 메시지 본문의 `robot_id` 는 반드시 일치해야 한다.
 
 ## 5. 영상 인터페이스 (MQTT 외부)
