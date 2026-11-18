@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from pathlib import Path
@@ -197,14 +198,14 @@ class GeminiInterpreter:
     """규칙에 안 맞는 문장만 Gemini 로 분류한다 (LlmInterpreter 와 같은 모양). 키가 없거나 실패하면 None.
 
     키: 환경변수 GEMINI_API_KEY (또는 GOOGLE_API_KEY), 없으면 data/secrets/gemini.json {"api_key": "..."}
-    (data/ 는 git 에 안 올라감). 모델: DASHBOARD_LLM_MODEL, 기본 gemini-3.8-flash.
-    음성 명령 분류는 빨라야 하므로 생각(thinking)은 최소로, 온도 0, 출력은 JSON 스키마로 고정.
+    (data/ 는 git 에 안 올라감). 모델: DASHBOARD_LLM_MODEL, 기본 gemini-3.5-flash-lite (2026-11 실측: flash 계열은 기한 초과·503, lite 는 0.8~1.7 s).
+    음성 명령 분류는 빨라야 하므로 생각(thinking)은 LOW (이 모델은 MINIMAL 미지원), 온도 0, 출력은 JSON 스키마로 고정.
     """
 
     KEY_FILE = Path(__file__).resolve().parents[1] / "data" / "secrets" / "gemini.json"
 
     def __init__(self, model: str | None = None, timeout_s: float = 8.0):
-        self.model = model or os.environ.get("DASHBOARD_LLM_MODEL", "gemini-3.8-flash")
+        self.model = model or os.environ.get("DASHBOARD_LLM_MODEL", "gemini-3.5-flash-lite")
         self.timeout_s = timeout_s
         self.client = None
         self.error = ""
@@ -216,7 +217,8 @@ class GeminiInterpreter:
             from google import genai
             from google.genai import errors, types
             self._errors, self._types = errors, types
-            self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000)))
+            # Gemini 서버는 요청 기한을 10초 미만으로 주면 400 을 낸다 → HTTP 기한은 10초 이상, 실제 대기는 classify 에서 자른다
+            self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(max(10.0, timeout_s) * 1000)))
         except Exception as e:  # 패키지 없음 등
             self.error = f"LLM 사용 불가: {e}"
 
@@ -230,7 +232,7 @@ class GeminiInterpreter:
         import json
         errors, types = self._errors, self._types
         try:
-            resp = await self.client.aio.models.generate_content(
+            resp = await asyncio.wait_for(self.client.aio.models.generate_content(
                 model=self.model,
                 contents=text,
                 config=types.GenerateContentConfig(
@@ -239,15 +241,17 @@ class GeminiInterpreter:
                     max_output_tokens=256,
                     response_mime_type="application/json",
                     response_json_schema={k: v for k, v in LLM_SCHEMA.items() if k != "additionalProperties"},
-                    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+                    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
                 ),
-            )
+            ), self.timeout_s)
         except errors.ClientError as e:
             if e.code in (401, 403) or "API_KEY" in str(e).upper():
                 return None, "LLM 키 없음/틀림 (GEMINI_API_KEY)"
             if e.code == 429:
                 return None, "LLM 요청 한도 초과"
-            return None, f"LLM 오류 {e.code}"
+            return None, f"LLM 오류 {e.code}: {str(getattr(e, 'message', '') or '')[:80]}"
+        except asyncio.TimeoutError:
+            return None, f"LLM 시간 초과 ({self.timeout_s:.0f} s)"
         except errors.APIError as e:
             return None, f"LLM 오류 {e.code}"
         except Exception as e:  # 연결 실패·시간 초과 등 — 음성 해석 실패가 서버를 멈추지 않게
