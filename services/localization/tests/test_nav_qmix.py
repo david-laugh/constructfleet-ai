@@ -159,3 +159,25 @@ def test_cli_train_from_config_file(tmp_path):
     meta = json.loads((out / "final.json").read_text(encoding="utf-8"))
     assert meta["qmix_config"]["seed"] == 3 and meta["qmix_config"]["hidden"] == [16, 8]
     assert meta["train_state"]["total_episodes"] == 2 and meta["env_config"]["max_ticks"] == 30
+
+
+def test_training_config_motion_block_reaches_every_stage(tmp_path):
+    import json
+
+    from localization.nav.marl.train import load_training_config, make_env, training_config_template
+
+    t = training_config_template()
+    assert t["motion"]["backward_speed_mps"] == pytest.approx(0.068) and "p0-2" in t["motion"]["_sources"][
+        "backward_speed_mps"]
+    t["motion"]["backward_speed_mps"] = 0.05  # a user experiment
+    t["motion"]["noise"]["lateral_drift_per_m"] = 0.12
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps(t), encoding="utf-8")
+    c = load_training_config(p)
+    for st in c["curriculum"]:
+        m = make_env(st).cfg.motion
+        assert m.backward_speed_mps == 0.05 and m.noise.lateral_drift_per_m == 0.12
+    t["motion"]["backwards_speed"] = 1.0
+    p.write_text(json.dumps(t), encoding="utf-8")
+    with pytest.raises(ValueError, match="backwards_speed"):
+        load_training_config(p)

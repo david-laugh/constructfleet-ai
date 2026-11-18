@@ -92,8 +92,31 @@ def training_config_template(episodes=(2000, 4000, 3000, 2000), max_ticks=(400, 
         "threads": 4,
         "out": None,
         "qmix": {**asdict(QMixConfig()), "eps_decay_steps": 300_000, "buffer_size": 50_000},
+        "motion": motion_block(),
         "stages": [asdict(s) for s in cur],
     }
+
+
+def motion_block() -> dict:
+    """Editable motion parameters for config files (MotionConfig.from_dict format) + where each value comes from."""
+    from ..motion import MotionConfig
+
+    d = MotionConfig().to_dict()
+    keep = ("actions", "forward_speed_mps", "backward_speed_mps", "turn_rate_left_dps", "turn_rate_right_dps",
+            "settle_s", "stop_hold_s", "noise")
+    out = {k: d[k] for k in keep}
+    out["_sources"] = {
+        "forward_speed_mps": "measured 9.1 cm/s, move(50, 0): docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md "
+                             "(= firmware/mechdog/config/calibration.json fwd50)",
+        "backward_speed_mps": "measured 6.8 cm/s, move(-50, 0): docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md "
+                              "(= calibration.json back50)",
+        "turn_rate_left_dps / turn_rate_right_dps": "measured 11.0 / 10.1 deg/s, move(0, +-30): same report",
+        "settle_s": "measured: settled 361-563 ms after stop (same report, step 10); 0.6 s = rounded-up maximum",
+        "actions": "ASSUMED learning macro-actions (distance_m, turn_deg); not robot commands",
+        "noise": "off = deterministic. Measured effects you can switch on: lateral drift ~0.10-0.16 m per m "
+                 "(fwd50 -3.7 cm / 36.7 cm), right-turn centre shift 13-15 cm per ~35 deg (same report)",
+    }
+    return out
 
 
 def load_training_config(path: str | Path) -> dict:
@@ -101,7 +124,14 @@ def load_training_config(path: str | Path) -> dict:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     if raw.get("format") != CONFIG_FORMAT:
         raise ValueError(f"{path}: format must be {CONFIG_FORMAT!r}")
-    _check_keys("config", raw, {"format", "note", "seed", "threads", "out", "qmix", "stages"})
+    _check_keys("config", raw, {"format", "note", "seed", "threads", "out", "qmix", "motion", "stages"})
+    motion = {k: v for k, v in (raw.get("motion") or {}).items() if not k.startswith("_")}
+    if motion:
+        from ..motion import MotionConfig
+
+        _check_keys("motion", motion, {"actions", "forward_speed_mps", "backward_speed_mps", "turn_rate_left_dps",
+                                       "turn_rate_right_dps", "settle_s", "stop_hold_s", "noise"})
+        MotionConfig.from_dict(motion)  # validate now
     q = raw.get("qmix") or {}
     _check_keys("qmix", q, QMixConfig.__dataclass_fields__)
     qc = QMixConfig(**{**_tuples(q), "seed": int(raw.get("seed", q.get("seed", 0)))})
@@ -111,6 +141,8 @@ def load_training_config(path: str | Path) -> dict:
         env, mis = sd.get("env") or {}, sd.get("mission") or {}
         _check_keys(f"stages[{i}].env", env, EnvConfig.__dataclass_fields__)
         _check_keys(f"stages[{i}].mission", mis, MissionConfig.__dataclass_fields__)
+        if motion and "motion" not in env:
+            env = {**env, "motion": motion}
         st = StageConfig(**{**sd, "env": _tuples(env), "mission": _tuples(mis)})
         if st.max_episodes < 1 or not 0 < st.pass_success <= 1.0 or st.eval_every < 1 or st.eval_episodes < 1:
             raise ValueError(f"stages[{i}] ({st.name}): max_episodes / eval_every / eval_episodes >= 1, "
@@ -127,7 +159,7 @@ def load_training_config(path: str | Path) -> dict:
 
 
 def make_env(stage: StageConfig) -> MultiRobotNavEnv:
-    return MultiRobotNavEnv(EnvConfig(**stage.env))
+    return MultiRobotNavEnv(EnvConfig(**stage.env))  # EnvConfig turns a motion / reward dict into typed configs
 
 
 def mission_cfg(stage: StageConfig) -> MissionConfig:

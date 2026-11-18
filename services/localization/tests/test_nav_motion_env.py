@@ -318,3 +318,19 @@ def test_agent_view_fields_are_deployable():
                             "idle", "remaining_s", "prev_action", "teammates", "shared_version", "shared_age_s",
                             "active", "sonar_m"}
     assert v.base is not env.truth.base  # the blueprint grid, not the truth grid
+
+
+def test_backward_speed_is_the_measured_p0_2_value():
+    """docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md: move(-50, 0) = 6.8 cm/s (calibration.json back50)."""
+    import json
+
+    from localization.common import repo_root
+
+    cfg = MotionConfig()
+    assert cfg.backward_speed_mps == pytest.approx(0.068)
+    cal = json.loads((repo_root() / "firmware/mechdog/config/calibration.json").read_text(encoding="utf-8"))
+    assert cfg.backward_speed_mps == pytest.approx(cal["linear"]["back50"]["speed_cm_s"] / 100)
+    assert cfg.forward_speed_mps == pytest.approx(cal["linear"]["fwd50"]["speed_cm_s"] / 100)
+    b = MotionModel(cfg).start(cfg.index("BACKWARD_10CM"), (1.0, 1.0, 0.0), 0.0)
+    assert b.duration_s == pytest.approx(0.1 / 0.068 + cfg.settle_s)
+    assert "2026-11-09-p0-2-speed-and-turn" in cfg.to_dict()["provenance"]["backward_speed_mps"]

@@ -81,6 +81,16 @@ class EnvConfig:
     sensor: SensorModel = field(default_factory=SensorModel)
     fusion: FusionPolicy = field(default_factory=FusionPolicy)
 
+    def __post_init__(self):  # blocks given as plain dicts (JSON config files) -> typed configs
+        if isinstance(self.motion, dict):
+            self.motion = MotionConfig.from_dict(self.motion)
+        if isinstance(self.reward, dict):
+            self.reward = RewardConfig(**self.reward)
+        if isinstance(self.sensor, dict):
+            self.sensor = SensorModel(**self.sensor)
+        if isinstance(self.fusion, dict):
+            self.fusion = FusionPolicy(**self.fusion)
+
     def to_dict(self) -> dict:
         d = {k: v for k, v in asdict(self).items() if k not in ("motion", "reward", "sensor", "fusion")}
         d.update(reward=asdict(self.reward), motion=self.motion.to_dict(), sensor=asdict(self.sensor),

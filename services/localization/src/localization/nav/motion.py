@@ -8,7 +8,8 @@ whole sweep, including the body rotating during a turn.
 
 Numbers (explore/config.py RobotSpec, provenance there):
     forward speed 0.091 m/s            MEASURED (calibration.json fwd50)
-    backward speed = forward speed     ASSUMED (not measured)
+    backward speed 0.068 m/s           MEASURED (docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md: move(-50, 0) 6.8 cm/s,
+                                       = calibration.json back50; 25 % slower than forward)
     turn rate left 11.0 / right 10.1 deg/s   MEASURED (calibration.json left30 / right30)
     settle after stop 0.6 s            MEASURED (P0-2: 361-563 ms, rounded up)
     action set (10 / 20 cm, 15 / 30 deg) ASSUMED learning-environment values; change in MotionConfig.actions
@@ -72,7 +73,7 @@ class MotionNoise:
 class MotionConfig:
     actions: tuple[ActionSpec, ...] = DEFAULT_ACTIONS
     forward_speed_mps: float = RobotSpec.fwd_speed_mps
-    backward_speed_mps: float = RobotSpec.fwd_speed_mps  # ASSUMED equal to forward
+    backward_speed_mps: float = RobotSpec.back_speed_mps  # MEASURED 6.8 cm/s (docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md)
     turn_rate_left_dps: float = RobotSpec.turn_rate_left_dps
     turn_rate_right_dps: float = RobotSpec.turn_rate_right_dps
     settle_s: float = RobotSpec.settle_s
@@ -113,7 +114,8 @@ class MotionConfig:
                 "turn_rate_left_dps": self.turn_rate_left_dps, "turn_rate_right_dps": self.turn_rate_right_dps,
                 "settle_s": self.settle_s, "stop_hold_s": self.stop_hold_s, "noise": vars(self.noise).copy(),
                 "durations_s": {a.name: round(self.duration(a), 3) for a in self.actions},
-                "provenance": {"forward_speed_mps": "measured", "backward_speed_mps": "assumed",
+                "provenance": {"forward_speed_mps": "measured (calibration.json fwd50)",
+                               "backward_speed_mps": "measured (docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md, back50)",
                                "turn_rates": "measured", "settle_s": "measured", "actions": "assumed"}}
 
     @classmethod

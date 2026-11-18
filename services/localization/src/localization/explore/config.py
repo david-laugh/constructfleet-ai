@@ -23,6 +23,7 @@ class RobotSpec:
     centre_to_nose_m: float = 0.12  # body centre -> front (nose); camera sticks out further
     spin_radius_m: float = 0.145  # theoretical spin diameter 289 mm
     fwd_speed_mps: float = 0.091  # step 50
+    back_speed_mps: float = 0.068  # step -50 (move(-50, 0)), P0-2 2026-11-09
     fwd_overshoot_frac: float = 0.09  # forward 5 cm -> 5.43 cm (+9 %), worst of 2/5/10/20 cm trials
     fwd_overshoot_abs_m: float = 0.01  # spread <= 1 cm
     fwd_lateral_drift_per_m: float = 0.20  # 4-7 cm left per 4 s at 9.1-15.6 cm/s -> ~0.1-0.2 m/m (worst kept)
@@ -40,6 +41,7 @@ class RobotSpec:
             "centre_to_nose_m": _p(self.centre_to_nose_m, "assumed", "control-timing approach tool assumes 12 cm"),
             "spin_radius_m": _p(self.spin_radius_m, "derived", "P0-2: theoretical spin diameter 289 mm"),
             "fwd_speed_mps": _p(self.fwd_speed_mps, "measured", "calibration.json fwd50 9.1 cm/s"),
+            "back_speed_mps": _p(self.back_speed_mps, "measured", "calibration.json back50 6.8 cm/s (docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md)"),
             "fwd_overshoot_frac": _p(self.fwd_overshoot_frac, "measured", "P0-3 trials 5 cm -> 5.43 cm"),
             "fwd_lateral_drift_per_m": _p(self.fwd_lateral_drift_per_m, "derived", "calibration.json lateral_cm_4s"),
             "turn_rate_left_dps": _p(self.turn_rate_left_dps, "measured", "calibration.json left30"),

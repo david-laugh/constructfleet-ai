@@ -26,6 +26,72 @@
     "seed": 0,
     "threads": 4
   },
+  "motion": {
+    "actions": [
+      [
+        "STOP",
+        0.0,
+        0.0
+      ],
+      [
+        "FORWARD_10CM",
+        0.1,
+        0.0
+      ],
+      [
+        "FORWARD_20CM",
+        0.2,
+        0.0
+      ],
+      [
+        "BACKWARD_10CM",
+        -0.1,
+        0.0
+      ],
+      [
+        "TURN_LEFT_15DEG",
+        0.0,
+        15.0
+      ],
+      [
+        "TURN_LEFT_30DEG",
+        0.0,
+        30.0
+      ],
+      [
+        "TURN_RIGHT_15DEG",
+        0.0,
+        -15.0
+      ],
+      [
+        "TURN_RIGHT_30DEG",
+        0.0,
+        -30.0
+      ]
+    ],
+    "forward_speed_mps": 0.091,
+    "backward_speed_mps": 0.068,
+    "turn_rate_left_dps": 11.0,
+    "turn_rate_right_dps": 10.1,
+    "settle_s": 0.6,
+    "stop_hold_s": 0.5,
+    "noise": {
+      "forward_scale_bias": 0.0,
+      "forward_scale_std": 0.0,
+      "lateral_drift_per_m": 0.0,
+      "turn_err_std_deg": 0.0,
+      "right_turn_shift_m_per_rad": 0.0,
+      "stop_slip_std_deg": 0.0
+    },
+    "_sources": {
+      "forward_speed_mps": "measured 9.1 cm/s, move(50, 0): docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md (= firmware/mechdog/config/calibration.json fwd50)",
+      "backward_speed_mps": "measured 6.8 cm/s, move(-50, 0): docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md (= calibration.json back50)",
+      "turn_rate_left_dps / turn_rate_right_dps": "measured 11.0 / 10.1 deg/s, move(0, +-30): same report",
+      "settle_s": "measured: settled 361-563 ms after stop (same report, step 10); 0.6 s = rounded-up maximum",
+      "actions": "ASSUMED learning macro-actions (distance_m, turn_deg); not robot commands",
+      "noise": "off = deterministic. Measured effects you can switch on: lateral drift ~0.10-0.16 m per m (fwd50 -3.7 cm / 36.7 cm), right-turn centre shift 13-15 cm per ~35 deg (same report)"
+    }
+  },
   "stages": [
     {
       "name": "stage1_single",
