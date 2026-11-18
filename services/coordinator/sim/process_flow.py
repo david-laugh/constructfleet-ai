@@ -41,17 +41,22 @@ P = {
     "nav_retry": 2,
     "segment_m": 0.30,        # 판 밀기·공동 이송 한 구간 (성민님과 정할 값)
     "back_m": 0.20,           # 판대기에서 물러나기
-    "sonar_stop_m": 0.12,     # 초음파 10~15 cm 에서 멈춤
-    "attach_m": 0.08,         # 붙는 전진 거리 (실측으로 정함)
+    "approach_m": 0.25,       # 판대기·자재 앞 접근 거리 (일반 이동 16.5 cm 제한·근접 잠금 30 cm 안쪽은 DOCK 으로)
+    "dock_m": 0.21,           # DOCK 전진 거리 (25 cm → 4 cm, 실험으로 정함)
+    "cam_fov_deg": 31.0,      # 스포터 카메라 가로 화각 (2026-11-18 실측: 1 m 앞에서 보이는 폭 55 cm → 31°)
+    "cam_range_m": 1.5,       # 스포터 카메라로 container 를 판정할 수 있는 거리 (임시값, 실측 필요)
     "battery_min": 0.30,
     "robot_wait_s": 30.0,     # P4-03 작업 가능 로봇 부족 시 대기
-    "laborer_wait_s": 60.0,   # P4-05 레이버러 부족 시 대기
+    "laborer_wait_s": 60.0,   # P4-05 레이버러 부족: 이 시간이 지나면 관리자에게 알림 (대기는 계속)
+    "laborer_wait_max_s": 600.0,  # 시뮬레이터 전용: 이만큼 기다려도 안 오면 대기 상태로 끝냄 (실제는 계속 대기)
+    "wait_step_s": 5.0,       # 대기 중 다시 확인하는 간격
     "path_clear_wait_s": 30.0,
     "frame_s": 0.15,          # 판정 1프레임 (인식 약 6.7~8.1 fps)
     "inventory_tol_m": 0.30,  # P0-02b 도면과 실제 위치 차이
     "realign_max": 3,         # 줄 재정렬 최대
     # 오차 모드(--drift) 전용
     "drift_per_m": (0.12, 0.20),  # 직진 1 m 당 왼쪽 밀림 (이성민 측정 약 0.16, 로봇별 차이는 가정)
+    "dock_drift_per_m": 0.107,    # 느린 전진(DOCK 대신 step 30) 1 m 당 왼쪽 밀림 (2026-11-18 이수민 측정: 22.4 cm 에 2.4 cm, 5번)
     "fwd_err_frac": 0.03,     # 직진 거리 오차 (이성민 측정: 1 m 에서 배터리에 따라 최대 +7%)
     "lat_noise_m": 0.01,      # 한 번 이동마다 옆 잡음
     "nav_err_m": 0.06,        # 경로 이동(Part B) 끝 위치 오차 (가정, Part B 실측 필요)
@@ -150,7 +155,8 @@ class World:
 
 
 def make_world() -> World:
-    robots = {f"mechdog-0{i}": Robot(f"mechdog-0{i}", 0.6 + 0.5 * (i - 1), 0.2) for i in range(1, 5)}
+    # 출발 위치 = 판대기 앞 접근 위치 일렬, 판대기를 봄 (판대기 접근 때 회전·이동이 없어짐, 2026-11-18 비교 결과)
+    robots = {f"mechdog-0{i}": Robot(f"mechdog-0{i}", 1.05 + 0.3 * (i - 1), 0.45 - P["approach_m"]) for i in range(1, 5)}
     zones = {"A": Zone("A", 0.5, 2.6), "B": Zone("B", 1.5, 2.6), "C": Zone("C", 2.5, 2.6)}
     earth = Zone("earthwork", 1.5, 1.3, half=0.6)
     debris = [[1.2, 1.1, 0], [1.6, 1.4, 0], [1.9, 1.6, 0]]
@@ -171,9 +177,11 @@ SCENARIOS = {
     "estop": "P5-05a(구역 B 이송 중) 비상정지 → 5초 뒤 관리자 재개",
     "zone_change": "구역 B 이송 중 관리자가 구역 B 위치를 변경 → P4-01 로 재배정",
     "doll_on_path": "구역 A 승인 전 경로 위에 인형 → 8초 뒤 치워짐",
-    "dropout_p5": "구역 A 이송 중 레이버러 1대 통신 끊김 → 남은 로봇으로 재배정",
+    "dropout_p5": "구역 A 이송 중 레이버러 1대 끊김 → 남은 로봇으로 재배정, 구역 C 는 레이버러 부족으로 관리자 알림 후 계속 대기",
     "dropout_p2": "토공 밀기 중 1대 통신 끊김 → 전체 정지, 관리자 알림",
     "low_battery": "시작 전 1대 배터리 부족 → P0-03b 관리자 알림",
+    "dropout_p5_return": "구역 A 이송 중 레이버러 1대 끊김 → 200초 뒤 다시 연결 → 구역 C 는 관리자 알림 후 기다렸다 출발",
+    "material_hidden": "구역 A 첫 관측 위치에서 자재가 안 보임 → 다른 관측 위치에서 다시 봄",
 }
 
 # 기대 결과: (끝 상태 status, 끝 state, 꼭 지나야 하는 상태들, 지나면 안 되는 상태들)
@@ -184,8 +192,10 @@ EXPECT = {
     "estop": ("done", "P6-02b", ["P5-05a"], []),
     "zone_change": ("done", "P6-02b", ["P4-04a"], []),
     "doll_on_path": ("done", "P6-02b", ["P5-03"], []),
-    # 1대가 빠지면 대형 자재(레이버러 3 + 스포터 1 = 4대)는 못 옮김 → 관리자 판단 대기
-    "dropout_p5": ("waiting_operator", "P4-05", ["P4-03"], []),
+    # 1대가 빠지면 대형 자재(레이버러 3 + 스포터 1 = 4대)는 못 옮김 → 관리자에게 알리고 계속 대기 (강행 안 함)
+    "dropout_p5": ("waiting_robots", "P4-05", ["P4-03"], []),
+    "dropout_p5_return": ("done", "P6-02b", ["P4-05"], []),
+    "material_hidden": ("done", "P6-02b", ["P4-02"], []),
     "dropout_p2": ("waiting_operator", "P2-02", [], ["P3-01"]),
     "low_battery": ("waiting_operator", "P0-03b", [], ["P0-04"]),
 }
@@ -197,8 +207,13 @@ class Abort(Exception):
 
 
 class Engine:
-    def __init__(self, scenario: str, seed: int, verbose: bool, drift: bool = False):
+    def __init__(self, scenario: str, seed: int, verbose: bool, drift: bool = False, parallel: bool = False):
         self.w = make_world()
+        self.parallel = parallel      # 두 구역 동시 진행 허용 (스포터 한 자리에서 둘 다 보이고, 레이버러 수가 맞을 때)
+        self.pair: tuple[str, str] | None = None
+        self.pair_obs: tuple[tuple[float, float], float] | None = None
+        self.jobs: list[tuple[str, str, int, list[str]]] = []   # (구역, 자재, 레이버러 수, 레이버러)
+        self.obs_try = 0              # P4-02 관측 위치 후보 번호 (자재가 안 보이면 다음 후보로)
         self.sc = scenario
         self.rng = random.Random(seed)
         self.verbose = verbose
@@ -288,14 +303,26 @@ class Engine:
         if self.sc == "doll_on_path" and self.state == "P5-03" and self.zone == "A" and self._fire_once("doll"):
             self.w.dolls.append((0.5, 2.3))
             self._doll_clear_at = self.t + 8.0
-        if self.sc == "dropout_p5" and self.state == "P5-05a" and self.zone == "A" and self._fire_once("d5"):
+        if self.sc in ("dropout_p5", "dropout_p5_return") and self.state == "P5-05a" and self.zone == "A" \
+                and self._fire_once("d5"):
             rid = self.laborers[0]
             self.w.robots[rid].connected = False
+            self._dropped = (rid, self.t)
             self.note(f"E3 {rid} 통신 끊김")
         if self.sc == "dropout_p2" and self.state == "P2-02" and self._fire_once("d2"):
             self.w.robots["mechdog-02"].connected = False
             self.note("E3 mechdog-02 통신 끊김")
         return False
+
+    def tick(self):
+        """시간에 따라 일어나는 일 (대기 중에도 확인). 끊긴 로봇이 다시 연결되는 시나리오."""
+        d = getattr(self, "_dropped", None)
+        if self.sc == "dropout_p5_return" and d and self.t >= d[1] + 200.0:
+            rid = d[0]
+            self.w.robots[rid].connected = True
+            self.excluded.discard(rid)
+            self._dropped = None
+            self.note(f"{rid} 다시 연결됨 (끊긴 지 {self.t - d[1]:.0f}s), 작업 가능 목록에 다시 넣음")
 
     # ---------- 가짜 로봇·경로·비전
     def avail(self) -> list[Robot]:
@@ -351,6 +378,10 @@ class Engine:
             return g(0, P["nav_err_m"]), g(0, P["nav_err_m"])
         if noise == "fine":
             return g(0, P["fine_err_m"]), g(0, P["fine_err_m"])
+        if noise == "dock":   # 느린 전진: 측정한 밀림 (로봇별 차이는 직진 밀림과 같은 비율로)
+            along = g(0, P["fwd_err_frac"] * d)
+            side = self.bias[rid] / 0.16 * P["dock_drift_per_m"] * d + g(0, P["lat_noise_m"] / 2)
+            return ux * along - uy * side, uy * along + ux * side
         # group: 진행 방향 거리 오차 + 진행 방향 왼쪽으로 밀림 (후진은 밀림 측정값이 없어 잡음만)
         along = g(0, P["fwd_err_frac"] * d)
         side = (0.0 if backward else self.bias[rid] * d) + g(0, P["lat_noise_m"])
@@ -418,6 +449,8 @@ class Engine:
         if kind == "debris_count":
             return sum(1 for d in w.debris if w.earthwork.contains((d[0], d[1])))
         if kind == "material_size":
+            if self.sc == "material_hidden" and w.materials[kw["mid"]].target_zone == "A" and self.obs_try == 0:
+                return None   # 이 자리에서는 안 보임 (not_found)
             return w.materials[kw["mid"]].size
         if kind == "material_arrival":
             m = w.materials[kw["mid"]]
@@ -507,7 +540,7 @@ class Engine:
     def _plank_slots(self, center) -> dict[str, tuple[float, float]]:
         n, L = 4, self.w.plank_len
         xs = [center[0] - L / 2 + L * (i + 0.5) / n for i in range(n)]
-        y = center[1] - P["sonar_stop_m"]
+        y = center[1] - P["approach_m"]
         return {rid: (xs[i], y) for i, rid in enumerate(sorted(self.w.robots))}
 
     def s_P1_02(self):
@@ -528,20 +561,21 @@ class Engine:
         self.go("P1-04", "4대 모두 목표 10 cm 안")
 
     def s_P1_04(self):
+        turn = max(abs((90.0 - r.heading_deg + 180) % 360 - 180) for r in self.w.robots.values())
         for r in self.w.robots.values():
             r.heading_deg = 90.0
-        self.t += 3.0
+        self.t += 3.0 + turn / P["turn_dps"]   # 4대 동시 회전, 가장 오래 도는 로봇 기준
         self._keep_line(self._all(), (0.0, 1.0), "P1-04 정렬")
         self.go("P1-05a", "일렬, 앞뒤 5 cm·방향 5° 안 3번 연속")
 
     def s_P1_05a(self):
         rids = self._all()
-        missing = self.move(rids, {rid: (self.w.robots[rid].x, self.w.robots[rid].y + P["attach_m"]) for rid in rids},
-                            noise="group")
+        missing = self.move(rids, {rid: (self.w.robots[rid].x, self.w.robots[rid].y + P["dock_m"]) for rid in rids},
+                            noise="dock")
         if missing:
             self._group_dropout(missing)
         self.w.plank = (sum(self.w.robots[r].x for r in rids) / len(rids), self.w.plank[1])
-        self.go("P1-05b", "초음파 멈춤 후 붙기 전진 4대 completed")
+        self.go("P1-05b", "DOCK 4대 completed")
 
     def s_P1_05b(self):
         self.t += 2.0
@@ -644,7 +678,7 @@ class Engine:
                 cx = want
         self.w.plank = (cx, start)
         slots = self._plank_slots(self.w.plank)
-        slots = {rid: (x, y + P["attach_m"]) for rid, (x, y) in slots.items()}
+        slots = {rid: (x, y + P["dock_m"]) for rid, (x, y) in slots.items()}
         self.move(rids, slots, noise="nav")
         off = self._arrive(rids, slots)
         if off:
@@ -697,7 +731,38 @@ class Engine:
             self.go("P6-01a", f"남은 구역 없음 (완료 {self.zones_done})")
             return
         self.zone = self.zone_queue.pop(0)
+        if self.parallel and self.zone_queue:
+            z2 = self.zone_queue[0]
+            view = self._pair_view(self.zone, z2)
+            if view:
+                self.zone_queue.pop(0)
+                self.pair, self.pair_obs = (self.zone, z2), view
+                self.go("P4-03", f"다음 구역 {self.zone}·{z2} 동시 후보 (관측 위치 "
+                                 f"{tuple(round(v, 2) for v in view[0])} 한 곳에서 자재·구역 모두 보임)")
+                return
+            self.note(f"구역 {self.zone}·{z2}: 한 자리에서 둘 다 안 보임 → 하나씩")
         self.go("P4-03", f"다음 구역 {self.zone}")
+
+    def _pair_view(self, z1: str, z2: str):
+        """두 구역의 자재·목표 구역이 카메라 화각·거리 안에 모두 들어오는 관측 위치 (위치, 방향°) 또는 None."""
+        pts = []
+        for zid in (z1, z2):
+            m = next(m for m in self.w.materials.values() if m.target_zone == zid)
+            z = self.w.zones[zid]
+            pts += [m.pos, (z.cx, z.cy)]
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        y_min = min(p[1] for p in pts)
+        for k in range(4, 30):
+            pos = (cx, y_min - 0.1 * k)
+            if not (0.1 - 1e-9 <= pos[1] <= FIELD_M - 0.1):
+                continue
+            head = math.degrees(math.atan2(cy - pos[1], cx - pos[0]))
+            angs = [abs((math.degrees(math.atan2(p[1] - pos[1], p[0] - pos[0])) - head + 180) % 360 - 180)
+                    for p in pts]
+            if max(angs) <= P["cam_fov_deg"] / 2 and max(dist(pos, p) for p in pts) <= P["cam_range_m"]:
+                return pos, head
+        return None
 
     def s_P4_03(self):
         if len(self.avail()) < 2:
@@ -706,39 +771,140 @@ class Engine:
                 self.operator("작업 가능 로봇 2대 미만")
         self.go("P4-04a", f"작업 가능 로봇 {len(self.avail())}대 (2대 이상)")
 
+    def _obs_candidates(self) -> list[tuple[float, float]]:
+        """스포터 관측 위치 후보: 구역 오른쪽 옆, 왼쪽 옆, 구역 아래 (현장 안인 것만)."""
+        z = self.w.zones[self.zone]
+        c = [(z.cx + z.half + 0.25, z.cy - 0.3), (z.cx - z.half - 0.25, z.cy - 0.3), (z.cx, z.cy - 0.9)]
+        return [q for q in c if 0.1 <= q[0] <= FIELD_M - 0.1 and 0.1 <= q[1] <= FIELD_M - 0.1]
+
+    def _obs_target(self) -> tuple[float, float]:
+        if self.pair:
+            return self.pair_obs[0]
+        return self._obs_candidates()[self.obs_try]
+
     def s_P4_04a(self):
         z = self.w.zones[self.zone]
-        sp = min(self.avail(), key=lambda r: (dist(r.pos, (z.cx, z.cy)), r.rid))
+        target = self.pair_obs[0] if self.pair else (z.cx, z.cy)
+        sp = min(self.avail(), key=lambda r: (dist(r.pos, target), r.rid))
         sp.role = "spotter"
         self.spotter = sp.rid
+        self.obs_try = 0
         self.responses([sp.rid])
         self.go("P4-04b", f"스포터 {sp.rid} (구역 {self.zone} 에 가장 가까움, 동점은 번호 작은 쪽)")
 
     def s_P4_04b(self):
-        z = self.w.zones[self.zone]
-        obs = (z.cx + z.half + 0.25 if z.cx + z.half + 0.25 < FIELD_M else z.cx - z.half - 0.25, z.cy - 0.3)
+        obs = self._obs_target()
         self.move([self.spotter], {self.spotter: obs}, noise="nav")
         if self._arrive([self.spotter], {self.spotter: obs}):
             self.operator("스포터 관측 위치 도착 실패")
+        if self.pair:   # 두 구역 가운데를 보도록 회전
+            r = self.w.robots[self.spotter]
+            self.t += abs((self.pair_obs[1] - r.heading_deg + 180) % 360 - 180) / P["turn_dps"]
+            r.heading_deg = self.pair_obs[1]
         self.go("P4-02", f"스포터 관측 위치 {tuple(round(v, 2) for v in obs)} 도착")
 
     def s_P4_02(self):
+        if self.pair:
+            return self._pair_sizes()
         mat = next(m for m in self.w.materials.values() if m.target_zone == self.zone)
         self.mat = mat.mid
         size, frames = self.vision("material_size", self.spotter, mid=mat.mid)
+        if size is None:   # 자재가 시야에 없음 (not_found)
+            if self.obs_try + 1 < len(self._obs_candidates()):
+                self.obs_try += 1
+                self.go("P4-04b", f"{mat.mid} 안 보임 (not_found, {frames}프레임) → 관측 위치 후보 {self.obs_try + 1}")
+                return
+            self.operator(f"{mat.mid} 관측 위치 {len(self._obs_candidates())}곳에서 모두 안 보임 → 인식 실패")
         self.need = LABORERS[size]
         self.go("P4-05", f"{mat.mid} 크기 {size} → 레이버러 {self.need}대 ({frames}프레임)")
 
-    def s_P4_05(self):
-        mat = self.w.materials[self.mat]
-        cands = sorted((r for r in self.avail() if r.rid != self.spotter),
-                       key=lambda r: (dist(r.pos, mat.pos), r.rid))
-        if len(cands) < self.need:
-            self.t += P["laborer_wait_s"]
-            cands = sorted((r for r in self.avail() if r.rid != self.spotter),
+    def _pair_sizes(self):
+        """두 자재 크기를 같은 자리에서 보고, 레이버러 합이 맞으면 동시 진행, 아니면 첫 구역만."""
+        z1, z2 = self.pair
+        jobs, why = [], []
+        for zid in (z1, z2):
+            m = next(m for m in self.w.materials.values() if m.target_zone == zid)
+            size, frames = self.vision("material_size", self.spotter, mid=m.mid)
+            if size is None:
+                self.zone_queue.insert(0, z2)
+                self.pair, self.pair_obs = None, None
+                self.obs_try = 0
+                self.go("P4-04b", f"{m.mid} 안 보임 → 동시 진행 취소, 구역 {z1} 만 관측 위치 후보 1 로")
+                return
+            jobs.append((zid, m.mid, LABORERS[size], []))
+            why.append(f"{m.mid} {size}→{LABORERS[size]}대")
+        free = len([r for r in self.avail() if r.rid != self.spotter])
+        need = jobs[0][2] + jobs[1][2]
+        if need <= free:
+            self.jobs = jobs
+            self.go("P4-05", f"{', '.join(why)}, 합 {need}대 ≤ 가능 {free}대 → 구역 {z1}·{z2} 동시")
+            return
+        self.zone_queue.insert(0, z2)
+        self.pair = None
+        self.mat, self.need = jobs[0][1], jobs[0][2]
+        self.go("P4-05", f"{', '.join(why)}, 합 {need}대 > 가능 {free}대 → 구역 {z1} 만 (구역 {z2} 는 다음)")
+
+    def _assign_jobs(self):
+        """동시 진행: 구역마다 자재에 가까운 순으로, 겹치지 않게 레이버러를 고름 (레이버러가 많은 구역부터)."""
+        taken: set[str] = set()
+        for i in sorted(range(len(self.jobs)), key=lambda i: -self.jobs[i][2]):
+            zid, mid, need, _ = self.jobs[i]
+            mat = self.w.materials[mid]
+            cands = sorted((r for r in self.avail() if r.rid != self.spotter and r.rid not in taken),
                            key=lambda r: (dist(r.pos, mat.pos), r.rid))
-            if len(cands) < self.need:
-                self.operator(f"레이버러 {self.need}대 필요, 가능 {len(cands)}대 (구역 {self.zone})")
+            labs = [r.rid for r in cands[:need]]
+            taken.update(labs)
+            self.jobs[i] = (zid, mid, need, labs)
+            for rid in labs:
+                self.w.robots[rid].role = "laborer"
+        self.responses(sorted(taken))
+
+    def _run_jobs(self):
+        """동시 진행: 구역마다 P5 를 같은 시각 t0 에서 시작해 끝까지 돌리고, 끝 시각은 둘 중 늦은 쪽.
+        (로봇이 겹치지 않으므로 서로 영향 없음. 스포터는 같은 자리에서 두 구역을 다 봄. 경로 겹침은 따지지 않음)"""
+        t0, ends = self.t, []
+        for zid, mid, need, labs in list(self.jobs):
+            self.t = t0
+            self.zone, self.mat, self.need, self.laborers = zid, mid, need, labs
+            self.state = "P4-05"
+            self.go("P5-02a", f"구역 {zid} 레이버러 {labs} (동시 진행)")
+            while self.status == "running" and self.state != "P4-01":
+                self.visits[self.state] = self.visits.get(self.state, 0) + 1
+                self.tick()
+                if self.inject():
+                    continue
+                getattr(self, "s_" + self.state.replace("-", "_"))()
+            ends.append(self.t)
+        self.t = max(ends)
+        self.log.sort(key=lambda r: r["t"])
+        self.jobs, self.pair, self.pair_obs = [], None, None
+        self._release_roles()
+        self.state = "P4-01"
+
+    def s_P4_05(self):
+        if self.jobs:
+            self._assign_jobs()
+            return self._run_jobs()
+        mat = self.w.materials[self.mat]
+
+        def cands():
+            return sorted((r for r in self.avail() if r.rid != self.spotter), key=lambda r: (dist(r.pos, mat.pos), r.rid))
+        # 레이버러가 모자라면 출발하지 않고 기다림. wait_s 가 지나면 관리자에게 알리되 대기는 계속 (스포터를 빼고 강행 안 함)
+        t0, told = self.t, False
+        while len(cands()) < self.need:
+            if self.t - t0 >= P["laborer_wait_max_s"]:
+                self.status = "waiting_robots"
+                self.note(f"레이버러 {self.need}대 필요, 가능 {len(cands())}대 — {self.t - t0:.0f}s 대기, 시뮬레이션은 여기서 끝냄")
+                raise Abort("레이버러 부족")
+            if not told and self.t - t0 >= P["laborer_wait_s"]:
+                told = True
+                self.warnings.append(f"{self.state}: 레이버러 {self.need}대 필요, 가능 {len(cands())}대 (구역 {self.zone}) — 대기 계속")
+                self.note(f"관리자 알림: 레이버러 {self.need}대 필요, 가능 {len(cands())}대 → 대기 계속")
+            self.t += P["wait_step_s"]
+            self.tick()
+        if self.t > t0:
+            self.note(f"레이버러 확보 ({self.t - t0:.0f}s 기다림)")
+        cands = cands()
         self.laborers = [r.rid for r in cands[: self.need]]
         for rid in self.laborers:
             self.w.robots[rid].role = "laborer"
@@ -746,10 +912,21 @@ class Engine:
         self.go("P5-02a", f"레이버러 {self.laborers}")
 
     # ---------- P5 이송
-    def _mat_slots(self) -> dict[str, tuple[float, float]]:
+    def _push_dir(self) -> tuple[float, float]:
+        """자재 → 목표 구역 방향 (단위 벡터)."""
         m = self.w.materials[self.mat]
+        z = self.w.zones[m.target_zone]
+        d = dist(m.pos, (z.cx, z.cy)) or 1.0
+        return (z.cx - m.x) / d, (z.cy - m.y) / d
+
+    def _mat_slots(self) -> dict[str, tuple[float, float]]:
+        """자재 뒤(목표 구역 반대쪽) approach_m, 레이버러끼리 12 cm 간격."""
+        m = self.w.materials[self.mat]
+        ux, uy = self._push_dir()
         n = len(self.laborers)
-        return {rid: (m.x - 0.12 * (n - 1) / 2 + 0.12 * i, m.y - 0.15) for i, rid in enumerate(self.laborers)}
+        return {rid: (m.x - ux * P["approach_m"] - uy * 0.12 * (i - (n - 1) / 2),
+                      m.y - uy * P["approach_m"] + ux * 0.12 * (i - (n - 1) / 2))
+                for i, rid in enumerate(self.laborers)}
 
     def s_P5_02a(self):
         self.nav_plan(self.laborers)
@@ -766,12 +943,19 @@ class Engine:
         self.go("P5-02c", "레이버러 전원 자재 앞 10 cm 안")
 
     def s_P5_02c(self):
-        m = self.w.materials[self.mat]
-        z = self.w.zones[m.target_zone]
-        d = dist(m.pos, (z.cx, z.cy)) or 1.0
-        self.t += 2.0
-        self._keep_line(self.laborers, ((z.cx - m.x) / d, (z.cy - m.y) / d), "P5-02c 자재 앞 정렬")
-        self.go("P5-03", "정렬 오차 안 3번 연속")
+        ux, uy = self._push_dir()
+        want = math.degrees(math.atan2(uy, ux))
+        turn = max(abs((want - self.w.robots[rid].heading_deg + 180) % 360 - 180) for rid in self.laborers)
+        for rid in self.laborers:
+            self.w.robots[rid].heading_deg = want
+        self.t += 2.0 + turn / P["turn_dps"]   # 정렬 확인 + 회전 (동시, 가장 오래 도는 로봇)
+        self._keep_line(self.laborers, (ux, uy), "P5-02c 자재 앞 정렬")
+        missing = self.move(self.laborers, {rid: (self.w.robots[rid].x + ux * P["dock_m"],
+                                                  self.w.robots[rid].y + uy * P["dock_m"]) for rid in self.laborers},
+                            noise="dock")
+        if missing:
+            return self._laborer_dropout(missing)
+        self.go("P5-03", "정렬 오차 안 3번 연속 → DOCK 완료")
 
     def s_P5_03(self):
         t0 = self.t
@@ -799,7 +983,11 @@ class Engine:
         for rid in missing:
             self.excluded.add(rid)
         self.note(f"레이버러 이탈 {missing} → 빼고 재배정")
-        self._release_roles()
+        if self.jobs:   # 동시 진행 중: 이 구역 레이버러만 풀고 다른 구역은 계속
+            for rid in self.laborers:
+                self.w.robots[rid].role = None
+        else:
+            self._release_roles()
         self.zone_queue.insert(0, self.zone)
         self.go("P4-01", f"E3 로봇 이탈 {missing}")
 
@@ -836,7 +1024,11 @@ class Engine:
 
     def s_P5_07(self):
         self.zones_done.append(self.zone)
-        self._release_roles()
+        if self.jobs:   # 동시 진행 중: 이 구역 레이버러만 풂 (스포터는 다른 구역을 계속 봄)
+            for rid in self.laborers:
+                self.w.robots[rid].role = None
+        else:
+            self._release_roles()
         self.go("P4-01", f"구역 {self.zone} 완료, 역할 해제")
 
     # ---------- P6 종료
@@ -868,6 +1060,7 @@ class Engine:
             while self.status == "running" and steps < max_steps:
                 steps += 1
                 self.visits[self.state] = self.visits.get(self.state, 0) + 1
+                self.tick()
                 if self.inject():
                     continue
                 getattr(self, "s_" + self.state.replace("-", "_"))()
@@ -909,7 +1102,7 @@ def cmd_run(args):
     if args.scenario not in SCENARIOS:
         sys.exit(f"시나리오 없음: {args.scenario} (가능: {', '.join(SCENARIOS)})")
     print(f"[{args.scenario}] {SCENARIOS[args.scenario]}" + (" + 이동 오차" if args.drift else ""))
-    eng = Engine(args.scenario, args.seed, verbose=True, drift=args.drift)
+    eng = Engine(args.scenario, args.seed, verbose=True, drift=args.drift, parallel=args.parallel)
     s = eng.run()
     p = save(out_dir(args), eng, s)
     print(f"\n결과: {s['status']} @ {s['end_state']}, 흉내 시간 {s['sim_time_s']} s "
@@ -927,7 +1120,7 @@ def cmd_check(args):
     fails = 0
     print(f"{'시나리오':14s} {'결과':5s} {'끝 상태':24s} {'시간(분)':>8s} {'전이':>5s}  설명")
     for sc in SCENARIOS:
-        eng = Engine(sc, args.seed, verbose=False)
+        eng = Engine(sc, args.seed, verbose=False, parallel=args.parallel)
         s = eng.run()
         save(od, eng, s)
         exp_status, exp_state, must, never = EXPECT[sc]
@@ -960,7 +1153,7 @@ def cmd_drift(args):
     od = out_dir(args)
     res = []
     for k in range(args.runs):
-        eng = Engine("normal", args.seed + k, verbose=False, drift=True)
+        eng = Engine("normal", args.seed + k, verbose=False, drift=True, parallel=args.parallel)
         s = eng.run()
         s["scenario"] = f"drift-seed{args.seed + k}"
         save(od, eng, s)
@@ -997,6 +1190,9 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", default="data/process_sim")
     ap.add_argument("--no-save", action="store_true", help="기록 파일을 남기지 않음")
+    ap.add_argument("--parallel", action="store_true", help="두 구역 동시 진행 허용")
+    ap.add_argument("--cam-fov", type=float, default=None, help=f"스포터 카메라 화각 ° (기본 {P['cam_fov_deg']})")
+    ap.add_argument("--cam-range", type=float, default=None, help=f"스포터 카메라 판정 거리 m (기본 {P['cam_range_m']})")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("states", help="상태 목록").set_defaults(fn=cmd_states)
     r = sub.add_parser("run", help="시나리오 하나 실행 (전이 출력)")
@@ -1008,6 +1204,10 @@ def main():
     d.set_defaults(fn=cmd_drift)
     sub.add_parser("check", help="모든 시나리오 실행 + 기대 결과 비교").set_defaults(fn=cmd_check)
     args = ap.parse_args()
+    if args.cam_fov is not None:
+        P["cam_fov_deg"] = args.cam_fov
+    if args.cam_range is not None:
+        P["cam_range_m"] = args.cam_range
     args.fn(args)
 
 
