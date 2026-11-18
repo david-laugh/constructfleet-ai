@@ -13,7 +13,7 @@ GOOD = [
     {"id": "obs-1", "kind": "obstacle", "name": "기둥", "shape": "circle", "cx": 1.5, "cy": 1.5, "r": 0.1},
     {"id": "mat-1", "kind": "material", "name": "자재", "shape": "rect", "x": 0.2, "y": 1.5, "w": 0.2, "h": 0.2},
     {"id": "wall-1", "kind": "wall", "name": "벽", "shape": "polyline", "points": [[0, 2], [3, 2]], "thickness": 0.02},
-    {"id": "plank-1", "kind": "plank", "name": "판대기", "shape": "pose", "x": 1.5, "y": 0.3, "heading_deg": 0, "length_m": 0.8},
+    {"id": "bucket-1", "kind": "bucket", "name": "버켓", "shape": "pose", "x": 1.5, "y": 0.3, "heading_deg": 0, "width_m": 0.3},
 ] + [{"id": f"rs-{n}", "kind": "robot_start", "name": f"{n}호기", "shape": "pose", "x": 0.3 + 0.3 * n, "y": 1.0,
       "heading_deg": 90, "robot_id": f"mechdog-0{n}"} for n in range(1, 5)]
 
@@ -30,7 +30,7 @@ def test_versions_and_apply(tmp_path):
     a = st.apply(mid, 2)
     assert a["check"]["ok"] and st.active() ["v"] == 2
     msg = to_message(mid, 2, a["doc"])
-    assert len(msg["zones"]) == 2 and len(msg["robot_starts"]) == 4 and msg["plank"]["length_m"] == 0.8
+    assert len(msg["zones"]) == 2 and len(msg["robot_starts"]) == 4 and msg["bucket"]["width_m"] == 0.3 and len(msg["bucket"]["footprint"]) == 4
     assert len(msg["obstacles"][0]["polygon"]) == 24          # 원은 24각형으로도 줌
 
 
