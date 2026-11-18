@@ -61,6 +61,11 @@ P = {
     "lat_noise_m": 0.01,      # 한 번 이동마다 옆 잡음
     "nav_err_m": 0.06,        # 경로 이동(Part B) 끝 위치 오차 (가정, Part B 실측 필요)
     "fine_err_m": 0.015,      # 짧은 보정 이동 끝 오차 (가정)
+    # 판대기 쏠림 대책 (2026-11-18 비교용)
+    "plank_len_m": 1.2,       # 판대기 길이 (토공 구역 폭 1.2 m)
+    "push_comp": "none",      # none | fleet (밀릴 만큼 미리 오른쪽으로) | feedback (구간마다 중심선으로 되돌아가게) | both
+    "drift_est_per_m": 0.16,  # fleet 보정에 쓰는 밀림 추정값 (로봇 4대 평균, 이성민 측정)
+    "pose_err_m": 0.03,       # feedback 보정이 쓰는 위치 측정 오차 (가정, Part B 실측 필요)
 }
 LABORERS = {"small": 1, "medium": 2, "large": 3}
 FIELD_M = 3.0
@@ -165,7 +170,7 @@ def make_world() -> World:
         "mat-B": Material("mat-B", 1.5, 2.0, "medium", "B"),
         "mat-C": Material("mat-C", 2.5, 2.0, "large", "C"),
     }
-    return World(robots, zones, earth, storage=(1.5, 0.45), plank_len=1.2, plank=(1.5, 0.45),
+    return World(robots, zones, earth, storage=(1.5, 0.45), plank_len=P["plank_len_m"], plank=(1.5, 0.45),
                  debris=debris, materials=mats, dolls=[])
 
 
@@ -544,6 +549,7 @@ class Engine:
         return {rid: (xs[i], y) for i, rid in enumerate(sorted(self.w.robots))}
 
     def s_P1_02(self):
+        self.line_x = self.w.plank[0]   # 밀기 중심선 (feedback 보정 기준)
         self.goals = self._plank_slots(self.w.plank)
         self.go("P1-03a", "4개 접근 목표, 장애물과 안 겹침")
 
@@ -570,7 +576,8 @@ class Engine:
 
     def s_P1_05a(self):
         rids = self._all()
-        missing = self.move(rids, {rid: (self.w.robots[rid].x, self.w.robots[rid].y + P["dock_m"]) for rid in rids},
+        comp = P["dock_drift_per_m"] * P["dock_m"] if P["push_comp"] in ("fleet", "both") else 0.0
+        missing = self.move(rids, {rid: (self.w.robots[rid].x + comp, self.w.robots[rid].y + P["dock_m"]) for rid in rids},
                             noise="dock")
         if missing:
             self._group_dropout(missing)
@@ -586,8 +593,15 @@ class Engine:
         """판대기를 y_target 까지 민다 (로봇 4대 + 판대기). 지나간 잔재는 판대기 앞으로 밀려 구역 밖으로 나감."""
         y0 = self.w.plank[1]
         rids = self._all()
-        goals = {rid: (self.w.robots[rid].x, self.w.robots[rid].y + (y_target - y0)) for rid in rids}
         px0 = self.w.plank[0]
+        dy = y_target - y0
+        comp = 0.0   # 오른쪽(+x)으로 비스듬히 밀기: 왼쪽 밀림 상쇄
+        if P["push_comp"] in ("fleet", "both"):
+            comp += P["drift_est_per_m"] * dy
+        if P["push_comp"] in ("feedback", "both") and self.drift:
+            measured = px0 + self.rng.gauss(0, P["pose_err_m"] / 2)   # 4대 평균이라 오차가 줄어듦
+            comp += getattr(self, "line_x", px0) - measured
+        goals = {rid: (self.w.robots[rid].x + comp, self.w.robots[rid].y + dy) for rid in rids}
         missing = self.move(rids, goals, noise="group")
         if missing:
             self._group_dropout(missing)
@@ -1185,12 +1199,42 @@ def cmd_drift(args):
         print(f"기록: {od}")
 
 
+def cmd_plankfix(args):
+    """판대기 쏠림 대책 비교: 실제 밀림이 예상과 다를 때도 버티는지. 잔재 5개를 토공 구역 안 아무 데나 뿌림."""
+    keep = {k: P[k] for k in ("push_comp", "drift_per_m", "dock_drift_per_m")}
+    cases = [("실제 밀림이 예상보다 작음 (1 m 당 5~10 cm)", (0.05, 0.10), 0.05),
+             ("실제 밀림 예상대로 (12~20 cm)", (0.12, 0.20), 0.107),
+             ("실제 밀림이 예상보다 큼 (25~35 cm)", (0.25, 0.35), 0.20),
+             ("로봇마다 크게 다름 (0~30 cm)", (0.0, 0.30), 0.107)]
+    comps = [("none", "대책 없음"), ("fleet", "① 미리"), ("feedback", "② 복귀"), ("both", "①+②")]
+    print(f"{args.runs}번씩, 판대기를 옆으로 옮겨야 한 횟수 (예상 밀림 {P['drift_est_per_m'] * 100:.0f} cm/m, "
+          f"위치 측정 오차 {P['pose_err_m'] * 100:.0f} cm)")
+    print(f"{'실제 밀림':38s}" + "".join(f"{n:>10s}" for _, n in comps))
+    for label, rng, dock in cases:
+        P["drift_per_m"], P["dock_drift_per_m"] = rng, dock
+        row = []
+        for comp, _ in comps:
+            P["push_comp"] = comp
+            n = 0
+            for k in range(args.runs):
+                e = Engine("normal", args.seed + k, verbose=False, drift=True)
+                r = random.Random(1000 + k)
+                e.w.debris = [[r.uniform(0.95, 2.05), r.uniform(0.8, 1.8), 0] for _ in range(5)]
+                n += any("옆으로" in w for w in e.run()["warnings"])
+            row.append(n)
+        print(f"{label:38s}" + "".join(f"{v:10d}" for v in row))
+    P.update(keep)
+    print("① 미리: 평균 밀림만큼 오른쪽으로 비스듬히 밂. ② 복귀: 구간마다 판대기 위치를 재서 처음 중심선으로 되돌아가게 비스듬히 밂.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="공정 상태 머신 흐름 테스트 (가짜 로봇 4대, P0~P6)")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", default="data/process_sim")
     ap.add_argument("--no-save", action="store_true", help="기록 파일을 남기지 않음")
     ap.add_argument("--parallel", action="store_true", help="두 구역 동시 진행 허용")
+    ap.add_argument("--push-comp", choices=["none", "fleet", "feedback", "both"], default=None,
+                    help="판대기 쏠림 대책 (fleet 미리 보정, feedback 구간마다 중심선 복귀)")
     ap.add_argument("--cam-fov", type=float, default=None, help=f"스포터 카메라 화각 ° (기본 {P['cam_fov_deg']})")
     ap.add_argument("--cam-range", type=float, default=None, help=f"스포터 카메라 판정 거리 m (기본 {P['cam_range_m']})")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1203,7 +1247,12 @@ def main():
     d.add_argument("--runs", type=int, default=20)
     d.set_defaults(fn=cmd_drift)
     sub.add_parser("check", help="모든 시나리오 실행 + 기대 결과 비교").set_defaults(fn=cmd_check)
+    pk = sub.add_parser("plankfix", help="판대기 쏠림 대책 비교 (미리 보정 / 구간마다 중심선 복귀)")
+    pk.add_argument("--runs", type=int, default=100)
+    pk.set_defaults(fn=cmd_plankfix)
     args = ap.parse_args()
+    if args.push_comp is not None:
+        P["push_comp"] = args.push_comp
     if args.cam_fov is not None:
         P["cam_fov_deg"] = args.cam_fov
     if args.cam_range is not None:
