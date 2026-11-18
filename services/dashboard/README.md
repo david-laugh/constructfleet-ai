@@ -165,3 +165,11 @@ Docker 없이 Windows 에서 연결한 방법:
 - 준비운동 (브리지 `run_preset_action` 협의)
 - LLM 실제 호출 시험, 음성 인식률 측정
 - 4대 동시 카메라, 도면 편집기, LED·행동 의사소통
+
+## LLM (Gemini 또는 Claude)
+규칙에 없는 말만 LLM 으로 6개 명령 중 하나로 분류한다 (정지는 항상 규칙). 종류는 `--llm gemini|claude`,
+비우면 **Gemini 키가 있으면 Gemini**, 아니면 Claude.
+
+- Gemini 키: 환경변수 `GEMINI_API_KEY`, 또는 `data/secrets/gemini.json` 에 `{"api_key": "..."}` (git 에 안 올라감)
+- 모델: `DASHBOARD_LLM_MODEL` (Gemini 기본 `gemini-3.8-flash`, 생각 최소·온도 0·JSON 스키마 출력)
+- 켜려면 `--no-llm` 을 빼고 실행. 화면 배지에 "LLM 켜짐 (모델)" 이 보이면 된다.

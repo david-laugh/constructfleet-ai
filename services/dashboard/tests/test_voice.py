@@ -78,3 +78,21 @@ def test_beon_same_as_hogi():
     # 번호가 아닌 '번' 은 로봇으로 보지 않음 → 전체 정지
     for t in ("이번에 멈춰", "두 번 멈춰", "한번 멈춰", "세 번째 멈춰", "1번째 멈춰"):
         assert find_robots(t, ids) == [], t
+
+
+def test_gemini_selected_and_parsed(monkeypatch):
+    from types import SimpleNamespace
+    from dashboard import voice
+    monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.delenv("DASHBOARD_LLM_PROVIDER", raising=False)
+    llm = voice.make_llm()
+    assert isinstance(llm, voice.GeminiInterpreter) and llm.available and llm.model.startswith("gemini")
+    assert isinstance(voice.make_llm("claude"), voice.LlmInterpreter)
+
+    async def fake_generate(**kw):   # 네트워크 없이 응답 모양만 흉내
+        assert kw["config"].response_mime_type == "application/json"
+        return SimpleNamespace(text='{"command": "pause", "reason": "쉬게 하라는 말"}')
+    llm.client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=fake_generate)))
+    it = asyncio.run(interpret("애들 좀 쉬게 해", llm))
+    assert (it.command, it.via) == ("pause", "llm")
+    assert asyncio.run(interpret("2호기 멈춰", llm)).via == "rule"   # 정지는 LLM 을 거치지 않음

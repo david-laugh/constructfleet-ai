@@ -25,7 +25,7 @@ from aiohttp import WSMsgType, web
 
 from dashboard.fall import FALL_DEG, RECOVER_DEG, FallWatch
 from dashboard.maps import MapStore, to_message, validate
-from dashboard.voice import LABELS, LlmInterpreter, interpret
+from dashboard.voice import LABELS, interpret, make_llm
 
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
@@ -63,7 +63,7 @@ class Dashboard:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.seq = itertools.count(1)
         self.acks: dict[str, tuple[str, float]] = {}   # command_id → (음성 측정 uid, 보낸 시각) — 지연 측정용
-        self.llm = None if args.no_llm else LlmInterpreter()
+        self.llm = None if args.no_llm else make_llm(args.llm)
         self.mqtt = self._make_mqtt()
 
     # ------------------------------------------------------------ MQTT (paho 스레드 → asyncio)
@@ -463,6 +463,8 @@ def main():
     ap.add_argument("--web-host", default="127.0.0.1",
                     help="화면을 열 주소. 같은 와이파이의 팀원도 보게 하려면 0.0.0.0 (로그인 없음, 시연장 와이파이에서만)")
     ap.add_argument("--no-llm", action="store_true", help="LLM 해석 끄기 (규칙만)")
+    ap.add_argument("--llm", choices=["gemini", "claude"], default=None,
+                    help="LLM 종류 (기본: Gemini 키가 있으면 gemini, 아니면 claude)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     web.run_app(make_app(args), host=args.web_host, port=args.web_port, print=lambda *_: print(

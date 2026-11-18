@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from dataclasses import dataclass, field
 
 COMMANDS = ("start", "approve", "pause", "resume", "stop", "status")
@@ -192,7 +193,98 @@ class LlmInterpreter:
         return cmd, reason
 
 
-async def interpret(text: str, llm: LlmInterpreter | None, robots: dict[str, str] | None = None) -> Interpretation:
+class GeminiInterpreter:
+    """규칙에 안 맞는 문장만 Gemini 로 분류한다 (LlmInterpreter 와 같은 모양). 키가 없거나 실패하면 None.
+
+    키: 환경변수 GEMINI_API_KEY (또는 GOOGLE_API_KEY), 없으면 data/secrets/gemini.json {"api_key": "..."}
+    (data/ 는 git 에 안 올라감). 모델: DASHBOARD_LLM_MODEL, 기본 gemini-3.8-flash.
+    음성 명령 분류는 빨라야 하므로 생각(thinking)은 최소로, 온도 0, 출력은 JSON 스키마로 고정.
+    """
+
+    KEY_FILE = Path(__file__).resolve().parents[1] / "data" / "secrets" / "gemini.json"
+
+    def __init__(self, model: str | None = None, timeout_s: float = 8.0):
+        self.model = model or os.environ.get("DASHBOARD_LLM_MODEL", "gemini-3.8-flash")
+        self.timeout_s = timeout_s
+        self.client = None
+        self.error = ""
+        key = gemini_key(self.KEY_FILE)
+        if not key:
+            self.error = "LLM 키 없음 (GEMINI_API_KEY 환경변수 또는 data/secrets/gemini.json)"
+            return
+        try:
+            from google import genai
+            from google.genai import errors, types
+            self._errors, self._types = errors, types
+            self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000)))
+        except Exception as e:  # 패키지 없음 등
+            self.error = f"LLM 사용 불가: {e}"
+
+    @property
+    def available(self) -> bool:
+        return self.client is not None
+
+    async def classify(self, text: str) -> tuple[str | None, str]:
+        if not self.client:
+            return None, self.error or "LLM 없음"
+        import json
+        errors, types = self._errors, self._types
+        try:
+            resp = await self.client.aio.models.generate_content(
+                model=self.model,
+                contents=text,
+                config=types.GenerateContentConfig(
+                    system_instruction=LLM_SYSTEM,
+                    temperature=0,
+                    max_output_tokens=256,
+                    response_mime_type="application/json",
+                    response_json_schema={k: v for k, v in LLM_SCHEMA.items() if k != "additionalProperties"},
+                    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+                ),
+            )
+        except errors.ClientError as e:
+            if e.code in (401, 403) or "API_KEY" in str(e).upper():
+                return None, "LLM 키 없음/틀림 (GEMINI_API_KEY)"
+            if e.code == 429:
+                return None, "LLM 요청 한도 초과"
+            return None, f"LLM 오류 {e.code}"
+        except errors.APIError as e:
+            return None, f"LLM 오류 {e.code}"
+        except Exception as e:  # 연결 실패·시간 초과 등 — 음성 해석 실패가 서버를 멈추지 않게
+            return None, f"LLM 실패 ({type(e).__name__})"
+        try:
+            data = json.loads(resp.text or "")
+        except ValueError:
+            return None, "LLM 응답 해석 실패"
+        cmd = data.get("command")
+        reason = str(data.get("reason", ""))[:120]
+        if cmd not in COMMANDS:
+            return None, reason or "명령 아님"
+        return cmd, reason
+
+
+def gemini_key(key_file: Path) -> str:
+    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+    if not key and key_file.is_file():
+        import json
+        try:
+            key = str(json.loads(key_file.read_text(encoding="utf-8")).get("api_key", ""))
+        except (ValueError, OSError):
+            key = ""
+    return key.strip()
+
+
+def make_llm(provider: str | None = None):
+    """DASHBOARD_LLM_PROVIDER = gemini | claude. 비우면 Gemini 키가 있으면 Gemini, 아니면 Claude."""
+    provider = (provider or os.environ.get("DASHBOARD_LLM_PROVIDER", "")).lower()
+    if provider == "claude":
+        return LlmInterpreter()
+    if provider == "gemini" or gemini_key(GeminiInterpreter.KEY_FILE):
+        return GeminiInterpreter()
+    return LlmInterpreter()
+
+
+async def interpret(text: str, llm: LlmInterpreter | GeminiInterpreter | None, robots: dict[str, str] | None = None) -> Interpretation:
     """robots: {robot_id: 이름}. 주면 "2호기 멈춰" 처럼 말한 로봇만 대상으로 잡는다."""
     text = (text or "").strip()
     cmd, via, note = match_rules(text), "rule", ""
