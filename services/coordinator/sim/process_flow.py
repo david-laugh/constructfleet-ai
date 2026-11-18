@@ -61,9 +61,14 @@ P = {
     "lat_noise_m": 0.01,      # 한 번 이동마다 옆 잡음
     "nav_err_m": 0.06,        # 경로 이동(Part B) 끝 위치 오차 (가정, Part B 실측 필요)
     "fine_err_m": 0.015,      # 짧은 보정 이동 끝 오차 (가정)
+    # 토공 방식 (2026-11-18 팀장님 결정: 개별 블레이드)
+    "earthwork": "blade",     # blade: 로봇마다 블레이드 (판 가지러 가기·반납 없음) | plank: 긴 판 하나를 4대가 같이
+    "blade_w": 0.38,          # 블레이드 폭 (지그재그 대형이라 줄 간격 30 cm 보다 넓게 겹침, `bladefit` 결과)
+    "blade_stagger_m": 0.20,  # 지그재그 대형: 2·4번 로봇이 1·3번보다 이만큼 뒤 (블레이드가 옆과 안 닿게)
+    "lane_deadband_m": 0.05,  # 블레이드 줄 복귀: 줄에서 이보다 많이 벗어났을 때만 고침 (작은 오차는 측정 잡음이 더 큼)
     # 판대기 쏠림 대책 (2026-11-18 비교용)
     "plank_len_m": 1.2,       # 판대기 길이 (토공 구역 폭 1.2 m)
-    "push_comp": "none",      # none | fleet (밀릴 만큼 미리 오른쪽으로) | feedback (구간마다 중심선으로 되돌아가게) | both
+    "push_comp": "feedback",  # none | fleet (밀릴 만큼 미리 오른쪽으로) | feedback (구간마다 중심선으로 되돌아가게) | both
     "drift_est_per_m": 0.16,  # fleet 보정에 쓰는 밀림 추정값 (로봇 4대 평균, 이성민 측정)
     "pose_err_m": 0.03,       # feedback 보정이 쓰는 위치 측정 오차 (가정, Part B 실측 필요)
 }
@@ -74,14 +79,14 @@ STATES = [
     ("P0-01", "도면 수신"), ("P0-02a", "도면 형식 검사"), ("P0-03a", "로봇 연결 확인"),
     ("P0-03b", "로봇 준비 확인"), ("P0-04", "시작 위치 확인"), ("P0-02b", "현장 물체 확인"),
     ("P0-05", "공정 계획 생성"), ("P0-06", "시작 승인 대기"),
-    ("P1-01", "판대기 위치 확인"), ("P1-02", "접근 위치 계산"), ("P1-03a", "접근 경로 생성"),
-    ("P1-03b", "접근 위치로 이동"), ("P1-04", "판대기 앞 일렬 정렬"), ("P1-05a", "판대기에 붙기"),
+    ("P1-01", "블레이드 확인 (긴 판: 판대기 위치)"), ("P1-02", "출발 위치 계산"), ("P1-03a", "접근 경로 생성"),
+    ("P1-03b", "출발 위치로 이동"), ("P1-04", "일렬 정렬"), ("P1-05a", "판대기에 붙기 (긴 판)"),
     ("P1-05b", "작업 가능 승인"),
     ("P2-01", "토공 구역 진입"), ("P2-02", "구간 명령 동시 발행"), ("P2-03", "구간 밀기"),
-    ("P2-04a", "판대기에서 물러나기"), ("P2-04b", "잔재 확인"), ("P2-05a", "재작업 경로 생성"),
+    ("P2-04a", "물러나기"), ("P2-04b", "잔재 확인"), ("P2-05a", "재작업 경로 생성"),
     ("P2-05b", "재작업 시작"),
-    ("P3-01", "복귀 경로 생성"), ("P3-02", "판대기와 함께 복귀"), ("P3-03a", "판대기 최종 정렬"),
-    ("P3-03b", "분리"), ("P3-04", "토공 정리 결과 검증"),
+    ("P3-01", "토공 마무리 (긴 판: 복귀 경로)"), ("P3-02", "판대기와 함께 복귀 (긴 판)"), ("P3-03a", "판대기 최종 정렬 (긴 판)"),
+    ("P3-03b", "분리 (긴 판)"), ("P3-04", "토공 정리 결과 검증"),
     ("P4-01", "다음 작업 구역 선정"), ("P4-03", "작업 가능 로봇 확인"), ("P4-04a", "스포터 선정"),
     ("P4-04b", "스포터 관측 위치로 이동"), ("P4-02", "자재 크기 등급 판단"), ("P4-05", "레이버러 선정"),
     ("P5-02a", "레이버러 경로 생성"), ("P5-02b", "자재로 이동"), ("P5-02c", "자재 주변 정렬"),
@@ -91,6 +96,7 @@ STATES = [
     ("P6-02b", "결과 저장"),
 ]
 STATE_NAMES = dict(STATES)
+PLANK_ONLY = {"P1-05a", "P3-02", "P3-03a", "P3-03b"}   # 긴 판 방식에서만 지나는 상태
 
 
 def dist(a, b) -> float:
@@ -109,6 +115,8 @@ class Robot:
     estop: bool = False
     tracking: bool = True
     role: str | None = None
+    stuck: bool = False      # 시험용: 길이 막혀 명령은 받지만 움직이지 못함
+    blade_ok: bool = True    # 블레이드가 달려 있고 초음파 앞을 가리지 않음 (블레이드 방식)
 
     @property
     def pos(self):
@@ -161,7 +169,10 @@ class World:
 
 def make_world() -> World:
     # 출발 위치 = 판대기 앞 접근 위치 일렬, 판대기를 봄 (판대기 접근 때 회전·이동이 없어짐, 2026-11-18 비교 결과)
-    robots = {f"mechdog-0{i}": Robot(f"mechdog-0{i}", 1.05 + 0.3 * (i - 1), 0.45 - P["approach_m"]) for i in range(1, 5)}
+    # 블레이드 방식이면 2·4번은 지그재그 뒷줄에서 출발
+    back = P["blade_stagger_m"] if P["earthwork"] == "blade" else 0.0
+    robots = {f"mechdog-0{i}": Robot(f"mechdog-0{i}", 1.05 + 0.3 * (i - 1), 0.45 - P["approach_m"] - (back if i % 2 == 0 else 0.0))
+              for i in range(1, 5)}
     zones = {"A": Zone("A", 0.5, 2.6), "B": Zone("B", 1.5, 2.6), "C": Zone("C", 2.5, 2.6)}
     earth = Zone("earthwork", 1.5, 1.3, half=0.6)
     debris = [[1.2, 1.1, 0], [1.6, 1.4, 0], [1.9, 1.6, 0]]
@@ -214,11 +225,17 @@ class Abort(Exception):
 class Engine:
     def __init__(self, scenario: str, seed: int, verbose: bool, drift: bool = False, parallel: bool = False):
         self.w = make_world()
+        self.blade = P["earthwork"] == "blade"
+        self.lane_off = 0.0           # 블레이드 재작업 때 줄을 옆으로 비키는 양
         self.parallel = parallel      # 두 구역 동시 진행 허용 (스포터 한 자리에서 둘 다 보이고, 레이버러 수가 맞을 때)
         self.pair: tuple[str, str] | None = None
         self.pair_obs: tuple[tuple[float, float], float] | None = None
         self.jobs: list[tuple[str, str, int, list[str]]] = []   # (구역, 자재, 레이버러 수, 레이버러)
         self.obs_try = 0              # P4-02 관측 위치 후보 번호 (자재가 안 보이면 다음 후보로)
+        self.force_vision: dict = {}  # 시험용 판정 결과 강제
+        self.no_spotter: set[str] = set()   # 관측 위치에 못 간 스포터 (이번 구역에서 다시 안 고름)
+        self.blocked: set[str] = set()      # 자재까지 못 간 레이버러 (이번 구역에서 다시 안 고름)
+        self._extra_push = False
         self.sc = scenario
         self.rng = random.Random(seed)
         self.verbose = verbose
@@ -358,7 +375,7 @@ class Engine:
         longest = 0.0
         for rid in rids:
             r = self.w.robots[rid]
-            if rid in missing:
+            if rid in missing or r.stuck:
                 continue
             gx, gy = goals[rid]
             d = dist(r.pos, (gx, gy))
@@ -408,7 +425,7 @@ class Engine:
 
     def _spread(self, rids: list[str], u: tuple[float, float]) -> float:
         """진행 방향 u 로 본 로봇들의 앞뒤 차이 (줄이 얼마나 어긋났는지)."""
-        proj = [self.w.robots[rid].x * u[0] + self.w.robots[rid].y * u[1] for rid in rids]
+        proj = [self.w.robots[rid].x * u[0] + self.w.robots[rid].y * u[1] + self._stagger(rid) for rid in rids]
         return max(proj) - min(proj)
 
     def _keep_line(self, rids: list[str], u: tuple[float, float], what: str):
@@ -423,7 +440,7 @@ class Engine:
             if attempt == P["realign_max"]:
                 self.operator(f"{what}: 줄 앞뒤 차이 {s * 100:.1f} cm, 재정렬 {P['realign_max']}번 실패")
             self.realigns += 1
-            proj = {rid: self.w.robots[rid].x * u[0] + self.w.robots[rid].y * u[1] for rid in rids}
+            proj = {rid: self.w.robots[rid].x * u[0] + self.w.robots[rid].y * u[1] + self._stagger(rid) for rid in rids}
             back = min(proj.values())
             self.note(f"{what}: 줄 앞뒤 차이 {s * 100:.1f} cm → 정지 후 재정렬 {attempt + 1}")
             # 가장 뒤처진 로봇에 맞춰 나머지가 뒤로 조금 물러남 (옆걸음 불가라 앞뒤로만 맞춤)
@@ -446,11 +463,17 @@ class Engine:
             last = res
             if run >= P["consec"]:
                 return res, frames
-            if frames > 200:
+            if frames >= 40:
                 return None, frames
 
     def _vision_frame(self, kind: str, **kw):
         w = self.w
+        if kind in self.force_vision:
+            v = self.force_vision[kind]
+            if v == "flicker":
+                self._flick = not getattr(self, "_flick", False)
+                return self._flick
+            return v
         if kind == "debris_count":
             return sum(1 for d in w.debris if w.earthwork.contains((d[0], d[1])))
         if kind == "material_size":
@@ -512,8 +535,14 @@ class Engine:
 
     def s_P0_04(self):
         self.t += P["consec"] * 0.2
-        if not all(r.tracking for r in self.w.robots.values()):
-            self.operator("위치 추적 안 됨")
+        lost = [r.rid for r in self.w.robots.values() if not r.tracking]
+        if lost:
+            self.note(f"위치 추적 안 됨 {lost} → 위치 다시 추정 1회")
+            self.t += 2.0
+            self.tick()
+            lost = [r.rid for r in self.w.robots.values() if not r.tracking]
+            if lost:
+                self.operator(f"위치 추적 안 됨 {lost} (다시 추정 후에도)")
         self.go("P0-02b", "4대 tracking, 3번 연속 안정")
 
     def s_P0_02b(self):
@@ -540,7 +569,24 @@ class Engine:
 
     # ---------- P1 판대기 회수
     def s_P1_01(self):
+        if self.blade:
+            bad = [r.rid for r in self.w.robots.values() if not r.blade_ok]
+            if bad:
+                self.operator(f"블레이드 장착·초음파 확인 실패 {bad}")
+            self.go("P1-02", "4대 블레이드 장착, 초음파 앞 막히지 않음")
+            return
         self.go("P1-02", f"도면의 판대기 좌표 {self.w.storage}")
+
+    def _stagger(self, rid: str) -> float:
+        """블레이드 방식 지그재그: 2·4번(짝수 번째)은 뒷줄."""
+        if not self.blade:
+            return 0.0
+        return P["blade_stagger_m"] if sorted(self.w.robots).index(rid) % 2 else 0.0
+
+    def _lanes(self) -> dict[str, float]:
+        """블레이드 방식: 토공 구역을 4줄(30 cm 간격)로 나눈 줄 가운데 x."""
+        ew = self.w.earthwork
+        return {rid: ew.cx - ew.half + 0.15 + 0.3 * i for i, rid in enumerate(sorted(self.w.robots))}
 
     def _plank_slots(self, center) -> dict[str, tuple[float, float]]:
         n, L = 4, self.w.plank_len
@@ -549,6 +595,12 @@ class Engine:
         return {rid: (xs[i], y) for i, rid in enumerate(sorted(self.w.robots))}
 
     def s_P1_02(self):
+        if self.blade:
+            self.lanes = self._lanes()
+            y0 = self.w.earthwork.cy - self.w.earthwork.half - 0.5
+            self.goals = {rid: (x, y0 - self._stagger(rid)) for rid, x in self.lanes.items()}
+            self.go("P1-03a", "4개 줄 출발 위치 (토공 구역 시작선 50 cm 앞, 2·4번은 20 cm 뒤 지그재그)")
+            return
         self.line_x = self.w.plank[0]   # 밀기 중심선 (feedback 보정 기준)
         self.goals = self._plank_slots(self.w.plank)
         self.go("P1-03a", "4개 접근 목표, 장애물과 안 겹침")
@@ -572,6 +624,10 @@ class Engine:
             r.heading_deg = 90.0
         self.t += 3.0 + turn / P["turn_dps"]   # 4대 동시 회전, 가장 오래 도는 로봇 기준
         self._keep_line(self._all(), (0.0, 1.0), "P1-04 정렬")
+        if self.blade:   # 판에 붙는 단계 없음. 앞줄 = 4대 평균 위치
+            self.w.plank = (sum(r.x for r in self.w.robots.values()) / 4, sum(r.y for r in self.w.robots.values()) / 4)
+            self.go("P1-05b", "일렬, 앞뒤 5 cm·방향 5° 안 3번 연속 (블레이드: 붙기 없음)")
+            return
         self.go("P1-05a", "일렬, 앞뒤 5 cm·방향 5° 안 3번 연속")
 
     def s_P1_05a(self):
@@ -617,13 +673,58 @@ class Engine:
                     continue
                 d[1] = self.w.earthwork.cy + self.w.earthwork.half + 0.15   # 구역 밖으로 밀려 나감
 
+    def _blade_push(self, y_target: float):
+        """블레이드 방식: 4대가 각자 자기 줄을 y_target 까지 밂. 줄 복귀 보정(push_comp)은 로봇마다 따로.
+        블레이드 폭 안(공 반지름 3 cm 포함)을 지나간 잔재는 구역 밖으로 밀려 나감."""
+        y0 = self.w.plank[1]
+        rids = self._all()
+        lanes = getattr(self, "lanes", None) or self._lanes()
+        y_end = self.w.earthwork.cy + self.w.earthwork.half
+        last = y_target >= y_end - 1e-6
+        goals = {}
+        for rid in rids:
+            r = self.w.robots[rid]
+            ty = y_end if last else y_target - self._stagger(rid)   # 마지막 구간은 뒷줄도 끝선까지
+            dy = ty - r.y
+            if dy <= 1e-6:
+                continue
+            comp = 0.0
+            if P["push_comp"] in ("fleet", "both"):
+                comp += P["drift_est_per_m"] * dy
+            if P["push_comp"] in ("feedback", "both") and self.drift:
+                err = lanes[rid] + self.lane_off - (r.x + self.rng.gauss(0, P["pose_err_m"]))
+                if abs(err) > P["lane_deadband_m"]:
+                    comp += err
+            goals[rid] = (r.x + comp, ty)
+        movers = [rid for rid in rids if rid in goals]
+        before = {rid: self.w.robots[rid].pos for rid in movers}
+        missing = self.move(movers, goals, noise="group")
+        if missing:
+            self._group_dropout(missing)
+        for rid in movers:
+            xm = (before[rid][0] + self.w.robots[rid].x) / 2
+            ya, yb = before[rid][1], self.w.robots[rid].y
+            for d in self.w.debris:
+                if abs(d[0] - xm) <= P["blade_w"] / 2 + 0.03 and ya <= d[1] <= yb:
+                    if d[2] > 0:
+                        d[2] -= 1
+                        continue
+                    d[1] = self.w.earthwork.cy + self.w.earthwork.half + 0.15
+        self.w.plank = (sum(self.w.robots[r].x for r in rids) / len(rids), y_target)
+
     def _group_dropout(self, missing: list[str]):
         """P1~P3 판대기 작업 중 이탈: 전원 정지 후 관리자 알림 (3대로 계속할지는 미정)."""
         self.note(f"응답 없음 {missing} → 전원 STOP")
-        self.operator(f"판대기 작업 중 로봇 이탈 {missing} (3대로 계속할지 팀장님 확인 필요)")
+        what = "토공(블레이드) 중" if self.blade else "판대기 작업 중"
+        self.operator(f"{what} 로봇 이탈 {missing} → 전원 정지, 재계획 필요")
 
     def s_P2_01(self):
         start = self.w.earthwork.cy - self.w.earthwork.half
+        if self.blade:
+            self._blade_push(start)
+            self.seg_i = 0
+            self.go("P2-02", "4대 블레이드가 시작선")
+            return
         self._push_to(start)
         self.seg_i = 0
         self.go("P2-02", "판대기 중심이 시작선 10 cm 안")
@@ -632,7 +733,10 @@ class Engine:
         rids = self._all()
         ok, missing, waited = self.responses(rids)
         if not ok:
-            self._group_dropout(missing)
+            self.note(f"응답 없음 {missing} → 전체 정지, 구간 명령 1회 재발행")
+            ok, missing, waited = self.responses(rids)
+            if not ok:
+                self._group_dropout(missing)
         self.t -= waited   # 응답 시간은 다음 이동에 포함되므로 두 번 세지 않음
         self.go("P2-03", f"4대 accepted ({waited:.2f}s ≤ {P['resp_wait_s']}s)")
 
@@ -641,7 +745,7 @@ class Engine:
         if not rows:
             self.go("P2-04a", "정리 경로 끝")
             return
-        self._push_to(rows[0])
+        (self._blade_push if self.blade else self._push_to)(rows[0])
         self._keep_line(self._all(), (0.0, 1.0), "P2-03 구간 밀기")
         if len(rows) > 1:
             self.go("P2-02", f"구간 완료 y={rows[0]:.2f}, 줄 유지 → 다음 구간")
@@ -654,8 +758,15 @@ class Engine:
         self.go("P2-04b", "4대 20 cm 후진 완료")
 
     def s_P2_04b(self):
-        cam = min(self.avail(), key=lambda r: dist(r.pos, (self.w.earthwork.cx, self.w.earthwork.cy))).rid
+        cams = sorted(self.avail(), key=lambda r: dist(r.pos, (self.w.earthwork.cx, self.w.earthwork.cy)))
+        cam = cams[0].rid
         n, frames = self.vision("debris_count", cam)
+        if n is None and len(cams) > 1:
+            cam = cams[1].rid
+            self.note(f"잔재 개수 확정 안 됨 ({frames}프레임) → 다른 위치({cam} 카메라)에서 1회 다시")
+            n, frames = self.vision("debris_count", cam)
+        if n is None:
+            self.operator("잔재 개수 확정 안 됨 (관측 위치 바꿔도)")
         if n == 0:
             self.go("P3-01", f"{cam} 카메라: 구역 안 ball 0개 ({frames}프레임)")
         else:
@@ -672,6 +783,16 @@ class Engine:
 
     def s_P2_05b(self):
         start = self.w.earthwork.cy - self.w.earthwork.half
+        if self.blade:
+            # 제자리에서 돌면 블레이드 끝(원 지름 약 47 cm)이 옆 로봇과 닿으므로 돌지 않고 후진으로 시작선 앞까지 돌아감.
+            # 블레이드가 줄 간격보다 넓게 겹쳐 있어 같은 줄로 다시 지나가도 됨 (이동 오차가 매번 달라 틈 위치가 바뀜)
+            rids = self._all()
+            goals = {rid: (self.w.robots[rid].x, start - 0.25 - self._stagger(rid)) for rid in rids}
+            self.move(rids, goals, backward=True, noise="group")
+            self._keep_line(rids, (0.0, 1.0), "P2-05b 재정렬")
+            self.w.plank = (sum(self.w.robots[r].x for r in rids) / len(rids), start - 0.25)
+            self.go("P2-02", "후진으로 시작선 앞까지 돌아옴 (제자리 회전 없음), 같은 줄로 다시")
+            return
         rids = self._all()
         # 판대기에 다시 붙어서 시작선까지 끌고 뒤로 (단순화)
         self.move(rids, {rid: (self.w.robots[rid].x, self.w.robots[rid].y + P["back_m"]) for rid in rids}, noise="fine")
@@ -702,6 +823,9 @@ class Engine:
 
     # ---------- P3 판대기 반납
     def s_P3_01(self):
+        if self.blade:
+            self.go("P3-04", "블레이드 방식: 판 반납 없음 → 토공 결과 검증")
+            return
         self.nav_plan(self._all())
         self.go("P3-02", "판대기와 함께 갈 복귀 경로 생성")
 
@@ -745,6 +869,7 @@ class Engine:
             self.go("P6-01a", f"남은 구역 없음 (완료 {self.zones_done})")
             return
         self.zone = self.zone_queue.pop(0)
+        self.no_spotter, self.blocked, self._extra_push = set(), set(), False
         if self.parallel and self.zone_queue:
             z2 = self.zone_queue[0]
             view = self._pair_view(self.zone, z2)
@@ -799,7 +924,10 @@ class Engine:
     def s_P4_04a(self):
         z = self.w.zones[self.zone]
         target = self.pair_obs[0] if self.pair else (z.cx, z.cy)
-        sp = min(self.avail(), key=lambda r: (dist(r.pos, target), r.rid))
+        cands = [r for r in self.avail() if r.rid not in self.no_spotter]
+        if not cands:
+            self.operator(f"스포터로 보낼 로봇 없음 (관측 위치에 못 간 로봇 {sorted(self.no_spotter)})")
+        sp = min(cands, key=lambda r: (dist(r.pos, target), r.rid))
         sp.role = "spotter"
         self.spotter = sp.rid
         self.obs_try = 0
@@ -810,7 +938,10 @@ class Engine:
         obs = self._obs_target()
         self.move([self.spotter], {self.spotter: obs}, noise="nav")
         if self._arrive([self.spotter], {self.spotter: obs}):
-            self.operator("스포터 관측 위치 도착 실패")
+            self.no_spotter.add(self.spotter)
+            self.w.robots[self.spotter].role = None
+            self.go("P4-04a", f"스포터 {self.spotter} 관측 위치 도착 실패 (재요청 {P['nav_retry']}번) → 스포터 다시 고름")
+            return
         if self.pair:   # 두 구역 가운데를 보도록 회전
             r = self.w.robots[self.spotter]
             self.t += abs((self.pair_obs[1] - r.heading_deg + 180) % 360 - 180) / P["turn_dps"]
@@ -902,7 +1033,8 @@ class Engine:
         mat = self.w.materials[self.mat]
 
         def cands():
-            return sorted((r for r in self.avail() if r.rid != self.spotter), key=lambda r: (dist(r.pos, mat.pos), r.rid))
+            return sorted((r for r in self.avail() if r.rid != self.spotter and r.rid not in self.blocked),
+                          key=lambda r: (dist(r.pos, mat.pos), r.rid))
         # 레이버러가 모자라면 출발하지 않고 기다림. wait_s 가 지나면 관리자에게 알리되 대기는 계속 (스포터를 빼고 강행 안 함)
         t0, told = self.t, False
         while len(cands()) < self.need:
@@ -953,7 +1085,16 @@ class Engine:
             return self._laborer_dropout(missing)
         off = self._arrive(self.laborers, slots)
         if off:
-            self.operator(f"자재 앞 도착 실패 {off}")
+            self.blocked.update(off)
+            for rid in self.laborers:
+                self.w.robots[rid].role = None
+            self.laborers = []
+            if self.jobs:   # 동시 진행 중이면 이 구역만 다음 차례로 미룸 (다른 구역은 계속)
+                self.zone_queue.insert(0, self.zone)
+                self.go("P4-01", f"자재 앞 도착 실패 {off} → 구역 {self.zone} 다음 차례로")
+                return
+            self.go("P4-05", f"자재 앞 도착 실패 {off} (재요청 {P['nav_retry']}번) → 그 로봇 빼고 레이버러 다시 고름")
+            return
         self.go("P5-02c", "레이버러 전원 자재 앞 10 cm 안")
 
     def s_P5_02c(self):
@@ -1032,8 +1173,20 @@ class Engine:
 
     def s_P5_06(self):
         ok, frames = self.vision("material_arrival", self.spotter, mid=self.mat)
+        if not ok and not self._extra_push:
+            self._extra_push = True
+            m = self.w.materials[self.mat]
+            ux, uy = self._push_dir()
+            before = {rid: self.w.robots[rid].pos for rid in self.laborers}
+            self.move(self.laborers, {rid: (self.w.robots[rid].x + ux * 0.10, self.w.robots[rid].y + uy * 0.10)
+                                      for rid in self.laborers}, noise="group")
+            n = len(self.laborers)
+            m.x += sum(self.w.robots[r].x - before[r][0] for r in self.laborers) / n
+            m.y += sum(self.w.robots[r].y - before[r][1] for r in self.laborers) / n
+            self.note("자재 도착 확인 안 됨 → PUSH_STEP 10 cm 더 밀고 다시 확인")
+            ok, frames = self.vision("material_arrival", self.spotter, mid=self.mat)
         if not ok:
-            self.operator("자재 도착 확인 실패")
+            self.operator("자재 도착 확인 실패 (더 밀어도)")
         self.go("P5-07", f"스포터 카메라 container 목표 구역 안 3번 연속 ({frames}프레임) → 완료 승인")
 
     def s_P5_07(self):
@@ -1150,9 +1303,9 @@ def cmd_check(args):
               f"{SCENARIOS[sc]}")
         for pr in problems:
             print(f"{'':20s}! {pr}")
-        # 정상 흐름은 재작업(P2-05a·b) 빼고 모든 상태를 지나야 한다
-        unvisited = [sid for sid, _ in STATES if sid not in s["visits"] and sid not in ("P2-05a", "P2-05b")] \
-            if sc == "normal" else []
+        # 정상 흐름은 재작업(P2-05a·b) 빼고 모든 상태를 지나야 한다 (블레이드 방식은 판 전용 상태도 뺌)
+        skip = {"P2-05a", "P2-05b"} | (PLANK_ONLY if P["earthwork"] == "blade" else set())
+        unvisited = [sid for sid, _ in STATES if sid not in s["visits"] and sid not in skip] if sc == "normal" else []
         if unvisited:
             print(f"{'':20s}! normal 에서 안 지난 상태: {unvisited}")
             fails += 1
@@ -1199,9 +1352,176 @@ def cmd_drift(args):
         print(f"기록: {od}")
 
 
+def _random_debris(k):
+    r = random.Random(1000 + k)   # 잔재 5개, 토공 구역(0.9~2.1 × 0.7~1.9) 안 아무 데나
+    return [[r.uniform(0.95, 2.05), r.uniform(0.8, 1.8), 0] for _ in range(5)]
+
+
+def plank_earthwork(k, comp):
+    """긴 판 방식 토공 (P1-01 ~ P4-01 직전): (걸린 시간 s, 남은 잔재 수, 판대기 옆으로 옮겨야 했나)."""
+    P["push_comp"], P["earthwork"] = comp, "plank"
+    e = Engine("normal", 1 + k, verbose=False, drift=True)
+    e.w.debris = _random_debris(k)
+    P["earthwork"] = "blade"
+    t0 = None
+    try:
+        for _ in range(3000):
+            if e.state == "P1-01" and t0 is None:
+                t0 = e.t
+            if e.state == "P4-01" or e.status != "running":
+                break
+            e.visits[e.state] = e.visits.get(e.state, 0) + 1
+            if e.inject():
+                continue
+            getattr(e, "s_" + e.state.replace("-", "_"))()
+    except Abort:
+        pass
+    left = sum(1 for d in e.w.debris if e.w.earthwork.contains((d[0], d[1])))
+    return e.t - (t0 or 0.0), left, any("옆으로" in w for w in e.warnings)
+
+
+ROBOT_W = 0.14   # MechDog 몸 폭 (가정) - 옆 로봇과 이보다 가까워지면 부딪힘 위험
+
+
+def blade_earthwork(k, blade_w, feedback):
+    """로봇마다 블레이드 방식 토공: 판 가지러 가기·반납 없음, 4대가 각자 줄(30 cm 간격)을 밂.
+    블레이드 폭 blade_w, 공 반지름 3 cm. 남으면 반 줄 옆으로 비켜서 다시 지나감 (최대 rework_max 번).
+    (걸린 시간 s, 남은 잔재 수, 부딪힘 위험 횟수)"""
+    rng = random.Random(1 + k)
+    e = Engine("normal", 1 + k, verbose=False, drift=True)   # 로봇별 밀림(bias)을 긴 판과 같게 쓰려고 만듦
+    bias = e.bias
+    ew = e.w.earthwork
+    debris = _random_debris(k)
+    lanes = {rid: ew.cx - ew.half + 0.15 + 0.3 * i for i, rid in enumerate(sorted(bias))}
+    y_start, y_end = ew.cy - ew.half, ew.cy + ew.half
+    t, risk = 0.0, 0
+    # 블레이드를 단 채 시작선까지 (출발 위치 = 시작선 25 cm 앞)
+    t += 0.25 / P["speed_mps"]
+    for attempt in range(P["rework_max"] + 1):
+        offset = 0.0 if attempt == 0 else (blade_w / 2 if attempt % 2 else -blade_w / 2)
+        xs = {rid: lanes[rid] + offset for rid in bias}
+        y = y_start
+        while y < y_end - 1e-6:
+            seg = min(P["segment_m"], y_end - y)
+            for rid in bias:
+                target = lanes[rid] + offset
+                corr = 0.0
+                if feedback:
+                    corr = target - (xs[rid] + rng.gauss(0, P["pose_err_m"]))
+                x0 = xs[rid]
+                x1 = x0 + corr - bias[rid] * seg + rng.gauss(0, P["lat_noise_m"])
+                xm = (x0 + x1) / 2
+                for d in debris:
+                    if abs(d[0] - xm) <= blade_w / 2 + 0.03 and y <= d[1] <= y + seg:
+                        d[1] = y_end + 0.15   # 구역 밖으로 밀려 나감
+                xs[rid] = x1
+            order = sorted(xs.values())
+            risk += sum(1 for a, b in zip(order, order[1:]) if b - a < ROBOT_W)
+            # 구간 시간: 직진 + 멈춰서 위치 확인 (각자 움직이므로 4대 맞춰 기다리는 시간·줄 맞춤 없음)
+            t += seg / P["speed_mps"] + P["consec"] * 0.2
+            y += seg
+        t += 1.0 + 3 * P["frame_s"]   # 블레이드 들고 물러나지 않아도 됨, 잔재 판정
+        left = sum(1 for d in debris if ew.contains((d[0], d[1])))
+        if left == 0 or attempt == P["rework_max"]:
+            return t, left, risk
+        # 다시 지나가려면 시작선으로 돌아감: 180° 돌고 걸어서 돌아와 다시 180°
+        t += 2 * 180 / P["turn_dps"] + (y_end - y_start) / P["speed_mps"]
+    return t, left, risk
+
+
+def cmd_bladecmp(args):
+    """긴 판 하나(4대) vs 로봇마다 블레이드 — 토공 단계만 비교. 잔재 5개 아무 데나, 이동 오차 있음."""
+    keep = {k: P[k] for k in ("push_comp",)}
+    n = args.runs
+    rows = []
+    for label, comp in (("긴 판 (대책 없음)", "none"), ("긴 판 + 쏠림 대책", "both")):
+        res = [plank_earthwork(k, comp) for k in range(n)]
+        rows.append((label, sum(r[0] for r in res) / n, sum(r[1] == 0 for r in res), sum(r[1] for r in res) / n,
+                     f"판 옆으로 옮겨야 함 {sum(r[2] for r in res)}번"))
+    P.update(keep)
+    for bw in (0.20, 0.25, 0.30):
+        for fb in (False, True):
+            res = [blade_earthwork(k, bw, fb) for k in range(n)]
+            rows.append((f"블레이드 {bw * 100:.0f} cm" + (" + 줄 복귀" if fb else ""), sum(r[0] for r in res) / n,
+                         sum(r[1] == 0 for r in res), sum(r[1] for r in res) / n,
+                         f"옆 로봇과 {ROBOT_W * 100:.0f} cm 안으로 가까워짐 {sum(r[2] > 0 for r in res)}번"))
+    print(f"토공 단계만 비교 ({n}번, 잔재 5개 아무 데나, 직진 1 m 당 왼쪽 12~20 cm 밀림)")
+    print(f"{'방식':24s} {'토공 시간':>8s} {'잔재 다 치움':>10s} {'남은 잔재':>8s}  비고")
+    for label, t, clean, left, note in rows:
+        print(f"{label:24s} {t:7.0f}s {clean:7d}/{n} {left:9.2f}개  {note}")
+    print("긴 판 시간 = 판 가지러 가기 ~ 반납·검증 (P1-01 ~ P3-04). 블레이드 시간 = 시작선 → 밀기 → 다시 지나가기 (판 가지러 가기·반납 없음).")
+    print("블레이드 방식에서 블레이드가 초음파 앞을 가리는 문제는 따지지 않음.")
+
+
+BALL_D = 0.06       # 공 지름 (가정) - 블레이드 사이 틈이 이보다 좁으면 공이 못 빠져나감
+BLADE_FWD = 0.13    # 로봇 중심에서 블레이드까지 앞쪽 거리: 전체 길이 23.7 cm(이성민 실측)의 절반 + 1 cm (가정, 실물 확인 필요)
+SPIN_R = 0.145      # 로봇 몸 제자리 회전 반경 (이규혁 Part B, P0-2 유도값)
+
+
+def blade_gaps(k, blade_w, feedback):
+    """블레이드 4대가 토공 구역을 한 번 지나가는 동안 옆 블레이드 사이 가장 좁은/넓은 틈 (m).
+    로봇마다 밀림(bias)과 잡음은 시뮬레이터와 같게, 30 cm 구간을 10 cm 씩 쪼개 봄. 블레이드가 틀어진 각도도 반영."""
+    rng = random.Random(7 + k)
+    e = Engine("normal", 1 + k, verbose=False, drift=True)
+    rids = sorted(e.bias)
+    ew = e.w.earthwork
+    lanes = [ew.cx - ew.half + 0.15 + 0.3 * i for i in range(4)]
+    xs = list(lanes)
+    gmin, gmax = 9.0, -9.0
+    y, y_end = ew.cy - ew.half, ew.cy + ew.half
+    while y < y_end - 1e-6:
+        seg = min(P["segment_m"], y_end - y)
+        corr = [(lanes[i] - (xs[i] + rng.gauss(0, P["pose_err_m"]))) if feedback else 0.0 for i in range(4)]
+        noise = [rng.gauss(0, P["lat_noise_m"]) for _ in range(4)]
+        for sub in range(3):   # 구간을 3조각으로
+            f = seg / 3
+            nx = [xs[i] + (corr[i] - e.bias[rids[i]] * seg + noise[i]) / 3 for i in range(4)]
+            yaw = [math.atan2(nx[i] - xs[i], f) for i in range(4)]
+            half = [blade_w / 2 * math.cos(a) + 0.02 * abs(math.sin(a)) for a in yaw]
+            for i in range(3):
+                g = (nx[i + 1] - half[i + 1]) - (nx[i] + half[i])
+                gmin, gmax = min(gmin, g), max(gmax, g)
+            xs = nx
+        y += seg
+    return gmin, gmax
+
+
+def cmd_bladefit(args):
+    """블레이드 폭 정하기: 옆 블레이드끼리 닿는지(틈 < 0), 공이 사이로 빠지는지(틈 > 공 지름)."""
+    n = args.runs
+    print(f"블레이드 폭별 ({n}번, 줄 간격 30 cm, 직진 1 m 당 왼쪽 12~20 cm 밀림, 공 지름 {BALL_D * 100:.0f} cm 가정)")
+    print(f"{'블레이드 폭':10s} {'줄 복귀':6s} {'닿음(틈<0)':>10s} {'공 빠질 수 있음(틈>공)':>20s} {'가장 좁은 틈 평균':>14s}")
+    for bw in (0.24, 0.25, 0.26, 0.27, 0.28, 0.30):
+        for fb in (False, True):
+            res = [blade_gaps(k, bw, fb) for k in range(n)]
+            touch = sum(1 for g in res if g[0] < 0)
+            leak = sum(1 for g in res if g[1] > BALL_D)
+            print(f"{bw * 100:7.0f} cm  {'켬' if fb else '끔':6s} {touch:7d}/{n} {leak:17d}/{n} {sum(g[0] for g in res) / n * 100:12.1f} cm")
+    print("\n지그재그 대형 (1·3번 앞줄, 2·4번 20 cm 뒷줄): 블레이드가 앞뒤로 엇갈려 옆과 닿지 않음 → 줄 간격보다 넓게 해서 겹침")
+    print(f"{'블레이드 폭':10s} {'줄 복귀':6s} {'공 빠질 수 있음(틈>공)':>20s} {'가장 넓은 틈 평균':>14s}  같은 줄 옆 로봇(60 cm 간격)과 닿음")
+    for bw in (0.30, 0.34, 0.36, 0.38, 0.40):
+        for fb in (False, True):
+            res = [blade_gaps(k, bw, fb) for k in range(n)]
+            leak = sum(1 for g in res if g[1] > BALL_D)
+            same_row_touch = sum(1 for g in res if g[0] + 0.30 < 0)   # 앞줄끼리(1·3), 뒷줄끼리(2·4) 거리 ≈ 이웃 틈 + 30 cm
+            print(f"{bw * 100:7.0f} cm  {'켬' if fb else '끔':6s} {leak:17d}/{n} {sum(g[1] for g in res) / n * 100:12.1f} cm  {same_row_touch}/{n}")
+    bw = P["blade_w"]
+    r = max(SPIN_R, math.hypot(bw / 2, BLADE_FWD))
+    st = P["blade_stagger_m"]
+    diag = math.hypot(0.30, st)
+    print(f"\n제자리 회전 (블레이드 {bw * 100:.0f} cm, 로봇 중심에서 블레이드까지 {BLADE_FWD * 100:.0f} cm 가정, 몸 회전 반경 {SPIN_R * 100:.1f} cm):")
+    print(f"  블레이드 끝이 그리는 원 반지름 {r * 100:.0f} cm (지름 {2 * r * 100:.0f} cm)")
+    print(f"  같은 줄 옆 로봇(60 cm)과: 둘 다 돌아도 {'안 닿음' if 2 * r < 0.60 else '닿음'} (필요 {2 * r * 100:.0f} cm)")
+    print(f"  앞뒤 엇갈린 이웃(가로 30 cm, 앞뒤 {st * 100:.0f} cm → {diag * 100:.0f} cm)과: "
+          f"둘 다 돌면 {'안 닿음' if 2 * r < diag else '닿음'}, 한쪽만 돌아도 {'안 닿음' if r + SPIN_R < diag else '닿을 수 있음'} "
+          f"(블레이드 원 {r * 100:.0f} + 이웃 몸 {SPIN_R * 100:.1f} = {(r + SPIN_R) * 100:.0f} cm)")
+    print("  → 붙어 있을 때는 돌지 않고 후진. 꼭 돌아야 하면 앞줄(1·3번)과 뒷줄(2·4번)을 따로, 지그재그 간격을 더 벌림.")
+
+
 def cmd_plankfix(args):
     """판대기 쏠림 대책 비교: 실제 밀림이 예상과 다를 때도 버티는지. 잔재 5개를 토공 구역 안 아무 데나 뿌림."""
-    keep = {k: P[k] for k in ("push_comp", "drift_per_m", "dock_drift_per_m")}
+    keep = {k: P[k] for k in ("push_comp", "drift_per_m", "dock_drift_per_m", "earthwork")}
+    P["earthwork"] = "plank"   # 판대기 쏠림은 긴 판 방식 문제
     cases = [("실제 밀림이 예상보다 작음 (1 m 당 5~10 cm)", (0.05, 0.10), 0.05),
              ("실제 밀림 예상대로 (12~20 cm)", (0.12, 0.20), 0.107),
              ("실제 밀림이 예상보다 큼 (25~35 cm)", (0.25, 0.35), 0.20),
@@ -1233,6 +1553,8 @@ def main():
     ap.add_argument("--out", default="data/process_sim")
     ap.add_argument("--no-save", action="store_true", help="기록 파일을 남기지 않음")
     ap.add_argument("--parallel", action="store_true", help="두 구역 동시 진행 허용")
+    ap.add_argument("--earthwork", choices=["blade", "plank"], default=None,
+                    help="토공 방식 (기본 blade: 로봇마다 블레이드, plank: 긴 판 하나)")
     ap.add_argument("--push-comp", choices=["none", "fleet", "feedback", "both"], default=None,
                     help="판대기 쏠림 대책 (fleet 미리 보정, feedback 구간마다 중심선 복귀)")
     ap.add_argument("--cam-fov", type=float, default=None, help=f"스포터 카메라 화각 ° (기본 {P['cam_fov_deg']})")
@@ -1250,7 +1572,15 @@ def main():
     pk = sub.add_parser("plankfix", help="판대기 쏠림 대책 비교 (미리 보정 / 구간마다 중심선 복귀)")
     pk.add_argument("--runs", type=int, default=100)
     pk.set_defaults(fn=cmd_plankfix)
+    bc = sub.add_parser("bladecmp", help="긴 판 하나 vs 로봇마다 블레이드, 토공 단계 비교")
+    bc.add_argument("--runs", type=int, default=100)
+    bc.set_defaults(fn=cmd_bladecmp)
+    bf = sub.add_parser("bladefit", help="블레이드 폭 정하기 (옆 블레이드와 닿음 / 공이 사이로 빠짐)")
+    bf.add_argument("--runs", type=int, default=100)
+    bf.set_defaults(fn=cmd_bladefit)
     args = ap.parse_args()
+    if args.earthwork is not None:
+        P["earthwork"] = args.earthwork
     if args.push_comp is not None:
         P["push_comp"] = args.push_comp
     if args.cam_fov is not None:

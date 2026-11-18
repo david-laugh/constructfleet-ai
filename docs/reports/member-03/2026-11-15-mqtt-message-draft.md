@@ -21,7 +21,7 @@
 
 팀장님 요청은 "로봇별로 Publish/Subscribe 권한을 구분하고, 다른 로봇의 제어 토픽에 직접 Publish 하지 못하게"다. 지금 권한 목록은 로봇 사용자(`mechdog-0N`)가 `pattern ... dogistics/robots/%u/...` 로 **자기 토픽만** 쓰고 읽게 되어 있어 이 요구를 이미 지킨다. 새 토픽은 모두 PC 쪽 프로그램끼리 주고받는 것이고 로봇 펌웨어는 브리지 토픽 네 개만 쓰므로, **로봇 사용자 줄은 바꾸지 않는다.**
 
-바꿀 곳은 PC 쪽이다. 지금은 PC 사용자가 `dogistics-pc` 하나여서 PC 프로그램 아무거나 모든 로봇에 명령을 보낼 수 있다. 프로그램(파트)마다 사용자를 나누고 필요한 것만 쓰게 하는 것을 제안한다.
+바꿀 곳은 PC 쪽이다. (2026-11-18 PR #17 에서 Part B 토픽이 `dogistics-pc` 사용자에 readwrite 로 추가됐다. 아래 사용자 나누기는 아직 반영 안 된 제안이다.) 지금은 PC 사용자가 `dogistics-pc` 하나여서 PC 프로그램 아무거나 모든 로봇에 명령을 보낼 수 있다. 프로그램(파트)마다 사용자를 나누고 필요한 것만 쓰게 하는 것을 제안한다.
 
 | 사용자 | 누가 | 쓰기(publish) | 읽기(subscribe) |
 |---|---|---|---|
@@ -91,7 +91,11 @@ QoS 는 기존 규칙을 따른다. 계속 흐르는 상태(위치, 로봇 상�
 
 위치는 기존 `robot-pose.v1` 을 `dogistics/robots/{id}/pose` 로 그대로 쓴다. 공정 엔진은 `x_m`, `y_m`, `heading_rad`, `tracking_status`(tracking 이어야 도착 판정에 씀)만 본다.
 
-경로 생성과 도착은 형식이 없어서 제안한다. 요청은 `dogistics/robots/{id}/nav/request`(중앙 → 경로, QoS 1), 상태는 `dogistics/robots/{id}/nav/status`(경로 → 중앙, QoS 1) 다. 요청에는 `request_id`, `goal`(`map_id`, `x_m`, `y_m`, `heading_rad`), 허용 오차 `tolerance_m`·`tolerance_rad`, 선택으로 `group_id`(판대기 밀기처럼 여러 대가 같이 가는 묶음)를 둔다. 상태의 `status` 는 `planned`(경로 생성됨), `moving`, `arrived`(허용 오차 안 도착), `blocked`, `failed` 이고, 선택으로 `remaining_m`, `eta_s`, `reason` 을 둔다. 이송·판 밀기처럼 여러 대를 같이 움직일 때는 같은 `group_id` 로 묶어, 경로 쪽이 구간마다 같이 출발시키는지 중앙이 구간마다 명령하는지를 이규혁님과 정한다.
+**2026-11-18 이규혁님 구현(PR #17)에 맞춤.** 요청 `dogistics/robots/{id}/nav/request`(Part D → Part B, QoS 1)와 상태 `dogistics/robots/{id}/nav/status`(Part B → Part D·A, QoS 1, 스키마 `navigation-status.v1`)가 들어갔다. 지금 요청에서 쓰는 필드는 `request_id`, `task_id`(선택), `goal`(`map_id`, `x_m`, `y_m`; `map_id` 가 지금 지도와 다르면 거절)이다. 상태의 `status` 는 `idle`, `planned`(경로 있음), `moving`, `arrived`, `blocked`, `failed`(위치·경로 문제), `rejected`(요청 형식·지도 문제)이고, `error_code`(예: `NO_MAP`, `BAD_REQUEST`, `MAP_MISMATCH`, `POSE_STALE`, `UNLOCALIZED`), `reason`, `plan`, `current_pose`, `goal_pose`, `execution` 이 붙는다. **아직은 "갈 수 있는지"만 답하고 실제 이동은 안 한다** (`planned` + `execution` 미구현, Part B B-06). 그 밖에 도면 접수 결과 `dogistics/site/blueprint/status`, 지도 `dogistics/nav/map`, 공유 지도 `dogistics/nav/world`·`nav/world/events` 가 생겼다.
+
+공정 엔진은 이 형식 그대로 보낸다. 아래는 처음에 제안했던 내용이고, 아직 구현에 없는 것(`heading_rad`, 허용 오차, `group_id`, `remaining_m`·`eta_s`)은 필요해질 때 이규혁님과 맞춘다.
+
+(처음 제안) 경로 생성과 도착은 형식이 없어서 제안한다. 요청은 `dogistics/robots/{id}/nav/request`(중앙 → 경로, QoS 1), 상태는 `dogistics/robots/{id}/nav/status`(경로 → 중앙, QoS 1) 다. 요청에는 `request_id`, `goal`(`map_id`, `x_m`, `y_m`, `heading_rad`), 허용 오차 `tolerance_m`·`tolerance_rad`, 선택으로 `group_id`(판대기 밀기처럼 여러 대가 같이 가는 묶음)를 둔다. 상태의 `status` 는 `planned`(경로 생성됨), `moving`, `arrived`(허용 오차 안 도착), `blocked`, `failed` 이고, 선택으로 `remaining_m`, `eta_s`, `reason` 을 둔다. 이송·판 밀기처럼 여러 대를 같이 움직일 때는 같은 `group_id` 로 묶어, 경로 쪽이 구간마다 같이 출발시키는지 중앙이 구간마다 명령하는지를 이규혁님과 정한다.
 
 ## 5. 작업 지시와 작업 상태 (공정 엔진)
 

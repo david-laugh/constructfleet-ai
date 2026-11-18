@@ -199,7 +199,7 @@ class MqttEngine(pf.Engine):
     # ---------- 시험용 현장 공유
     def publish_world(self):
         w = self.w
-        d = {"plank": {"cx": w.plank[0], "cy": w.plank[1], "len": w.plank_len},
+        d = {"plank": None if self.blade else {"cx": w.plank[0], "cy": w.plank[1], "len": w.plank_len},
              "materials": [{"id": m.mid, "x": m.x, "y": m.y, "r": 0.07} for m in w.materials.values()],
              "dolls": list(w.dolls)}
         self.f.c.publish("dogistics/sim/world", json.dumps(d), qos=1, retain=True)
