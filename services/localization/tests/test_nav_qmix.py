@@ -115,3 +115,47 @@ def test_checkpoint_spec_mismatch_is_an_error(trained):
 def test_mission_config_used_by_curriculum_is_valid():
     m = generate_mission(7, MissionConfig(n_robots=1, sizes_m=(1.5,), n_obstacles=(0, 1), n_hidden=(0, 0)))
     assert len(m.starts) == 1 and m.blueprint["width_m"] == 1.5
+
+
+# ============================================================================================ training config files
+def test_training_config_template_roundtrip_and_strict_keys(tmp_path):
+    import json
+
+    from localization.nav.marl.train import load_training_config, training_config_template
+
+    t = training_config_template()
+    p = tmp_path / "train.json"
+    p.write_text(json.dumps(t), encoding="utf-8")
+    c = load_training_config(p)
+    assert [s.max_episodes for s in c["curriculum"]] == [2000, 4000, 3000, 2000]
+    assert [s.env["max_ticks"] for s in c["curriculum"]] == [400, 600, 600, 600]
+    for bad, msg in ((lambda d: d["stages"][0]["env"].update(max_tick=5), "max_tick"),
+                     (lambda d: d["qmix"].update(learning_rate=1), "learning_rate"),
+                     (lambda d: d["stages"][1].update(pass_success=1.5), "pass_success"),
+                     (lambda d: d.update(format="x"), "format")):
+        d = json.loads(json.dumps(t))
+        bad(d)
+        p.write_text(json.dumps(d), encoding="utf-8")
+        with pytest.raises(ValueError, match=msg):
+            load_training_config(p)
+
+
+def test_cli_train_from_config_file(tmp_path):
+    import json
+
+    from localization.nav.__main__ import main
+
+    cfg = tmp_path / "my.json"
+    assert main(["train-marl", "--write-config", str(cfg)]) == 0
+    assert main(["train-marl", "--write-config", str(cfg)]) == 2  # no silent overwrite
+    d = json.loads(cfg.read_text(encoding="utf-8"))
+    d["qmix"].update(hidden=[16, 8], batch_size=8, min_buffer=8, buffer_size=500, threads=1)
+    d["stages"] = d["stages"][:1]
+    d["stages"][0].update(max_episodes=2, eval_every=2, eval_episodes=1, stop_on_pass=False)
+    d["stages"][0]["env"]["max_ticks"] = 30
+    cfg.write_text(json.dumps(d), encoding="utf-8")
+    out = tmp_path / "run"
+    assert main(["train-marl", "--config", str(cfg), "--seed", "3", "--out", str(out)]) == 0
+    meta = json.loads((out / "final.json").read_text(encoding="utf-8"))
+    assert meta["qmix_config"]["seed"] == 3 and meta["qmix_config"]["hidden"] == [16, 8]
+    assert meta["train_state"]["total_episodes"] == 2 and meta["env_config"]["max_ticks"] == 30

@@ -41,6 +41,7 @@ class StageConfig:
     eval_every: int = 50
     eval_episodes: int = 20
     eps_restart: float | None = None  # epsilon when the stage starts (None = keep decaying)
+    stop_on_pass: bool = True  # False: keep training for the whole budget even after the threshold is reached
 
 
 def default_curriculum(scale: float = 1.0) -> list[StageConfig]:
@@ -59,6 +60,70 @@ def default_curriculum(scale: float = 1.0) -> list[StageConfig]:
                                              "goal_change_prob": 0.3},
                     {"n_robots": 4, "n_hidden": (0, 2)}, e(400), 0.4, eval_every=e(50), eps_restart=0.15),
     ]
+
+
+# ============================================================================================ config files
+CONFIG_FORMAT = "dogistics-qmix-train.v1"
+
+
+def _tuples(d: dict) -> dict:
+    return {k: tuple(v) if isinstance(v, list) else v for k, v in d.items()}
+
+
+def _check_keys(where: str, d: dict, allowed) -> None:
+    bad = sorted(set(d) - set(allowed))
+    if bad:
+        raise ValueError(f"{where}: unknown key(s) {bad}; allowed: {sorted(allowed)}")
+
+
+def training_config_template(episodes=(2000, 4000, 3000, 2000), max_ticks=(400, 600, 600, 600)) -> dict:
+    """A config file you can edit and pass to `train-marl --config`. Default = longer than the 11-19 run:
+    4-5x the episodes and 1.5x the episode length (stage 1: 200 s, stages 2-4: 300 s of simulated time)."""
+    cur = default_curriculum()
+    for st, n, mt in zip(cur, episodes, max_ticks):
+        st.max_episodes = n
+        st.env = {**st.env, "max_ticks": mt}
+        st.eval_every = 100
+    return {
+        "format": CONFIG_FORMAT,
+        "note": "Edit freely. stages[].env -> EnvConfig, stages[].mission -> MissionConfig, qmix -> QMixConfig "
+                "(see nav/marl/env.py, nav/mission.py, nav/marl/qmix.py). Unknown keys are rejected.",
+        "seed": 0,
+        "threads": 4,
+        "out": None,
+        "qmix": {**asdict(QMixConfig()), "eps_decay_steps": 300_000, "buffer_size": 50_000},
+        "stages": [asdict(s) for s in cur],
+    }
+
+
+def load_training_config(path: str | Path) -> dict:
+    """-> {"curriculum": [StageConfig], "qmix": QMixConfig, "seed", "threads", "out", "raw"}; strict validation."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if raw.get("format") != CONFIG_FORMAT:
+        raise ValueError(f"{path}: format must be {CONFIG_FORMAT!r}")
+    _check_keys("config", raw, {"format", "note", "seed", "threads", "out", "qmix", "stages"})
+    q = raw.get("qmix") or {}
+    _check_keys("qmix", q, QMixConfig.__dataclass_fields__)
+    qc = QMixConfig(**{**_tuples(q), "seed": int(raw.get("seed", q.get("seed", 0)))})
+    stages = []
+    for i, sd in enumerate(raw.get("stages") or []):
+        _check_keys(f"stages[{i}]", sd, StageConfig.__dataclass_fields__)
+        env, mis = sd.get("env") or {}, sd.get("mission") or {}
+        _check_keys(f"stages[{i}].env", env, EnvConfig.__dataclass_fields__)
+        _check_keys(f"stages[{i}].mission", mis, MissionConfig.__dataclass_fields__)
+        st = StageConfig(**{**sd, "env": _tuples(env), "mission": _tuples(mis)})
+        if st.max_episodes < 1 or not 0 < st.pass_success <= 1.0 or st.eval_every < 1 or st.eval_episodes < 1:
+            raise ValueError(f"stages[{i}] ({st.name}): max_episodes / eval_every / eval_episodes >= 1, "
+                             "0 < pass_success <= 1")
+        EnvConfig(**st.env), MissionConfig(**st.mission)  # build once: type errors surface now, not hours later
+        stages.append(st)
+    if not stages:
+        raise ValueError(f"{path}: no stages")
+    names = [s.name for s in stages]
+    if len(set(names)) != len(names):
+        raise ValueError("stage names must be unique (they name the checkpoints)")
+    return {"curriculum": stages, "qmix": qc, "seed": qc.seed, "threads": int(raw.get("threads", qc.threads)),
+            "out": raw.get("out"), "raw": raw}
 
 
 def make_env(stage: StageConfig) -> MultiRobotNavEnv:
@@ -190,7 +255,8 @@ def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, qcfg
                 save("latest")
                 if v["success_rate"] >= stage.pass_success:
                     passed = True
-                    break
+                    if stage.stop_on_pass:
+                        break
         st.stage_results.append({"stage": stage.name, "episodes": st.stage_episode, "passed": passed,
                                  "pass_success": stage.pass_success,
                                  "final_validation": st.evals[-1] if st.evals else None})

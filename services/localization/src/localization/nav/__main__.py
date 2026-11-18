@@ -9,7 +9,7 @@
     serve-mqtt  --host H [--port P] [--secrets] [--blueprint F]        run the MQTT node against a real broker
     simulate [--navigation-mode astar|marl|astar,marl] [--checkpoint P] [--mission demo|random]  one mission, viewer
     evaluate-nav [--modes astar,marl] --checkpoint P [...] [--episodes N]   A* vs MARL, unseen missions
-    train-marl [--seed N] [--scale F] [--resume CKPT]                 QMIX curriculum training (CTDE, simulation)
+    train-marl [--config F] [--write-config F] [--seed N] [--scale F] [--resume CKPT]   QMIX training
     sim-shared-world [--seed N] [--out DIR]                            4 virtual robots: A* + local observations +
                                                                        shared world model + re-planning (scenarios
                                                                        A-D, loopback bus, SIMULATED poses), PNG/HTML
@@ -220,16 +220,38 @@ def cmd_sim_shared_world(a) -> int:
 
 def cmd_train_marl(a) -> int:
     from .marl.qmix import QMixConfig
-    from .marl.train import default_curriculum, train
+    from .marl.train import default_curriculum, load_training_config, train, training_config_template
 
-    out = Path(a.out or OUT / "qmix" / f"run_seed{a.seed}")
-    cur = default_curriculum(a.scale)
+    if a.write_config:
+        p = Path(a.write_config)
+        if p.exists() and not a.force:
+            raise ValueError(f"{p} exists (use --force to overwrite)")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(training_config_template(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"wrote training config template {p} (edit it, then: train-marl --config {p})")
+        return 0
+    if a.config:
+        tc = load_training_config(a.config)
+        cur, qc = tc["curriculum"], tc["qmix"]
+        seed = a.seed if a.seed is not None else tc["seed"]
+        qc.seed = seed
+        qc.threads = a.threads or tc["threads"]
+        out = Path(a.out or tc["out"] or OUT / "qmix" / f"{Path(a.config).stem}_seed{seed}")
+    else:
+        seed = a.seed if a.seed is not None else 0
+        cur, qc = default_curriculum(), QMixConfig(seed=seed, threads=a.threads or 4)
+        out = Path(a.out or OUT / "qmix" / f"run_seed{seed}")
+    if a.scale != 1.0:
+        for st in cur:
+            st.max_episodes = max(1, int(st.max_episodes * a.scale))
+            st.eval_every = max(1, int(st.eval_every * a.scale))
     if a.stages:
         keep = [int(x) for x in a.stages.split(",")]
         cur = [s for i, s in enumerate(cur, 1) if i in keep]
-    print(f"{utc_iso(time.time())} train-marl: QMIX, {len(cur)} stage(s), seed {a.seed}, out {out}", flush=True)
-    res = train(out, cur, QMixConfig(seed=a.seed, threads=a.threads), seed=a.seed, resume=a.resume,
-                log=lambda m: print(f"{utc_iso(time.time())} {m}", flush=True))
+    plan = " / ".join(f"{s.name}: {s.max_episodes} ep x <= {s.env.get('max_ticks', 600)} ticks" for s in cur)
+    print(f"{utc_iso(time.time())} train-marl: QMIX seed {seed}, out {out}\n  {plan}", flush=True)
+    res = train(out, cur, qc, seed=seed, resume=a.resume,
+                log=lambda msg: print(f"{utc_iso(time.time())} {msg}", flush=True))
     print(json.dumps(res, indent=2, default=str))
     return 0
 
@@ -349,12 +371,15 @@ def main(argv=None) -> int:
     p.add_argument("--out")
     p.set_defaults(fn=cmd_evaluate_nav)
     p = sp.add_parser("train-marl", help="QMIX curriculum training (simulation)")
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--config", help="training config JSON (make one with --write-config)")
+    p.add_argument("--write-config", metavar="FILE", help="write an editable training config template and exit")
+    p.add_argument("--force", action="store_true", help="overwrite with --write-config")
+    p.add_argument("--seed", type=int, default=None, help="overrides the config seed")
     p.add_argument("--out")
     p.add_argument("--scale", type=float, default=1.0, help="multiply every stage's episode budget")
     p.add_argument("--stages", help="comma list of stages to run, e.g. 1,2")
-    p.add_argument("--resume", help="checkpoint to continue from")
-    p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--resume", help="checkpoint to continue from (e.g. <out>/latest.pt)")
+    p.add_argument("--threads", type=int, default=None)
     p.set_defaults(fn=cmd_train_marl)
     p = sp.add_parser("sim-shared-world")
     p.add_argument("--seed", type=int, default=7, help="random placement seed (scenario B)")
