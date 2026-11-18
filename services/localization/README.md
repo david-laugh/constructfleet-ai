@@ -1411,7 +1411,8 @@ python -m pytest tests/test_nav_shared_world.py -q
 
 ## 23. A* / MARL(QMIX) 이중 Navigation — 가상 4대 이동 시뮬레이션 (2026-11-18)
 
-상세: [`docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md`](../../docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md)
+상세: [`docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md`](../../docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md)  
+비교 결과 (A* / QMIX / COMA / MAPPO): [`docs/reports/member-04/2026-11-18-part-b-marl-comparison-results.md`](../../docs/reports/member-04/2026-11-18-part-b-marl-comparison-results.md)
 
 | 파일 (`src/localization/nav/`) | 내용 |
 |---|---|

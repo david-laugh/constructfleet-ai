@@ -9,6 +9,7 @@
 | 선행 보고서 | [11-17 지도·Localization 인터페이스](2026-11-17-part-b-map-localization-interface.md), [11-18 A*·Shared World Model](2026-11-18-part-b-astar-shared-world.md) |
 
 > **모든 결과는 PC 시뮬레이션이다.** 실제 MechDog·카메라·SLAM·MQTT 브로커는 쓰지 않았다. 가상 로봇의 이동·충돌·센서는 시뮬레이터 모델이며, 시뮬레이션 성공을 실기 검증으로 보지 않는다.
+> **결과 보고서:** 비교 학습·평가 결과는 [2026-11-18-part-b-marl-comparison-results.md](2026-11-18-part-b-marl-comparison-results.md) 에 있다.
 > **이 보고서의 범위:** 3 알고리즘 × 3 seed 비교 학습(11:02 UTC 시작)을 **시작하기 전까지**의 작업. 그 학습의 최종 결과와 A* / QMIX / COMA / MAPPO 평가 비교는 학습이 끝난 뒤 별도 보고서로 낸다. §10 의 수치는 **학습 도중의 검증값**이다.
 > 표기: **실측** = 실기 측정값(출처 표기), **가정** = 측정하지 않은 값, **검증값** = 학습 중 검증 지도에서 잰 값(최종 평가 아님).
 
