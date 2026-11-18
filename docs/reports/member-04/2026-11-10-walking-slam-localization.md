@@ -1,5 +1,6 @@
 # 작업 보고서 — 2026-11-10 (MechDog 보행 중 사전 지도 기반 Visual SLAM Localization 검증, 5단계)
 
+- 작성자: 이규혁
 - 작성일: 2026-11-10
 - 대상: Dogistics `services/localization` (stella_vslam e445b54, MechDog ESP32 카메라 320×240 MJPEG)
 - 방법: 작업자가 제공한 녹화 영상만으로 분석했다. 로봇 자동 이동, 펌웨어 변경, 카메라 설정 변경은 하지 않았다.

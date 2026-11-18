@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 작성자 | Member 04 (Part B — Exploration & Navigation) |
+| 작성자 | 이규혁 (Part B — Exploration & Navigation) |
 | 담당 모듈 | `services/localization/src/localization/slam/` (`lost_study.py`, `stability_eval.py` 신규), `nav/localization.py` (보강) |
 | 작업 날짜 | 2026-11-17 |
 | 브랜치 | `feature/part-b-nav-foundation` (미커밋) |

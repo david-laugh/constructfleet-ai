@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 작성자 | Member 04 (Part B — Exploration & Navigation) |
+| 작성자 | 이규혁 (Part B — Exploration & Navigation) |
 | 담당 모듈 | `services/localization/src/localization/nav/` (신규), `contracts/`, `infra/mqtt/acl.robot-lan` |
 | 작업 날짜 | 2026-11-17 |
 | 관련 WBS | B-03 도면 기반 공간 지도, B-04 위치 추정 (인터페이스), B-05 착수점, B-08 데이터 구조 |

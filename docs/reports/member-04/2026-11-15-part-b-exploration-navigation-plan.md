@@ -3,6 +3,7 @@
 > 상태: **계획 확정본(초안).** 프로젝트 주제가 상세화되면서 Part B의 작업 범위를 다시 정리한 문서다.
 > 로봇 연결 끊김 문제(`2026-11-11-mechdog-real-robot-exploration-link-loss.md`, `2026-11-12-wifi-fault-isolation.md`)는 이 계획을 적용한 뒤에 이어서 진행한다.
 
+**작성자:** 이규혁
 **프로젝트:** 다중 4족 보행 로봇 기반 건설현장 협동 실증 시스템
 **담당 파트:** Part B — Exploration & Navigation
 **로봇 플랫폼:** MechDog (4대)
