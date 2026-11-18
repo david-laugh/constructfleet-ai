@@ -102,6 +102,19 @@
 - 로봇 LAN 브로커 권한: `infra/mqtt/acl.robot-lan` 의 `dogistics-pc` 사용자에 위 토픽을 추가했다.
 - `{robot_id}` 와 메시지 본문의 `robot_id` 는 반드시 일치해야 한다.
 
+### 4.2 Shared World Model 토픽 — Part B (2026-11-18)
+
+| Topic | Message | 방향 | QoS | Retain |
+|---|---|---|---|---|
+| `dogistics/robots/{robot_id}/nav/observation` | LocalObservation (`local-observation.v1`) — 로봇 1대의 관측 셀 (free / occupied, 나머지 unknown) | 로봇 관측 처리 (현재 PC 시뮬레이터) → Part B | 1 | no |
+| `dogistics/nav/world` | SharedWorld (`shared-world.v1`) — 융합된 관측 층 + 동적 장애물 + 불일치 + 로봇 상태표 | Part B → 로봇 계획기, Part D, dashboard | 1 | yes |
+| `dogistics/nav/world/events` | SharedWorldEvent (`shared-world-event.v1`) — 관측 반영·거부, 불일치 감지, 만료 | Part B → dashboard, 로그 | 1 | no |
+
+- 관측 셀은 `map` 좌표계 격자 인덱스 `[iy, ix]` 이고, `map_id`·`map_version`·`resolution_m`·`grid_size` 가 수신 측과 다르면 거부된다 (`MAP_MISMATCH` / `GRID_MISMATCH`).
+- 정적 도면 층은 `dogistics/nav/map` 에만 있다. `dogistics/nav/world` 는 관측 층(`unknown` / `free` / `occupied` / `conflict`)과 `shared_map_version` 을 싣는다.
+- Part D 는 공유 지도를 읽기만 한다 (작업 할당·상태 머신은 Part D 소관, Part B 는 중복 구현하지 않음). 로봇 상태표의 `current_goal` 은 `nav/request`, `navigation_status` 는 `nav/status` 에서 채운다.
+- ACL: 세 토픽 모두 기존 `dogistics-pc` 의 `dogistics/nav/#`, `dogistics/robots/+/nav/#` readwrite 범위 안이라 **변경 없음**. 로봇이 직접 관측을 발행하게 되면 그때 `pattern write dogistics/robots/%u/nav/observation` 한 줄만 추가한다 (아직 추가하지 않음).
+
 ## 5. 영상 인터페이스 (MQTT 외부)
 
 | 항목 | 상태 |

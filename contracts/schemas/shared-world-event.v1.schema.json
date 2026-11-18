@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:shared-world-event:v1",
+  "title": "SharedWorldEvent v1",
+  "description": "Shared World Model 갱신 이벤트 (관측 반영·거부, 불일치 감지, 만료). Producer: Part B. Consumers: dashboard, 로그, 로봇. 토픽 dogistics/nav/world/events (QoS 1, retain 아님).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "message_id", "timestamp", "event", "robot_id", "map_id", "map_version", "shared_map_version", "detail"],
+  "properties": {
+    "schema_version": { "const": "shared-world-event.v1" },
+    "message_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "event": { "enum": ["observation_applied", "observation_rejected", "conflict_detected", "expired"] },
+    "robot_id": { "type": ["string", "null"] },
+    "map_id": { "type": ["string", "null"] },
+    "map_version": { "type": ["integer", "null"] },
+    "shared_map_version": { "type": "integer" },
+    "detail": {
+      "type": "object",
+      "description": "observation_rejected 의 error_code: BAD_SCHEMA | NO_MAP | MAP_MISMATCH | FRAME_MISMATCH | GRID_MISMATCH | DUPLICATE | STALE | FUTURE | UNLOCALIZED_OBSERVER | LOW_CONFIDENCE",
+      "properties": {
+        "error_code": { "enum": [null, "BAD_SCHEMA", "NO_MAP", "MAP_MISMATCH", "FRAME_MISMATCH", "GRID_MISMATCH", "DUPLICATE", "STALE", "FUTURE", "UNLOCALIZED_OBSERVER", "LOW_CONFIDENCE"] }
+      }
+    }
+  }
+}

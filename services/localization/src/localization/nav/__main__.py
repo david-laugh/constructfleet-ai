@@ -7,6 +7,9 @@
     demo-loopback                                                      blueprint -> grid -> pose -> nav request over the
                                                                        in-process fake broker (no network)
     serve-mqtt  --host H [--port P] [--secrets] [--blueprint F]        run the MQTT node against a real broker
+    sim-shared-world [--seed N] [--out DIR]                            4 virtual robots: A* + local observations +
+                                                                       shared world model + re-planning (scenarios
+                                                                       A-D, loopback bus, SIMULATED poses), PNG/HTML
 """
 
 from __future__ import annotations
@@ -155,6 +158,63 @@ def cmd_serve_mqtt(a) -> int:
     return 0
 
 
+def _plan_summary(r) -> dict:
+    d = r.to_dict()
+    return {k: d[k] for k in ("ok", "error_code", "reason", "length_m", "cost", "expanded", "planner",
+                              "grid_cells", "map_version", "waypoints_m")}
+
+
+def cmd_sim_shared_world(a) -> int:
+    from . import scenarios as S
+    from .sim_viz import write_frames, write_html
+
+    out = Path(a.out or OUT / f"shared_world_{time.strftime('%Y%m%dT%H%M%S')}")
+    out.mkdir(parents=True, exist_ok=True)
+    res = S.run_all(a.seed)
+    A, B, C, D = res["A"], res["B"], res["C"], res["D"]
+    a_png = A["grid"].render_png(out / "A_single_astar.png", poses={"mechdog-01": A["start"]},
+                                 path_xy=A["plan_with_box"].waypoints)
+    steps = [{"title": "A. single-robot A*", "png": a_png,
+              "caption": "dog1 start spot -> zone C on the blueprint grid + a known box (operator obstacle). "
+                         f"length {A['plan_with_box'].length_m:.2f} m, {A['plan_with_box'].expanded} nodes expanded."}]
+    for key, r in (("B", B), ("C", C), ("D", D)):
+        sim = r["sim"]
+        pngs = write_frames(sim.frames, sim.world.base, sim.sensor, out, key)
+        steps += [{"title": f.title, "caption": f.caption, "png": p} for f, p in zip(sim.frames, pngs)]
+    rp = C["replan"]
+    summary = {
+        "label": "PC SIMULATION: simulated poses, simulated sensor on a simulated ground truth; no robot moved",
+        "sensor": B["sim"].sensor.provenance(), "fusion_policy": B["sim"].world.world_message()["policy"],
+        "A": {"start": A["start"], "goal": A["goal"], "blueprint_only": _plan_summary(A["plan_blueprint_only"]),
+              "with_box": _plan_summary(A["plan_with_box"]), "with_box_blocked_samples": A["with_box_hits_blocked"],
+              "old_path_samples_in_box": A["plain_hits_box_now"], "turns": A["plan_with_box"].turns},
+        "B": {"seed": B["seed"], "poses": B["poses"], "placement_problems": B["placement_problems"],
+              "per_robot": B["per_robot"], "shared_counts": B["shared_counts"],
+              "shared_map_version": B["shared_map_version"], "observation_messages": B["messages_on_bus"],
+              "world_counters": B["world_counters"]},
+        "C": {"poses": S.C_POSES, "goal": C["goal"], "dog2_saw_box_itself": C["dog2_saw_box_itself"],
+              "dog2_local_unknown_box_cells": f"{C['dog2_local_box_cells_unknown']}/{C['box_cells']}",
+              "shared_map_version": [C["shared_version_before"], C["shared_version_after"]],
+              "before": {**_plan_summary(C["before"]), **C["before_truth"]},
+              "after": {**_plan_summary(C["after"]), **(C["after_truth"] or {})},
+              "replan_trigger": rp.trigger if rp else None, "blocked_cells": rp.blocked_cells if rp else None,
+              "central_plan_length_m": C["central_plan"].length_m,
+              "world_events": [e["event"] for e in C["events"]]},
+        "D": {"conflict_cells": D["conflict_cells"], "blocked_in_planning": D["blocked_in_planning"],
+              "after_one_reobservation": D["conflicts_after_one_reobs"],
+              "after_two_reobservations": D["conflicts_after_two_reobs"], "conflicts": D["conflicts"][:3]},
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    page = write_html(steps, summary, out / "index.html")
+    print(json.dumps({"out": str(out), "html": str(page), "A_len": summary["A"]["with_box"]["length_m"],
+                      "B_problems": B["placement_problems"], "C_before": summary["C"]["before"]["length_m"],
+                      "C_after": summary["C"]["after"]["length_m"],
+                      "C_truth_collision_before_after": [summary["C"]["before"]["collision_free_in_truth"],
+                                                         summary["C"]["after"].get("collision_free_in_truth")],
+                      "D": [D["conflict_cells"], D["conflicts_after_two_reobs"]]}, indent=2, default=str))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m localization.nav")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -185,6 +245,10 @@ def main(argv=None) -> int:
     p.add_argument("--robot", action="append", help="robot ids to publish poses for (default: known robots)")
     p.add_argument("--rate", type=float, default=5.0)
     p.set_defaults(fn=cmd_serve_mqtt)
+    p = sp.add_parser("sim-shared-world")
+    p.add_argument("--seed", type=int, default=7, help="random placement seed (scenario B)")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_sim_shared_world)
     a = ap.parse_args(argv)
     return a.fn(a)
 

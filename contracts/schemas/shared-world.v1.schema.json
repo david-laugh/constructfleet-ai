@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dogistics:contracts:shared-world:v1",
+  "title": "SharedWorld v1",
+  "description": "여러 로봇의 local-observation.v1 을 융합한 공유 지도 스냅샷 + 로봇 상태표. Producer: Part B Shared World Model. Consumers: 로봇별 경로 계획, Part D (작업 할당 시 참고), dashboard. 토픽 dogistics/nav/world (QoS 1, retain). 정적 도면 층은 dogistics/nav/map 에 있고 여기는 관측 층만 싣는다. 학습 모델이 아니라 규칙 기반 데이터 구조다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "message_id", "timestamp", "map_id", "map_version", "frame_id", "shared_map_version", "resolution_m", "grid_size", "state_names", "state_zlib_b64", "counts", "dynamic_obstacles", "conflicts", "robots"],
+  "properties": {
+    "schema_version": { "const": "shared-world.v1" },
+    "message_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "map_id": { "type": "string" },
+    "map_version": { "type": "integer", "minimum": 1, "description": "도면(site-blueprint) 버전" },
+    "frame_id": { "const": "map" },
+    "shared_map_version": { "type": "integer", "minimum": 1, "description": "관측 층이 바뀔 때마다 1 증가" },
+    "resolution_m": { "type": "number", "exclusiveMinimum": 0 },
+    "grid_size": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+    "origin_m": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+    "row_order": { "const": "bottom_to_top" },
+    "state_names": { "type": "object", "description": "{\"0\": \"unknown\", \"1\": \"free\", \"2\": \"occupied\", \"3\": \"conflict\"}" },
+    "state_zlib_b64": { "type": "string", "description": "uint8 [ny, nx] 상태 배열, zlib + base64" },
+    "static_layer": { "type": "string" },
+    "counts": { "type": "object", "additionalProperties": { "type": "integer" } },
+    "dynamic_obstacles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["obstacle_id", "cells", "centroid_m", "sources", "last_seen", "needs_reobservation"],
+        "properties": {
+          "obstacle_id": { "type": "string" }, "cells": { "type": "integer" },
+          "centroid_m": { "type": "array", "items": { "type": "number" } },
+          "bbox_m": { "type": "array", "items": { "type": "number" } },
+          "sources": { "type": "array", "items": { "type": ["string", "null"] } },
+          "first_seen": { "type": ["string", "null"] }, "last_seen": { "type": ["string", "null"] },
+          "confidence": { "type": "number" }, "needs_reobservation": { "type": "boolean" }
+        }
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "description": "로봇 간 관측 불일치 셀. 경로 계획에서는 장애물로 취급되고 재관측 전까지 유지된다",
+      "items": {
+        "type": "object",
+        "required": ["cell", "x_m", "y_m", "claims", "status"],
+        "properties": {
+          "cell": { "type": "array", "items": { "type": "integer" } },
+          "x_m": { "type": "number" }, "y_m": { "type": "number" },
+          "detected_at": { "type": ["string", "null"] },
+          "claims": { "type": "array", "items": { "type": "object", "properties": {
+            "robot_id": { "type": ["string", "null"] }, "observation_id": { "type": ["string", "null"] },
+            "state": { "enum": ["free", "occupied"] }, "timestamp": { "type": ["string", "null"] } } } },
+          "status": { "enum": ["needs_reobservation"] }
+        }
+      }
+    },
+    "needs_reobservation_cells": { "type": "integer" },
+    "static_contradictions": { "type": "integer", "description": "도면 장애물 위치에서 free 가 관측된 횟수 (도면 갱신 필요 신호, 도면은 바꾸지 않는다)" },
+    "robots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["robot_id", "pose", "localization_status", "last_seen"],
+        "properties": {
+          "robot_id": { "type": "string", "pattern": "^mechdog-[0-9]{2}$" },
+          "pose": { "type": ["object", "null"] },
+          "localization_status": { "type": "string" },
+          "pose_source": { "type": ["string", "null"] },
+          "pose_timestamp": { "type": ["string", "null"] },
+          "pose_stale": { "type": "boolean" },
+          "last_seen": { "type": ["string", "null"] },
+          "map_consistent": { "type": ["boolean", "null"] }, "map_issue": { "type": ["string", "null"] },
+          "current_goal": { "type": ["object", "null"] },
+          "navigation_status": { "type": ["string", "null"] }, "nav_reason": { "type": ["string", "null"] },
+          "last_observation_id": { "type": ["string", "null"] },
+          "last_observation_time": { "type": ["string", "null"] },
+          "observations_accepted": { "type": "integer" }, "observations_rejected": { "type": "integer" },
+          "last_rejection": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "policy": { "type": "object", "description": "적용된 융합 정책 (FusionPolicy)" }
+  }
+}

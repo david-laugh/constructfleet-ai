@@ -8,6 +8,9 @@ dogistics/robots/{id}/pose                   Part B -> all        robot-pose.v1 
 dogistics/robots/{id}/nav/request            Part D -> Part B     navigation-request     1    no
 dogistics/robots/{id}/nav/status             Part B -> D, A       navigation-status.v1   1    no
 dogistics/robots/{id}/detections             Part C -> all        object-detection.v1    1    no   (consumed)
+dogistics/robots/{id}/nav/observation        robot/sim -> Part B  local-observation.v1   1    no   (2026-11-18)
+dogistics/nav/world                          Part B -> all        shared-world.v1        1    yes  (2026-11-18)
+dogistics/nav/world/events                   Part B -> all        shared-world-event.v1  1    no   (2026-11-18)
 
 Message rules follow contracts/README.md: UTC ISO-8601 'Z' timestamps, *_m / *_rad units, unknown -> null.
 """
@@ -32,8 +35,15 @@ T_NAV_REQUEST = PREFIX + "/robots/{robot_id}/nav/request"
 T_NAV_STATUS = PREFIX + "/robots/{robot_id}/nav/status"
 T_DETECTIONS = PREFIX + "/robots/{robot_id}/detections"
 
+T_OBSERVATION = PREFIX + "/robots/{robot_id}/nav/observation"
+T_WORLD = f"{PREFIX}/nav/world"
+T_WORLD_EVENTS = f"{PREFIX}/nav/world/events"
+
 SUB_NAV_REQUEST = f"{PREFIX}/robots/+/nav/request"
 SUB_DETECTIONS = f"{PREFIX}/robots/+/detections"
+SUB_OBSERVATION = f"{PREFIX}/robots/+/nav/observation"
+SUB_POSE = f"{PREFIX}/robots/+/pose"
+SUB_NAV_STATUS = f"{PREFIX}/robots/+/nav/status"
 
 QOS = {T_BLUEPRINT: 1, T_BLUEPRINT_STATUS: 1, T_NAV_MAP: 1, "pose": 0, "nav/status": 1}
 

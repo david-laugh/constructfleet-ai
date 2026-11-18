@@ -31,7 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from localization.explore.config import RobotSpec
-from localization.explore.frontier import dijkstra, dilate, path_from
+from localization.explore.frontier import dilate
 
 from .blueprint import Blueprint, Shape, parse_blueprint
 
@@ -88,11 +88,21 @@ class PlanResult:
     waypoints: list[tuple[float, float]] = field(default_factory=list)
     length_m: float | None = None
     warnings: list[str] = field(default_factory=list)
+    # A* details (astar.py). `cells` = raw grid path (iy, ix); cost in cell units incl. penalties.
+    planner: str | None = None
+    cells: list[tuple[int, int]] = field(default_factory=list)
+    cost: float | None = None
+    expanded: int | None = None
+    map_version: dict | None = None
+    turns: list[dict] = field(default_factory=list)  # heading changes at waypoints, for the path follower (B-06)
 
     def to_dict(self) -> dict:
         return {"ok": self.ok, "error_code": self.error_code, "reason": self.reason,
                 "waypoints_m": [[round(x, 3), round(y, 3)] for x, y in self.waypoints],
-                "length_m": None if self.length_m is None else round(self.length_m, 3), "warnings": self.warnings}
+                "length_m": None if self.length_m is None else round(self.length_m, 3), "warnings": self.warnings,
+                "planner": self.planner, "cost": None if self.cost is None else round(self.cost, 3),
+                "expanded": self.expanded, "grid_cells": len(self.cells), "map_version": self.map_version,
+                "turns": self.turns}
 
 
 def _encode(a: np.ndarray) -> str:
@@ -118,6 +128,8 @@ class NavGrid:
         self.built_at = time.time()
         self.static = np.zeros((self.ny, self.nx), bool)
         self.keepout = np.zeros((self.ny, self.nx), bool)
+        # cell-level obstacles observed by robots (Shared World Model, world_model.py); same inflation as the rest
+        self.observed = np.zeros((self.ny, self.nx), bool)
         self._rasterise_static()
         self._classes = self._compute_classes()
 
@@ -168,6 +180,7 @@ class NavGrid:
     def _compute_classes(self) -> np.ndarray:
         r = self.cfg.resolution_m
         dyn = self._dynamic_mask()
+        dyn = dyn | self.observed
         hard = self.static | self.keepout | dyn
         cls = np.full((self.ny, self.nx), FREE, np.uint8)
         turn = dilate(hard, self.cfg.turn_radius_m / r)
@@ -223,6 +236,17 @@ class NavGrid:
             self.rebuild()
         return len(old)
 
+    def set_observed_obstacles(self, mask: np.ndarray) -> int:
+        """Replace the cell-level observed-obstacle layer (shared world model). Returns cells whose class changed."""
+        mask = np.asarray(mask, bool)
+        if mask.shape != (self.ny, self.nx):
+            raise ValueError(f"observed mask shape {mask.shape} != grid {(self.ny, self.nx)}")
+        if np.array_equal(mask, self.observed):
+            return 0
+        self.observed = mask.copy()
+        self.dynamic_revision += 1
+        return self.rebuild()
+
     def clear_obstacles(self, source: str | None = None) -> int:
         ks = [k for k, d in self.dynamic.items() if source is None or d.source == source]
         for k in ks:
@@ -254,28 +278,13 @@ class NavGrid:
     def traversable(self) -> np.ndarray:
         return self._classes <= TURN_RESTRICTED
 
-    def plan(self, start_xy: tuple[float, float], goal_xy: tuple[float, float]) -> PlanResult:
-        """Reachability + a grid path (8-connected Dijkstra, line-of-sight simplified waypoints). This is the B-05
-        starting point: it does NOT consider heading, turn cost, MechDog drift or other robots."""
-        s, g = self.world_to_cell(*start_xy), self.world_to_cell(*goal_xy)
-        if s is None or g is None:
-            return PlanResult(False, "OUT_OF_MAP", f"{'start' if s is None else 'goal'} outside the map")
-        trav = self.traversable()
-        if not trav[s]:
-            return PlanResult(False, "START_BLOCKED", f"start cell is {CLASS_NAMES[int(self._classes[s])]}")
-        if not trav[g]:
-            return PlanResult(False, "GOAL_BLOCKED", f"goal cell is {CLASS_NAMES[int(self._classes[g])]}")
-        dist = dijkstra(trav, s)
-        if not np.isfinite(dist[g]):
-            return PlanResult(False, "NO_PATH", "goal not connected to the start through traversable cells")
-        cells = path_from(dist, g)
-        pts = [tuple(start_xy)] + [self.cell_to_world(*c) for c in cells[1:-1]] + [tuple(goal_xy)]
-        wps = self._simplify(pts, trav)
-        length = sum(math.dist(wps[i], wps[i + 1]) for i in range(len(wps) - 1))
-        warn = []
-        if self._classes[g] == TURN_RESTRICTED:
-            warn.append("goal is turn_restricted: an in-place turn there may touch an obstacle")
-        return PlanResult(True, waypoints=wps, length_m=length, warnings=warn)
+    def plan(self, start_xy: tuple[float, float], goal_xy: tuple[float, float], cfg=None, unknown_mask=None,
+             start_yaw: float | None = None) -> PlanResult:
+        """Grid A* (astar.py; 8-connected, no corner cutting, octile heuristic) + line-of-sight simplified waypoints.
+        A grid path only: heading, turn time, MechDog drift and other robots are NOT considered (B-06 / MAPF)."""
+        from .astar import plan_on_grid
+
+        return plan_on_grid(self, start_xy, goal_xy, cfg, unknown_mask=unknown_mask, start_yaw=start_yaw)
 
     def _los(self, a, b, trav) -> bool:
         """Continuous segment a -> b (map metres) stays on traversable cells (sampled every 1/8 cell)."""
@@ -315,7 +324,8 @@ class NavGrid:
              "classes_zlib_b64": _encode(self._classes),
              "dynamic_obstacles": [o.to_dict() for o in self.dynamic.values()]}
         if include_layers:
-            d["layers_zlib_b64"] = {"static": _encode(self.static), "keep_out": _encode(self.keepout)}
+            d["layers_zlib_b64"] = {"static": _encode(self.static), "keep_out": _encode(self.keepout),
+                                    "observed": _encode(self.observed)}
             d["blueprint"] = self.bp.to_dict()
         return d
 
@@ -342,6 +352,9 @@ class NavGrid:
             g.dynamic[f"{o['source']}/{o['obstacle_id']}"] = DynamicObstacle(
                 o["obstacle_id"], parse_blueprint_shape(s), o["source"], o["stamp"], o["expires_at"],
                 o.get("object_class"))
+        obs_l = (d.get("layers_zlib_b64") or {}).get("observed")
+        if obs_l and (g.ny, g.nx) == (d["height"], d["width"]):
+            g.observed = _decode(obs_l, (g.ny, g.nx)).astype(bool)
         g.dynamic_revision = d.get("dynamic_revision", 0)
         g.rebuild()
         if verify:

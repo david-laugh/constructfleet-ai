@@ -1,0 +1,109 @@
+{
+  "schema_version": "local-observation.v1",
+  "observation_id": "obs-mechdog-01-000001",
+  "robot_id": "mechdog-01",
+  "timestamp": "2027-01-15T08:00:01.500Z",
+  "timestamp_basis": "simulated",
+  "map_id": "site-demo",
+  "map_version": 1,
+  "frame_id": "map",
+  "resolution_m": 0.05,
+  "grid_size": [
+    60,
+    60
+  ],
+  "cell_index": "iy_ix_bottom_left",
+  "observer_pose": {
+    "x_m": 1.0,
+    "y_m": 0.85,
+    "heading_rad": 0.83298,
+    "localization_status": "localized",
+    "source": "simulated"
+  },
+  "sensor": {
+    "kind": "simulated_camera",
+    "range_m": 1.2,
+    "hfov_rad": 0.56549,
+    "min_range_m": 0.1,
+    "model": "raycast",
+    "provenance": "simulation"
+  },
+  "cells": {
+    "free": [
+      [
+        18,
+        20
+      ],
+      [
+        18,
+        21
+      ],
+      [
+        18,
+        22
+      ],
+      [
+        18,
+        23
+      ],
+      [
+        19,
+        20
+      ],
+      [
+        19,
+        21
+      ]
+    ],
+    "occupied": [
+      [
+        25,
+        27
+      ],
+      [
+        25,
+        28
+      ],
+      [
+        25,
+        29
+      ],
+      [
+        25,
+        30
+      ]
+    ]
+  },
+  "objects": [
+    {
+      "cells": 10,
+      "centroid_m": [
+        1.45,
+        1.325
+      ],
+      "bbox_m": [
+        1.35,
+        1.25,
+        1.65,
+        1.5
+      ],
+      "matches_blueprint": false
+    },
+    {
+      "cells": 1,
+      "centroid_m": [
+        1.525,
+        1.925
+      ],
+      "bbox_m": [
+        1.5,
+        1.9,
+        1.55,
+        1.95
+      ],
+      "matches_blueprint": true
+    }
+  ],
+  "confidence": 0.9,
+  "source": "simulated"
+}

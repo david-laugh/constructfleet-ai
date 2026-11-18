@@ -1388,6 +1388,27 @@ python -m localization.slam.lost_study data/outputs/slam/<replay run> --recordin
 python -m localization.slam.stability_eval all --repeats 2     # SLAM 엔진 컨테이너 필요 (127.0.0.1:7100)
 ```
 
+## 22. A* 경로 계획 · 가상 4대 Shared World Model (2026-11-18, 시뮬레이션)
+
+상세: [`docs/reports/member-04/2026-11-18-part-b-astar-shared-world.md`](../../docs/reports/member-04/2026-11-18-part-b-astar-shared-world.md)
+
+| 파일 (`src/localization/nav/`) | 내용 |
+|---|---|
+| `astar.py` | 격자 A* (4/8 방향, 모서리 통과 금지, octile 휴리스틱, turn_restricted·unknown 가중치), 경로 → 웨이포인트(m), 회전 지점 표시. `NavGrid.plan()` 이 이것을 쓴다 (Dijkstra 대체) |
+| `grid.py` (보강) | `observed` 층 (관측 장애물, 같은 로봇 크기 팽창), `PlanResult` 에 A* 정보 |
+| `observation.py` | 시뮬레이션 Ground Truth (로봇은 참조 불가), 레이캐스트 센서 (HFOV 32.4° 실측 / 거리 1.2 m 가정, 가림 처리), 노이즈·허상 주입, 로컬 관측 지도, `local-observation.v1` |
+| `world_model.py` | `SharedWorldModel` — 메시지로만 입력, 중복·오래됨·지도/격자/좌표계 불일치 거부, 셀별 출처·시각·신뢰도, 관측 불일치 → `conflict`, 장애물 해제는 재확인 2 회, 만료는 `unknown` 으로. 로봇 상태표, `mapf_snapshot()` |
+| `multisim.py` | 가상 MechDog 4대 (`mechdog-01..04` = dog1..dog4), 시드 고정 무작위 배치·검증, 공유 지도 수신 시 경로 차단 확인 → A* 재계획 |
+| `scenarios.py`, `sim_viz.py` | 시나리오 A–D, PNG 패널 + 단계별 HTML |
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.nav sim-shared-world --seed 7      # data/outputs/nav/shared_world_<시각>/index.html
+python -m pytest tests/test_nav_shared_world.py -q
+```
+
+모든 Pose 는 `source: simulated` 이고 로봇은 실제로 움직이지 않는다. 경로는 격자 계획이며 주행 가능성(방향·드리프트·로봇 간 충돌)은 검증하지 않았다.
+
 ## 디렉터리
 
 ```text
