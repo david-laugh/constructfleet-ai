@@ -113,7 +113,7 @@ class AStarNavigationController(NavigationController):
             res.waypoints = [tuple(v.pose[:2])] + res.waypoints
         if res.ok and math.dist(goal, v.goal) > 1e-6:
             res.waypoints = res.waypoints + [tuple(v.goal)]
-        st["plan"], st["version"], st["wp"] = res, v.shared_version, 1
+        st["plan"], st["version"], st["wp"], st["goal"] = res, v.shared_version, 1, v.goal
         if st["plan"] is not None and reason != "initial":
             st["replans"] += 1
         if not res.ok:
@@ -162,7 +162,9 @@ class AStarNavigationController(NavigationController):
             st["waits"] += 1
             return self._act("STOP", reason=f"wait after safety veto ({st['wait_left']} more)")
         plan = st["plan"]
-        if plan is None:
+        if plan is not None and st.get("goal") is not None and v.goal != st["goal"]:
+            plan = self._plan(rid, v, "goal changed: re-plan")
+        elif plan is None:
             plan = self._plan(rid, v, "initial")
         elif st.pop("replan_mates", False):
             plan = self._plan(rid, v, "vetoed and waited: re-plan around teammates", avoid_mates=True)
@@ -240,16 +242,20 @@ class AStarNavigationController(NavigationController):
 
 # ============================================================================================ MARL
 class MARLNavigationController(NavigationController):
-    """Decentralised QMIX execution: each robot's action from its OWN observation vector and agent id only."""
+    """Decentralised execution of a trained QMIX / COMA / MAPPO policy: each robot's action from its OWN observation
+    vector and agent id only (the mixer / critics are not loaded)."""
 
     mode = "marl"
 
-    def __init__(self, checkpoint: str | None, env_spec: dict | None = None, encoder=None, policy=None):
+    def __init__(self, checkpoint: str | None, env_spec: dict | None = None, encoder=None, policy=None,
+                 algorithm: str | None = None):
         """policy: an object with .spec / .train_state / .act(vec, slot, avail) (training-time validation uses the
-        learner's network in memory); otherwise the agent network is loaded from `checkpoint`."""
-        from .marl.qmix import DecentralizedPolicy
+        learner's network in memory); otherwise the decentralised network is loaded from `checkpoint`.
+        algorithm: if given, the checkpoint must have been trained with it."""
+        from .marl.base import DecentralizedPolicy
 
-        self.policy = policy if policy is not None else DecentralizedPolicy(checkpoint, env_spec)
+        self.policy = policy if policy is not None else DecentralizedPolicy(checkpoint, env_spec, algorithm)
+        self.algorithm = getattr(self.policy, "algorithm", algorithm)
         self.encoder = encoder
         self.checkpoint = str(checkpoint) if checkpoint else "in-memory"
         self.n_decisions = 0
@@ -270,34 +276,43 @@ class MARLNavigationController(NavigationController):
             avail = np.ones(len(self.names), bool)
             a, q = self.policy.act(vec, self.slots[rid], avail)
             self.n_decisions += 1
-            out[rid] = Decision(a, self.names[a], {"mode": self.mode, "q_max": round(float(q.max()), 3),
-                                                   "q_chosen": round(float(q[a]), 3)})
+            out[rid] = Decision(a, self.names[a], {"mode": self.mode, "algorithm": self.algorithm,
+                                                   "score_max": round(float(q.max()), 3),
+                                                   "score_chosen": round(float(q[a]), 3)})
         return out
 
     def stats(self) -> dict:
         return {"decisions": self.n_decisions}
 
     def describe(self) -> dict:
-        return {**super().describe(), "checkpoint": self.checkpoint, "train_state": self.policy.train_state}
+        ts = self.policy.train_state or {}
+        return {**super().describe(), "algorithm": self.algorithm, "checkpoint": self.checkpoint,
+                "trained": {k: ts.get(k) for k in ("total_episodes", "env_steps", "stage_index", "seed")}}
 
 
 # ============================================================================================ selector
 def make_controller(mode: str, checkpoint: str | None = None, env_spec: dict | None = None,
-                    fallback: str | None = None, astar: AStarConfig | None = None) -> NavigationController:
-    """NavigationModeSelector. mode: astar | marl. Errors are raised, not hidden."""
-    from .marl.qmix import CheckpointError
+                    fallback: str | None = None, astar: AStarConfig | None = None,
+                    algorithm: str | None = None) -> NavigationController:
+    """NavigationModeSelector. mode: astar | marl (+ algorithm: qmix | coma | mappo, checked against the checkpoint).
+    Errors are raised, not hidden."""
+    from .marl.base import ALGORITHMS, CheckpointError
 
     if mode not in NAV_MODES:
         raise ValueError(f"unknown navigation mode {mode!r}: choose one of {', '.join(NAV_MODES)}")
     if fallback not in (None, "astar"):
         raise ValueError("fallback must be None or 'astar'")
+    if algorithm is not None and algorithm not in ALGORITHMS:
+        raise ValueError(f"unknown MARL algorithm {algorithm!r}: choose one of {', '.join(ALGORITHMS)}")
+    if mode == "astar" and algorithm is not None:
+        raise ValueError("--marl-algorithm only applies to --navigation-mode marl")
     if mode == "astar":
         c = AStarNavigationController(astar)
         log.info("navigation mode: astar")
         return c
     try:
-        c = MARLNavigationController(checkpoint, env_spec)
-        log.info("navigation mode: marl (checkpoint %s)", checkpoint)
+        c = MARLNavigationController(checkpoint, env_spec, algorithm=algorithm)
+        log.info("navigation mode: marl / %s (checkpoint %s)", c.algorithm, checkpoint)
         return c
     except CheckpointError as e:
         if fallback != "astar":

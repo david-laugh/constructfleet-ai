@@ -73,6 +73,7 @@ class EnvConfig:
     obs_missed_occupied: float = 0.0
     dynamic_obstacles: tuple = (0, 0)  # obstacles appearing during the episode (truth only)
     dynamic_spawn_ticks: tuple = (20, 150)
+    dynamic_remove_prob: float = 0.0  # per episode: one truth-only obstacle (hidden / spawned) disappears mid-episode
     goal_change_prob: float = 0.0  # per episode: one robot gets a new goal mid-episode (Part D re-assignment)
     safety: bool = True  # execution safety checker on
     max_collisions: int | None = None  # terminate (fatal) after this many contact events
@@ -244,6 +245,15 @@ class _Robot:
     observe_next: bool = True
 
 
+def _fin(v):
+    return round(float(v), 3) if v is not None and math.isfinite(v) else None
+
+
+def _moved(traj, n) -> float:
+    tail = traj[-n:]
+    return sum(math.dist(tail[i][1:3], tail[i + 1][1:3]) for i in range(len(tail) - 1))
+
+
 class MultiRobotNavEnv:
     metadata = {"name": "dogistics_multi_mechdog_nav_v0"}
 
@@ -312,7 +322,8 @@ class MultiRobotNavEnv:
         self._phi = {r: self._potential(r) for r in self.agents}
         self._schedule_events()
         self.counters = {"collisions": 0, "interventions": 0, "unsolvable": False, "fatal": False,
-                         "dynamic_spawned": 0, "goal_changes": 0}
+                         "dynamic_spawned": 0, "dynamic_removed": 0, "goal_changes": 0,
+                         "msg_observation": 0, "msg_status": 0, "msg_snapshot": 0, "cells_sent": 0, "bytes_est": 0}
         self.last_decisions: dict = {}
         self._publish_all(observe_all=True)
         self._deliver()
@@ -357,6 +368,8 @@ class MultiRobotNavEnv:
         for i in range(n):
             self.events.append({"tick": int(self.rng.integers(*self.cfg.dynamic_spawn_ticks)), "kind": "spawn",
                                 "id": f"dyn-{i + 1}"})
+        if self.cfg.dynamic_remove_prob and self.rng.random() < self.cfg.dynamic_remove_prob:
+            self.events.append({"tick": int(self.rng.integers(*self.cfg.dynamic_spawn_ticks)), "kind": "remove"})
         if self.cfg.goal_change_prob and self.rng.random() < self.cfg.goal_change_prob and self.agents:
             self.events.append({"tick": int(self.rng.integers(*self.cfg.dynamic_spawn_ticks)), "kind": "goal",
                                 "rid": self.agents[int(self.rng.integers(len(self.agents)))]})
@@ -547,6 +560,15 @@ class MultiRobotNavEnv:
                 {a: trunc for a in self.possible_agents}, infos)
 
     def _apply_event(self, ev):
+        if ev["kind"] == "remove":  # an obstacle the blueprint does not know is taken away (truth only)
+            if self.truth.extra:
+                oid = sorted(self.truth.extra)[int(self.rng.integers(len(self.truth.extra)))]
+                self.truth.remove(oid)
+                self._rebuild_truth()
+                for o in self.agents:
+                    self._phi[o] = self._potential(o) if not self.robots[o].arrived else 0.0
+                self.counters["dynamic_removed"] += 1
+            return
         if ev["kind"] == "goal":
             r = self.robots[ev["rid"]]
             if r.arrived:
@@ -609,6 +631,16 @@ class MultiRobotNavEnv:
 
     # ------------------------------------------------------------------ messages
     def _post(self, kind, payload):
+        """Every message is counted (communication cost). Size estimate: JSON header ~400 B + ~10 B per cell for
+        observations (local-observation.v1), ~250 B per status (robot-pose.v1 + nav status)."""
+        if kind == "observation":
+            n = len(payload["cells"]["free"]) + len(payload["cells"]["occupied"])
+            self.counters["msg_observation"] += 1
+            self.counters["cells_sent"] += n
+            self.counters["bytes_est"] += 400 + 10 * n
+        elif kind == "status":
+            self.counters["msg_status"] += 1
+            self.counters["bytes_est"] += 250
         self.bus.append((self.tick + self.cfg.comm_delay_ticks, kind, payload))
 
     def _announce(self, rid):
@@ -651,6 +683,9 @@ class MultiRobotNavEnv:
                         o.known_shared, o.shared_version, o.shared_t = p["state"], p["version"], p["t"]
         if changed or self.tick == 0:
             snap = {"state": self.world.state.copy(), "version": self.world.shared_map_version, "t": self.t}
+            n_rx = sum(1 for o in self.robots.values() if o.active)
+            self.counters["msg_snapshot"] += n_rx  # shared-world.v1 (zlib grid ~ 1-2 kB) to every robot
+            self.counters["bytes_est"] += 1500 * n_rx
             if self.cfg.comm_delay_ticks == 0:
                 for o in self.robots.values():
                     if o.active:
@@ -681,9 +716,33 @@ class MultiRobotNavEnv:
             "shared_map_coverage": round(self.shared_coverage(), 4),
             "observation_conflicts": self.world.counters["conflicts_detected"],
             "unsolvable": self.counters["unsolvable"], "fatal": self.counters["fatal"],
-            "dynamic_spawned": self.counters["dynamic_spawned"], "goal_changes": self.counters["goal_changes"],
+            "dynamic_spawned": self.counters["dynamic_spawned"], "dynamic_removed": self.counters["dynamic_removed"],
+            "goal_changes": self.counters["goal_changes"],
             "decisions": sum(r.decisions for r in act),
+            "comm": {k: self.counters[k] for k in ("msg_observation", "msg_status", "msg_snapshot", "cells_sent",
+                                                   "bytes_est")},
+            "robots_detail": {r.rid: {"arrived": r.arrived, "remaining_geo_m": None if r.arrived else
+                                      _fin(self.geodesic(r.rid, r.pose[:2])),
+                                      "moved_last_60_ticks_m": round(_moved(r.trajectory, 60), 3),
+                                      "interventions": r.interventions, "collisions": len(r.collisions),
+                                      "travel_m": round(r.travel_m, 3)} for r in act},
+            "failure": None if all(r.arrived for r in act) else self._failure(act),
         }
+
+    def _failure(self, act) -> str:
+        """Main reason the episode did not complete (heuristic, for the failure analysis)."""
+        if self.counters["fatal"]:
+            return "collision_limit"
+        if self.counters["unsolvable"]:
+            return "unsolvable"
+        left = [r for r in act if not r.arrived]
+        if any(r.collisions for r in left):
+            return "collided"
+        if all(_moved(r.trajectory, 60) < 0.02 for r in left):
+            return "stuck_or_idle"  # no robot still on its way moved in the last 30 s
+        if all((_fin(self.geodesic(r.rid, r.pose[:2])) or 9) < 0.5 for r in left):
+            return "timeout_near_goal"
+        return "timeout_far"
 
     def timestamp(self) -> str:
         return utc_iso(T_EPOCH + self.t)

@@ -49,6 +49,7 @@ class MissionConfig:
     # measured from the nose 11.85 cm ahead of the centre) keeps the body centre >= ~0.28 m from anything straight
     # ahead, so goals closer than that cannot be reached head-on under the real stop rule.
     goal_clearance_m: float = 0.32
+    min_crossings: int = 0  # Scenario B: at least this many robot pairs whose start->goal segments intersect
     max_tries: int = 200
 
     def to_dict(self) -> dict:
@@ -186,14 +187,29 @@ def generate_mission(seed: int, cfg: MissionConfig | None = None, robot_ids=ROBO
                 break
             goals[rid] = {"x_m": round(p[0], 3), "y_m": round(p[1], 3), "kind": kind, "zone_id": z["zone_id"]}
             taken.append(p)
+        if not bad and cfg.min_crossings and _crossings(starts, goals) < cfg.min_crossings:
+            bad = "too_few_crossings"
         if bad:
-            rejects[bad] += 1
+            rejects[bad] = rejects.get(bad, 0) + 1
             continue
         bp["robot_starts"] = [{"robot_id": r, "x_m": s[0], "y_m": s[1], "heading_rad": s[2]} for r, s in starts.items()]
         return Mission(f"sim-{seed}", seed, bp, hidden, starts, goals,
                        {"status": "ok", "attempts": attempt + 1, "rejects": rejects, "size_m": size,
                         "n_obstacles": len(obstacles), "n_hidden": len(hidden)})
     raise ValueError(f"no valid mission for seed {seed} after {cfg.max_tries} tries: {rejects}")
+
+
+def _seg_cross(p1, p2, q1, q2) -> bool:
+    def o(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    return (o(p1, p2, q1) * o(p1, p2, q2) < 0) and (o(q1, q2, p1) * o(q1, q2, p2) < 0)
+
+
+def _crossings(starts: dict, goals: dict) -> int:
+    ids = sorted(goals)
+    seg = {r: (starts[r][:2], (goals[r]["x_m"], goals[r]["y_m"])) for r in ids}
+    return sum(_seg_cross(*seg[a], *seg[b]) for i, a in enumerate(ids) for b in ids[i + 1:])
 
 
 def demo_mission(n_robots: int = 4) -> Mission:
