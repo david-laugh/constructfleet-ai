@@ -1,0 +1,3 @@
+# Optional: MARL navigation training / inference (QMIX). NOT needed by the service image (requirements.txt).
+# CPU build is enough: pip install -r requirements-marl.txt --index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0

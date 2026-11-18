@@ -1,0 +1,38 @@
+{
+  "schema": "dogistics-navigation-config.v1",
+  "default_mode": "astar",
+  "modes": [
+    "astar",
+    "marl"
+  ],
+  "fallback": null,
+  "fallback_note": "null = a marl failure is an error. 'astar' = explicit, logged fallback (recorded in the run summary).",
+  "marl": {
+    "algorithm": "qmix",
+    "algorithm_note": "qmix | coma | mappo; must match the checkpoint (checked)",
+    "checkpoint": null,
+    "checkpoint_note": "path to a dogistics-marl.v1 checkpoint (qmix, coma or mappo) (python -m localization.nav train-marl); required for mode marl",
+    "execution_site": "central_pc",
+    "execution_site_note": "where per-robot policies run on hardware: central_pc | robot (robot not possible today: ESP32 MicroPython firmware)"
+  },
+  "astar": {
+    "turn_restricted_penalty": 2.0,
+    "unknown_penalty": 0.5,
+    "connectivity": 8
+  },
+  "astar_follow": {
+    "heading_tol_deg": 10.0,
+    "big_turn_deg": 22.5,
+    "long_step_m": 0.17,
+    "reach_wp_m": 0.08,
+    "wait_before_replan": 4
+  },
+  "env": {
+    "dt_s": 0.5,
+    "max_ticks": 400,
+    "goal_tolerance_m": 0.12,
+    "knowledge": "shared",
+    "comm_delay_ticks": 0
+  },
+  "dashboard_interface_note": "Part A can switch modes by publishing {\"navigation_mode\": \"astar|marl\"} to a future topic dogistics/nav/config (not implemented: no Part A code changed)."
+}

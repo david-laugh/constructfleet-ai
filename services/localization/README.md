@@ -1409,6 +1409,58 @@ python -m pytest tests/test_nav_shared_world.py -q
 
 모든 Pose 는 `source: simulated` 이고 로봇은 실제로 움직이지 않는다. 경로는 격자 계획이며 주행 가능성(방향·드리프트·로봇 간 충돌)은 검증하지 않았다.
 
+## 23. A* / MARL(QMIX) 이중 Navigation — 가상 4대 이동 시뮬레이션 (2026-11-18)
+
+상세: [`docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md`](../../docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md)
+
+| 파일 (`src/localization/nav/`) | 내용 |
+|---|---|
+| `motion.py` | Macro-Action(STOP·전진 10/20 cm·후진 10 cm·회전 15/30°)을 연속 좌표·yaw 로 실행. 속도·회전·정지 안정 시간 = 측정값, 행동 목록 = 가정값, 오차 모델은 기본 꺼짐 |
+| `collision.py` | 몸체 2원 근사 + 이동 궤적 표본. `CollisionValidator` (시뮬레이터 전용, Ground Truth) / `ExecutionSafetyChecker` (지도·공유 지도·동료 공유 Pose·초음파만, 펌웨어 초음파 정지 규칙 반영) |
+| `mission.py` | 무작위 미션맵·구역·Goal, 도달 가능성 분류, 학습/평가 Seed 분리 |
+| `marl/env.py` | Dec-POMDP (PettingZoo ParallelEnv 형태, 의존성 없음): 공동 시계 0.5 s, `AgentView` (Ground Truth 없음), 관측 537 차원, Global State 442 차원, 보상, 종료 |
+| `controllers.py` | `AStarNavigationController` (독립 A* + 규칙), `MARLNavigationController` (Agent Network 만 사용), `make_controller(mode)` |
+| `marl/qmix.py`, `marl/train.py` | QMIX (공유 파라미터 Agent Net + Mixer), Semi-MDP Replay, 4단계 Curriculum, Checkpoint·재개 |
+| `episode.py`, `evaluate.py`, `episode_viz.py` | 공통 Episode 실행·지표, A*/MARL 동일 조건 평가, 모드 비교 HTML |
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements-marl.txt --index-url https://download.pytorch.org/whl/cpu   # MARL 만
+$env:PYTHONPATH="src"
+python -m localization.nav simulate --navigation-mode astar                                   # 기본 모드는 config/navigation/navigation.v1.json
+python -m localization.nav simulate --navigation-mode astar,marl --checkpoint data/outputs/nav/qmix/run_seed0/final.pt
+python -m localization.nav train-marl --seed 0                                                # data/outputs/nav/qmix/run_seed0/
+python -m localization.nav evaluate-nav --checkpoint <ck0> --checkpoint <ck1> --episodes 30   # data/outputs/nav/evaluation/
+```
+
+`marl` 은 Checkpoint 가 없거나 맞지 않으면 오류(exit 2)다. A* 대체는 `--fallback astar` 를 줄 때만 하고 기록한다. 모든 결과는 시뮬레이션이다.
+
+### 23.1 직접 학습하기 (설정 파일)
+
+`config/navigation/qmix-train.v1.json` 이 편집용 학습 설정이다 (`train-marl --write-config <파일>` 로 새로 만들 수 있다). 11-18 실행보다 길게 잡아 두었다:
+
+| 단계 | 에피소드 | 에피소드 최대 길이 | 통과 기준 (검증 성공률) |
+|---|---|---|---|
+| stage1_single | 2,000 | 400 틱 = 200 s | 0.8 |
+| stage2_four_known | 4,000 | 600 틱 = 300 s | 0.6 |
+| stage3_partial_shared | 3,000 | 600 틱 | 0.5 |
+| stage4_dynamic_noisy | 2,000 | 600 틱 | 0.4 |
+
+- `stages[].max_episodes` 에피소드 수, `stages[].env.max_ticks` 에피소드 길이(1 틱 = 0.5 s), `stages[].pass_success` 통과 기준, `stages[].stop_on_pass` (false 면 기준을 넘어도 예산을 끝까지 씀), `stages[].env` / `stages[].mission` 지도·장애물·노이즈 조건, `qmix` 학습률·탐색(`eps_decay_steps`)·버퍼 등. 모르는 키는 시작 전에 오류로 거부한다.
+- `motion` (최상위): 모든 단계에 적용되는 이동 모델. 기본값은 실측 — 전진 9.1 cm/s, **후진 6.8 cm/s**, 좌/우 회전 11.0 / 10.1 °/s (`docs/reports/member-01/2026-11-09-p0-2-speed-and-turn.md`, = `firmware/mechdog/config/calibration.json`), 출처는 `motion._sources` 에 적혀 있다. `noise` 로 옆 밀림·회전 오차를 켤 수 있다. 단계 `env.motion` 을 따로 주면 그 단계만 바뀐다.
+- 11-18 에 학습한 Checkpoint 는 후진 9.1 cm/s(가정값) 환경에서 학습했다. 후진 속도를 바꾼 뒤 새로 학습하는 결과와 직접 비교할 때 유의한다.
+- 예상 시간 (이 PC, seed 당 1 프로세스, 4 threads, 11-18 실측 속도 기준 추정): 단계 1 약 0.5 시간, 단계 2–4 각 2.5–4 시간, 전체 약 10–12 시간. 여러 seed 는 프로세스를 따로 띄운다.
+- 중단 후 재개: `--resume <out>/latest.pt` (검증 때마다 저장). 리플레이 버퍼는 저장하지 않으므로 재개 직후 다시 채운다.
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.nav train-marl --config config/navigation/qmix-train.v1.json --seed 0      # data/outputs/nav/qmix/qmix-train.v1_seed0/
+python -m localization.nav train-marl --config config/navigation/qmix-train.v1.json --seed 1      # (다른 창에서) 두 번째 seed
+python -m localization.nav train-marl --config config/navigation/qmix-train.v1.json --seed 0 --resume data/outputs/nav/qmix/qmix-train.v1_seed0/latest.pt
+python -m localization.nav evaluate-nav --checkpoint data/outputs/nav/qmix/qmix-train.v1_seed0/final.pt --checkpoint data/outputs/nav/qmix/qmix-train.v1_seed1/final.pt
+```
+
+출력 폴더: `final.pt` / `<stage>.pt` / `latest.pt` (+ 같은 이름 `.json` 요약), `metrics.json` (에피소드별 보상·성공, 검증 기록), `curriculum.json` (사용한 단계 설정).
+
 ## 디렉터리
 
 ```text

@@ -7,6 +7,9 @@
     demo-loopback                                                      blueprint -> grid -> pose -> nav request over the
                                                                        in-process fake broker (no network)
     serve-mqtt  --host H [--port P] [--secrets] [--blueprint F]        run the MQTT node against a real broker
+    simulate [--navigation-mode astar|marl|astar,marl] [--checkpoint P] [--mission demo|random]  one mission, viewer
+    evaluate-nav [--modes astar,marl] --checkpoint P [...] [--episodes N]   A* vs MARL, unseen missions
+    train-marl [--algorithm qmix|coma|mappo] [--config F] [--budget comparison] [--seed N] [--resume CKPT]
     sim-shared-world [--seed N] [--out DIR]                            4 virtual robots: A* + local observations +
                                                                        shared world model + re-planning (scenarios
                                                                        A-D, loopback bus, SIMULATED poses), PNG/HTML
@@ -215,6 +218,138 @@ def cmd_sim_shared_world(a) -> int:
     return 0
 
 
+def cmd_train_marl(a) -> int:
+    from .marl.train import (comparison_curriculum, default_curriculum, load_training_config, train,
+                             training_config_template)
+
+    if a.write_config:
+        p = Path(a.write_config)
+        if p.exists() and not a.force:
+            raise ValueError(f"{p} exists (use --force to overwrite)")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(training_config_template(a.algorithm or "qmix"), indent=2, ensure_ascii=False) + "\n",
+                     encoding="utf-8")
+        print(f"wrote training config template {p} (edit it, then: train-marl --config {p})")
+        return 0
+    if a.config:
+        tc = load_training_config(a.config)
+        algo = a.algorithm or tc["algorithm"]
+        cur, acfg = tc["curriculum"], (tc["algo_config"] if algo == tc["algorithm"] else
+                                       {k: v for k, v in (tc["raw"].get(algo) or {}).items()
+                                        if k not in ("seed", "threads")})
+        seed = a.seed if a.seed is not None else tc["seed"]
+        threads = a.threads or tc["threads"]
+        out = Path(a.out or tc["out"] or OUT / "marl" / f"{Path(a.config).stem}_{algo}_seed{seed}")
+    else:
+        algo = a.algorithm or "qmix"
+        seed = a.seed if a.seed is not None else 0
+        threads = a.threads or 4
+        cur, acfg = (comparison_curriculum() if a.budget == "comparison" else default_curriculum()), {}
+        out = Path(a.out or OUT / "marl" / f"{a.budget}_{algo}_seed{seed}")
+    if a.scale != 1.0:
+        for st in cur:
+            st.max_episodes = max(1, int(st.max_episodes * a.scale))
+            st.eval_every = max(1, int(st.eval_every * a.scale))
+    if a.stages:
+        keep = [int(x) for x in a.stages.split(",")]
+        cur = [s for i, s in enumerate(cur, 1) if i in keep]
+    plan = " / ".join(f"{s.name}: " + (f"{s.max_env_steps} env steps" if s.max_env_steps else f"{s.max_episodes} ep")
+                      + f" x <= {s.env.get('max_ticks', 600)} ticks" for s in cur)
+    print(f"{utc_iso(time.time())} train-marl: {algo} seed {seed}, out {out}\n  {plan}", flush=True)
+    res = train(out, cur, acfg, seed=seed, resume=a.resume, algorithm=algo, threads=threads,
+                log=lambda msg: print(f"{utc_iso(time.time())} {msg}", flush=True))
+    print(json.dumps(res, indent=2, default=str))
+    return 0
+
+
+NAV_CONFIG = ROOT / "config" / "navigation" / "navigation.v1.json"
+
+
+def _nav_config(path) -> dict:
+    p = Path(path) if path else NAV_CONFIG
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+
+
+def cmd_simulate(a) -> int:
+    """One mission in one or more navigation modes (same mission / env / safety), episode viewer HTML."""
+    from .controllers import make_controller
+    from .episode import run_episode
+    from .episode_viz import frames_b64, write_compare_html
+    from .evaluate import SCENARIOS
+    from .marl.env import EnvConfig, MultiRobotNavEnv
+    from .mission import EVAL_SEEDS, MissionConfig, demo_mission, generate_mission
+
+    cfg = _nav_config(a.config)
+    marl_cfg = cfg.get("marl") or {}
+    modes = (a.navigation_mode or cfg.get("default_mode") or "astar").split(",")
+    cks = a.checkpoint or ([marl_cfg["checkpoint"]] if marl_cfg.get("checkpoint") else [None])
+    # the config's algorithm belongs to the config's checkpoint; CLI checkpoints use their own recorded algorithm
+    # unless --marl-algorithm is given (then it must match)
+    algo_src = a.marl_algorithm or (marl_cfg.get("algorithm") if not a.checkpoint and marl_cfg.get("checkpoint") else None)
+    algos = algo_src.split(",") if algo_src else []
+    if "astar" in modes and a.marl_algorithm and modes == ["astar"]:
+        raise ValueError("--marl-algorithm only applies to --navigation-mode marl")
+    if algos and len(algos) not in (1, len(cks)):
+        raise ValueError("--marl-algorithm: give one algorithm, or one per --checkpoint (comma list, same order)")
+    fallback = a.fallback if a.fallback is not None else cfg.get("fallback")
+    runs_plan = [("astar", None, None)] if "astar" in modes else []
+    if "marl" in modes:
+        for i, ck in enumerate(cks):
+            runs_plan.append(("marl", ck, (algos[i] if len(algos) == len(cks) else algos[0]) if algos else None))
+    for m in modes:
+        if m not in ("astar", "marl"):
+            raise ValueError(f"unknown navigation mode {m!r}: choose one of astar, marl")
+    env_over, mc = SCENARIOS[a.scenario]
+    if a.mission == "demo":
+        mission = demo_mission()
+    else:
+        mission = generate_mission(EVAL_SEEDS.start + a.seed, MissionConfig(**(mc or {})))
+    out = Path(a.out or OUT / f"simulate_{mission.mission_id}_{'-'.join(modes)}")
+    runs, summary = [], {"label": "PC SIMULATION ONLY: simulated poses / sensors / ground truth, no robot moved",
+                         "mission": mission.mission_id, "scenario": a.scenario, "env": env_over, "modes": {}}
+    for mode, ck, algo in runs_plan:
+        env = MultiRobotNavEnv(EnvConfig(**env_over))
+        ctl = make_controller(mode, checkpoint=ck, env_spec=env.spec() if mode == "marl" else None, fallback=fallback,
+                              algorithm=algo if mode == "marl" else None)
+        label = "A*" if ctl.mode == "astar" else f"MARL / {ctl.algorithm.upper()}"
+        if ctl.fallback_from:
+            label += " (FALLBACK to A*)"
+        print(f"{utc_iso(time.time())} navigation mode: {ctl.mode}"
+              + (f" / algorithm {ctl.algorithm}" if ctl.mode == "marl" else "")
+              + (f" (requested {mode}, FALLBACK: {ctl.fallback_from})" if ctl.fallback_from else "")
+              + (f" checkpoint {ck}" if ctl.mode == "marl" else ""), flush=True)
+        r = run_episode(env, ctl, mission, seed=mission.seed or 0, record=True, frame_every=a.frame_every)
+        key = mode if mode == "astar" else f"marl:{getattr(ctl, 'algorithm', None) or 'astar-fallback'}:{Path(ck).parent.name if ck else ''}"
+        summary["modes"][key] = {"controller": ctl.describe(), "metrics": r["metrics"],
+                                 "env_config": env.cfg.to_dict(), "decisions": r["decisions"][-40:]}
+        runs.append({"label": label, "frames": frames_b64(r, env.base, label, env.cfg.sensor),
+                     "metrics": {**r["metrics"], "controller": ctl.describe()}})
+        print(json.dumps(r["metrics"], ensure_ascii=False, default=str), flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    page = write_compare_html(runs, out / "index.html", f"Navigation simulation - {mission.mission_id}",
+                              "PC 시뮬레이션. 위치·센서·지형은 모두 시뮬레이션이며 실제 MechDog 주행 결과가 아니다.")
+    print(json.dumps({"out": str(out), "html": str(page)}))
+    return 0
+
+
+def cmd_evaluate_nav(a) -> int:
+    from .evaluate import SCENARIOS, evaluate
+
+    cks = [c for c in (a.checkpoint or [])]
+    modes = a.modes.split(",")
+    if "marl" in modes and not cks:
+        raise SystemExit("evaluate-nav: mode marl needs --checkpoint (repeat for several training seeds)")
+    scen = a.scenarios.split(",") if a.scenarios else list(SCENARIOS)
+    out = Path(a.out or OUT / "evaluation")
+    res = evaluate(modes, cks, scen, a.episodes, out, log=lambda m: print(m, flush=True))
+    from .evaluate import table
+
+    print(table(res))
+    print(json.dumps({"out": str(out)}))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m localization.nav")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -245,12 +380,55 @@ def main(argv=None) -> int:
     p.add_argument("--robot", action="append", help="robot ids to publish poses for (default: known robots)")
     p.add_argument("--rate", type=float, default=5.0)
     p.set_defaults(fn=cmd_serve_mqtt)
+    p = sp.add_parser("simulate", help="run one mission in astar and/or marl mode (simulation, viewer HTML)")
+    p.add_argument("--navigation-mode", help="astar | marl | astar,marl (default: config default_mode)")
+    p.add_argument("--marl-algorithm", help="qmix | coma | mappo (checked against the checkpoint); comma list = one "
+                                            "per --checkpoint")
+    p.add_argument("--checkpoint", action="append", help="MARL checkpoint (mode marl); repeat to compare several")
+    p.add_argument("--fallback", choices=["astar"], default=None, help="EXPLICIT fallback when marl cannot load")
+    p.add_argument("--config", help=f"navigation config (default {NAV_CONFIG.relative_to(ROOT)})")
+    p.add_argument("--mission", choices=["demo", "random"], default="demo")
+    p.add_argument("--scenario", default="C_partial", help="A_single | B_crossing | C_partial | D_dynamic | E_generalize | demo")
+    p.add_argument("--seed", type=int, default=0, help="random mission index inside the evaluation seed range")
+    p.add_argument("--frame-every", type=int, default=10)
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_simulate)
+    p = sp.add_parser("evaluate-nav", help="A* vs MARL on unseen missions, identical conditions")
+    p.add_argument("--modes", default="astar,marl")
+    p.add_argument("--checkpoint", action="append", help="QMIX checkpoint; repeat for several training seeds")
+    p.add_argument("--scenarios", help="comma list (default: all)")
+    p.add_argument("--episodes", type=int, default=30)
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_evaluate_nav)
+    p = sp.add_parser("train-marl", help="QMIX curriculum training (simulation)")
+    p.add_argument("--config", help="training config JSON (make one with --write-config)")
+    p.add_argument("--algorithm", choices=["qmix", "coma", "mappo"], help="overrides the config's algorithm")
+    p.add_argument("--budget", choices=["default", "comparison"], default="default",
+                   help="without --config: default curriculum (episodes) or the equal env-step comparison budget")
+    p.add_argument("--write-config", metavar="FILE", help="write an editable training config template and exit")
+    p.add_argument("--force", action="store_true", help="overwrite with --write-config")
+    p.add_argument("--seed", type=int, default=None, help="overrides the config seed")
+    p.add_argument("--out")
+    p.add_argument("--scale", type=float, default=1.0, help="multiply every stage's episode budget")
+    p.add_argument("--stages", help="comma list of stages to run, e.g. 1,2")
+    p.add_argument("--resume", help="checkpoint to continue from (e.g. <out>/latest.pt)")
+    p.add_argument("--threads", type=int, default=None)
+    p.set_defaults(fn=cmd_train_marl)
     p = sp.add_parser("sim-shared-world")
     p.add_argument("--seed", type=int, default=7, help="random placement seed (scenario B)")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_sim_shared_world)
     a = ap.parse_args(argv)
-    return a.fn(a)
+    try:
+        return a.fn(a)
+    except ValueError as e:  # bad mode / bad input: a clear message, no fallback
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except RuntimeError as e:
+        if type(e).__name__ != "CheckpointError":
+            raise
+        print(f"error: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

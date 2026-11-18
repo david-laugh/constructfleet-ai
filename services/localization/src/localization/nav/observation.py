@@ -116,6 +116,9 @@ def observe(truth: GroundTruth, pose: tuple[float, float, float], sensor: Sensor
     if noise:
         for s in noise.phantoms:
             phantom |= g.shape_mask(s)
+    if not (noise and (noise.p_missed_occupied or noise.p_false_occupied)):
+        return _observe_vectorized(g, truth.occupied | phantom, x0, y0, np.linspace(yaw - half, yaw + half, n_rays),
+                                   sensor.min_range_m, sensor.range_m, step)
     for a in np.linspace(yaw - half, yaw + half, n_rays):
         c, s = math.cos(a), math.sin(a)
         d = sensor.min_range_m
@@ -137,6 +140,37 @@ def observe(truth: GroundTruth, pose: tuple[float, float, float], sensor: Sensor
             if st == FREE and noise.rng.random() < noise.p_false_occupied:
                 seen[cell] = OCCUPIED
     return seen
+
+
+def _observe_vectorized(g: NavGrid, occ: np.ndarray, x0: float, y0: float, angles: np.ndarray, d0: float, d1: float,
+                        step: float) -> dict[tuple[int, int], int]:
+    """Same result as the per-ray loop (same sample distances, same cell rule), computed with numpy. Used when no
+    random noise is injected (random draws must keep the loop's order)."""
+    ds = []
+    d = d0
+    while d <= d1:  # accumulate exactly like the loop
+        ds.append(d)
+        d += step
+    ds = np.asarray(ds)
+    c, s = np.cos(angles)[:, None], np.sin(angles)[:, None]
+    x = x0 + c * ds[None, :]
+    y = y0 + s * ds[None, :]
+    inside = (x >= 0) & (x < g.bp.width_m) & (y >= 0) & (y < g.bp.height_m)
+    inside = np.cumprod(inside, axis=1).astype(bool)  # a ray stops at the map edge
+    r = g.cfg.resolution_m
+    iy = np.minimum((np.where(inside, y, 0) / r).astype(int), g.ny - 1)
+    ix = np.minimum((np.where(inside, x, 0) / r).astype(int), g.nx - 1)
+    hit = inside & occ[iy, ix]
+    first = np.where(hit.any(axis=1), hit.argmax(axis=1), ds.size)
+    k = np.arange(ds.size)[None, :]
+    free = inside & (k < first[:, None])
+    out: dict[tuple[int, int], int] = {}
+    for a, b in zip(iy[free].tolist(), ix[free].tolist()):
+        out[(a, b)] = FREE
+    rows = np.nonzero(first < ds.size)[0]
+    for a, b in zip(iy[rows, first[rows]].tolist(), ix[rows, first[rows]].tolist()):
+        out[(a, b)] = OCCUPIED
+    return out
 
 
 def clusters(grid: NavGrid, cells: list[tuple[int, int]]) -> list[dict]:

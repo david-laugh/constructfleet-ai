@@ -466,7 +466,7 @@ class SharedWorldModel:
         }
 
     def publish_world(self) -> dict | None:
-        if self.base is None:
+        if self.base is None or self.publisher is None:  # nobody listens: skip building the snapshot (simulation speed)
             return None
         m = self.world_message()
         self._publish(M.T_WORLD, m, 1, True)
