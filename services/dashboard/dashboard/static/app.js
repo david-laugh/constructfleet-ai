@@ -121,12 +121,12 @@ $("camAllOn").onclick = () => cfg.robots.forEach((r) => camOn(r.robot_id, true))
 $("camAllOff").onclick = () => cfg.robots.forEach((r) => camOn(r.robot_id, false));
 
 // ---------------------------------------------------------------- 명령
-function request(command, source, text) {
+function request(command, source, text, robots, label) {
   if (NEED_CONFIRM.has(command)) {
-    pending = { command, source, text };
-    $("confirmText").textContent = `"${LABEL[command]}" 을(를) 실행할까요?` + (text ? `  (들은 말: ${text})` : "");
+    pending = { command, source, text, robots };
+    $("confirmText").textContent = `"${label || LABEL[command]}" 을(를) 실행할까요?` + (text ? `  (들은 말: ${text})` : "");
     $("confirm").classList.remove("hidden");
-  } else send({ type: "command", command, source, text });
+  } else send({ type: "command", command, source, text, robots });
 }
 function confirmYes() {
   if (!pending) return;
@@ -187,7 +187,7 @@ function onInterpretation(m) {
   latInterpreted(m);
   if (!m.command) { $("heard").textContent = `"${m.text}" → 명령 아님${m.note ? " (" + m.note + ")" : ""}`; return; }
   $("heard").textContent = `"${m.text}" → ${m.label} (${m.via === "llm" ? "LLM" : "규칙"})`;
-  if (!m.immediate) request(m.command, "voice", m.text);   // 즉시 명령은 서버가 이미 실행
+  if (!m.immediate) request(m.command, "voice", m.text, m.robots, m.label);   // 즉시 명령은 서버가 이미 실행
 }
 
 // ---------------------------------------------------------------- 음성 지연 측정
@@ -205,7 +205,8 @@ function latSent(early) {
 function latInterpreted(m) {
   if (!lat || lat.done || m.uid !== lat.uid) return;
   lat.interp = performance.now(); lat.m = m;
-  if (m.command && m.immediate && ROBOT_ACK.has(m.command)) lat.timer = setTimeout(latFinish, 2000);
+  lat.ackExpected = ROBOT_ACK.has(m.command) || (m.command === "pause" && (m.robots || []).length > 0);   // 로봇별 일시정지도 로봇이 답함
+  if (m.command && m.immediate && lat.ackExpected) lat.timer = setTimeout(latFinish, 2000);
   else if (!(m.command && !m.immediate)) latFinish();          // 확인이 필요한 명령은 '실행'을 기다림
 }
 function latConfirmed(command) {
@@ -230,7 +231,7 @@ function latFinish() {
   };
   const total = L[ref] !== undefined && end !== undefined ? Math.round(end - L[ref] - human) : null;
   const m = L.m || {};
-  const ackTxt = ROBOT_ACK.has(m.command) ? (L.ack ? ` · 로봇 응답 ${seg.robot_ack} (${L.ackRobot})` : " · 로봇 응답 없음 (2 s)") : "";
+  const ackTxt = L.ackExpected ? (L.ack ? ` · 로봇 응답 ${seg.robot_ack} (${L.ackRobot})` : " · 로봇 응답 없음 (2 s)") : "";
   $("latency").innerHTML = `<b>${total ?? "—"} ms</b> ${L.early ? "말 시작→" : "말 끝→"}${m.command ? "실행" : "해석"}` +
     ` <span class="muted">· 확정 ${seg.finalize ?? "—"} · 해석 ${seg.interpret ?? "—"} (${m.via === "llm" ? "LLM" : m.via === "rule" ? "규칙" : "없음"})${ackTxt}` +
     ` · 마이크 열림 ${seg.mic_open ?? "—"} · 첫 글자 ${seg.first_text ?? "—"}</span>`;

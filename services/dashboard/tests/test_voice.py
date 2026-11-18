@@ -1,6 +1,6 @@
 import asyncio
 
-from dashboard.voice import interpret, match_rules
+from dashboard.voice import find_robots, interpret, match_rules
 
 
 def test_rules():
@@ -25,3 +25,26 @@ def test_unknown_without_llm():
 def test_immediate():
     assert asyncio.run(interpret("정지", None)).immediate
     assert not asyncio.run(interpret("작업 시작", None)).immediate
+
+
+IDS = ["mechdog-01", "mechdog-02", "mechdog-03", "mechdog-04"]
+NAMES = {r: f"{int(r[-2:])}호기" for r in IDS}
+
+
+def test_find_robots():
+    cases = {
+        "2호기 멈춰": ["mechdog-02"], "이호기 멈춰": ["mechdog-02"], "삼 호기 정지": ["mechdog-03"],
+        "1호기랑 4호기 멈춰": ["mechdog-01", "mechdog-04"], "3번 로봇 멈춰": ["mechdog-03"], "로봇 2 재개": ["mechdog-02"],
+        "멈춰": [], "모두 멈춰": [], "이번에는 멈춰": [], "7호기 멈춰": [], "일시정지": [],
+    }
+    for text, want in cases.items():
+        assert find_robots(text, IDS) == want, text
+
+
+def test_per_robot_interpret():
+    it = asyncio.run(interpret("2호기 멈춰", None, NAMES))
+    assert it.command == "stop" and it.robots == ["mechdog-02"] and it.to_dict()["label"] == "2호기 정지"
+    it = asyncio.run(interpret("4호기 일시정지", None, NAMES))
+    assert it.command == "pause" and it.robots == ["mechdog-04"]
+    it = asyncio.run(interpret("2호기 작업 시작", None, NAMES))   # 시작은 공정 전체
+    assert it.command == "start" and it.robots == []

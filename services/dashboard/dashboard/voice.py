@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 COMMANDS = ("start", "approve", "pause", "resume", "stop", "status")
 
@@ -48,14 +48,19 @@ class Interpretation:
     command: str | None      # COMMANDS 중 하나 또는 None(모름)
     via: str                 # "rule" | "llm" | "none"
     note: str = ""
+    robots: list[str] = field(default_factory=list)   # 말한 로봇만 (비면 전체)
+    names: dict[str, str] = field(default_factory=dict)
 
     @property
     def immediate(self) -> bool:
         return self.command in IMMEDIATE
 
     def to_dict(self) -> dict:
+        label = LABELS.get(self.command or "", "")
+        if label and self.robots:
+            label = "·".join(self.names.get(r, r) for r in self.robots) + " " + label
         return {"text": self.text, "command": self.command, "via": self.via, "note": self.note,
-                "label": LABELS.get(self.command or "", ""), "immediate": self.immediate}
+                "label": label, "immediate": self.immediate, "robots": self.robots}
 
 
 def match_rules(text: str) -> str | None:
@@ -66,6 +71,27 @@ def match_rules(text: str) -> str | None:
         if any(w in t for w in words):
             return cmd
     return None
+
+
+# ------------------------------------------------------------------ 로봇 지정 ("2호기 멈춰")
+# 로봇별로 할 수 있는 명령. 시작·승인은 공정 전체 지시라 로봇을 말해도 전체로 본다.
+PER_ROBOT = {"stop", "pause", "resume", "status"}
+_NUM = {"일": 1, "이": 2, "삼": 3, "사": 4, "오": 5, "육": 6, "칠": 7, "팔": 8, "구": 9,
+        "하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "넷": 4, "네": 4}
+# "2호기", "이호기", "2번", "2번로봇", "로봇2", "mechdog-02". 한글 숫자 + '번' 은 "이번에" 와 헷갈려 쓰지 않는다.
+_TARGET = re.compile(r"(\d{1,2}|하나|한|둘|두|셋|세|넷|네|[일이삼사오육칠팔구])호기|(\d{1,2})번|로봇(\d{1,2})|mechdog-?(\d{1,2})")
+
+
+def find_robots(text: str, robot_ids: list[str]) -> list[str]:
+    """문장에서 말한 로봇 id 들 (말한 순서, 중복 없음). 모르는 번호는 버린다."""
+    out: list[str] = []
+    for m in _TARGET.finditer(_norm(text)):
+        tok = next(g for g in m.groups() if g)
+        n = int(tok) if tok.isdigit() else _NUM.get(tok)
+        rid = next((r for r in robot_ids if r.endswith(f"{n:02d}") or r.endswith(f"-{n}")), None) if n else None
+        if rid and rid not in out:
+            out.append(rid)
+    return out
 
 
 # ------------------------------------------------------------------ LLM
@@ -155,12 +181,16 @@ class LlmInterpreter:
         return cmd, reason
 
 
-async def interpret(text: str, llm: LlmInterpreter | None) -> Interpretation:
+async def interpret(text: str, llm: LlmInterpreter | None, robots: dict[str, str] | None = None) -> Interpretation:
+    """robots: {robot_id: 이름}. 주면 "2호기 멈춰" 처럼 말한 로봇만 대상으로 잡는다."""
     text = (text or "").strip()
-    cmd = match_rules(text)
-    if cmd:
-        return Interpretation(text, cmd, "rule")
-    if llm is None or not llm.available:
-        return Interpretation(text, None, "none", "규칙에 없는 말 (LLM 꺼짐)")
-    cmd, note = await llm.classify(text)
-    return Interpretation(text, cmd, "llm" if cmd else "none", note)
+    cmd, via, note = match_rules(text), "rule", ""
+    if not cmd:
+        if llm is None or not llm.available:
+            return Interpretation(text, None, "none", "규칙에 없는 말 (LLM 꺼짐)")
+        cmd, note = await llm.classify(text)
+        via = "llm" if cmd else "none"
+    it = Interpretation(text, cmd, via, note, names=dict(robots or {}))
+    if cmd in PER_ROBOT and robots:
+        it.robots = find_robots(text, list(robots))
+    return it
