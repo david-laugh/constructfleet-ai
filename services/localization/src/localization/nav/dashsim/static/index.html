@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Navigation Test (SIMULATION)</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <span class="simbadge">SIMULATION</span>
+  <h1>Navigation Test <small>Part B · A*</small></h1>
+  <span class="simnote">가상 MechDog · 실제 로봇·MQTT·팀 대시보드와 연결 안 됨 · 결과는 실기 검증이 아님</span>
+  <span class="spacer"></span>
+  <span class="badge" id="srvBadge">서버 ?</span>
+  <span class="badge">Navigation Mode: <b>&nbsp;A* (고정)</b></span>
+</header>
+
+<main>
+  <!-- ======================= left: setup -->
+  <div class="col">
+    <section class="card">
+      <h2>시나리오</h2>
+      <select id="scenarioSel"></select>
+      <div class="hint" id="scenarioDesc"></div>
+      <div class="btns" style="margin-top:8px"><button id="loadScenario">불러오기</button></div>
+    </section>
+
+    <section class="card">
+      <h2>Mission Map · Robot <span class="r seg" id="robotSeg"><button data-n="1">1대</button><button data-n="2">2대</button></span></h2>
+      <div class="form">
+        <label>지도</label><select id="mapSel"></select>
+        <label>Seed</label><input id="seed" type="number" value="0">
+      </div>
+      <div id="robotSetups"></div>
+      <h2 style="margin-top:12px">옵션</h2>
+      <div class="form">
+        <label>이동 오차</label><label><input type="checkbox" id="motionNoise"> 실측 MotionNoise</label>
+        <label>위치 오차 σ</label><div class="duo"><input id="locStd" type="number" step="0.01" value="0" title="m"><input id="locYaw" type="number" step="0.5" value="0" title="deg"></div>
+        <label>Pose 지연</label><input id="poseDelay" type="number" min="0" value="0" title="tick (0.5 s)">
+        <label>통신 지연</label><input id="commDelay" type="number" min="0" value="0" title="tick (0.5 s)">
+        <label>모서리 회복</label><label><input type="checkbox" id="cornerRec" checked> Part B 제안 규칙</label>
+        <label>최대 시간</label><input id="maxTime" type="number" value="300" title="s">
+      </div>
+      <div class="btns" style="margin-top:10px"><button class="primary" id="applySetup">설정 적용 (새 세션)</button></div>
+      <div class="hint">지도 클릭으로 위치 지정: 아래 지정 버튼을 누른 뒤 지도를 클릭. 방향(yaw)은 숫자로 입력.</div>
+    </section>
+
+    <section class="card">
+      <h2>지도 클릭 도구</h2>
+      <div class="btns" id="clickTools"></div>
+      <div class="hint" id="toolHint">도구를 고르세요.</div>
+      <h2 style="margin-top:12px">실행 중 이벤트</h2>
+      <div class="form">
+        <label>대상 로봇</label><select id="evRobot"></select>
+      </div>
+      <div class="btns" style="margin-top:8px">
+        <button id="evLost5">위치 상실 5 s</button><button id="evLostInf">위치 상실 (계속)</button>
+        <button id="evDynAhead">경로 앞 동적 장애물</button><button id="evMapAhead">경로 앞 청사진 장애물 (새 버전)</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ======================= centre: map + control -->
+  <div class="col">
+    <section class="card">
+      <h2>Navigation Control <span class="r muted" id="clock"></span></h2>
+      <div class="btns">
+        <button class="primary" id="btnPlan">Generate A* Path</button>
+        <button class="primary" id="btnStart">Start Simulation</button>
+        <button id="btnPause">Pause</button>
+        <button id="btnStep">Step</button>
+        <button id="btnStep10">Step ×10</button>
+        <button id="btnReset">Reset</button>
+        <button class="danger" id="btnStop">Stop</button>
+        <label class="small muted" style="margin-left:auto;white-space:nowrap">속도 <select id="speed"><option>1</option><option>2</option><option>4</option><option selected>8</option><option>16</option><option>32</option></select>×</label>
+      </div>
+      <div class="err" id="err"></div>
+    </section>
+    <section class="card">
+      <h2>Mission Map <span class="mapinfo" id="mapInfo"></span></h2>
+      <div class="mapwrap"><svg id="mapSvg" aria-label="mission map (simulation)"></svg></div>
+      <div class="layers">
+        <label><input type="checkbox" data-layer="shared" checked> Shared World Model</label>
+        <label><input type="checkbox" data-layer="truth" checked> 숨은·동적 장애물 (SIM truth)</label>
+        <label><input type="checkbox" data-layer="plan" checked> Planned Path</label>
+        <label><input type="checkbox" data-layer="plan0"> 최초 경로</label>
+        <label><input type="checkbox" data-layer="traj" checked> Actual Trajectory</label>
+        <label><input type="checkbox" data-layer="est" checked> 추정 Pose</label>
+      </div>
+      <div class="legend">
+        <span><i style="background:#e66767"></i>청사진 장애물</span>
+        <span><i style="background:rgba(235,60,60,.85)"></i>공유 지도 occupied</span>
+        <span><i style="background:rgba(55,62,70,.5)"></i>미관측(unknown)</span>
+        <span><i style="background:none;border:2px dashed #ff9f43"></i>숨은 장애물 (로봇은 모름)</span>
+        <span><i style="background:none;border:2px dashed #ff5ec4"></i>동적 장애물</span>
+        <span>○ 목표 허용 반경 · ◇ 현재 waypoint · 점선 몸체 = 추정 Pose</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- ======================= right: status + result -->
+  <div class="col">
+    <section class="card"><h2>Robot Status</h2><div id="robots"></div></section>
+    <section class="card result"><h2>Test Result</h2><div id="result" class="muted">실행이 끝나면 표시됩니다.</div></section>
+  </div>
+
+  <section class="card log"><h2>이벤트 기록 <span class="r muted small">safety veto · replan · arrival · end</span></h2><div id="log"></div></section>
+</main>
+
+<script src="/static/map-core.js"></script>
+<script src="/static/sim.js"></script>
+</body>
+</html>

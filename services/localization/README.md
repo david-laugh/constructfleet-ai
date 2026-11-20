@@ -1472,6 +1472,46 @@ python -m localization.nav evaluate-nav --checkpoint data/outputs/nav/qmix/qmix-
 
 학습 중 확인: `Get-Content data/outputs/nav/marl/mappo-train.v2_mappo_seed0/train.log -Wait -Tail 20 -Encoding utf8`
 
+## 24. A* Navigation 가상 주행 검증 Dashboard (2026-11-20, 시뮬레이션)
+
+> **SIMULATION 전용.** 가상 MechDog 1–2대만 쓴다. 실제 로봇, MQTT, 팀 대시보드(`services/dashboard`, Part A)와 연결하지 않는다.
+> 여기서 `arrived` 는 가상 로봇이 도착했다는 뜻이다. 실제 MechDog 도착 검증이 아니다.
+
+상세: [`docs/reports/member-04/2026-11-20-part-b-astar-dashboard-sim.md`](../../docs/reports/member-04/2026-11-20-part-b-astar-dashboard-sim.md)
+11/28 실물 2대 준비 · Part D 연동: [`2026-11-20-part-b-1128-real-test-prep.md`](../../docs/reports/member-04/2026-11-20-part-b-1128-real-test-prep.md)
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.nav sim-astar-dashboard --robots 1      # http://127.0.0.1:8096/ (1대 시나리오로 시작)
+python -m localization.nav sim-astar-dashboard --robots 2      # 2대 시나리오로 시작
+python -m localization.nav sim-astar-eval --missions 30        # 시나리오 17개 + 무작위 미션 1대·2대 각 30개
+python -m pytest tests/test_nav_dashsim.py -q
+```
+
+Git Bash 에서는 `export PYTHONPATH=src` 로 설정하고, Python 은 `.venv/Scripts/python.exe` 를 쓴다.
+
+| 파일 (`src/localization/nav/dashsim/`) | 내용 |
+|---|---|
+| `session.py` | 한 세션을 실행한다. 기존 `MultiRobotNavEnv` 와 `AStarNavigationController` 를 그대로 쓰고, 서브클래스로 기능을 더했다(아래). 로봇별 도착 판정, 종료 조건, 결과 기록을 담당한다 |
+| `scenarios.py` | 1대 S1–S7, 2대 A–D 시나리오와 기대 결과(`expect`). 재현 가능한 무작위 미션 |
+| `evaluate.py` | 일괄 평가. 결과를 `summary.json`, `robots.csv`, `index.html`, 실행별 `runs/` 로 저장 |
+| `server.py`, `static/` | FastAPI 화면. `127.0.0.1:8096` 에서만 열리고 MQTT 는 없다. `static/map-core.js` 는 팀 대시보드 원본의 **읽기 전용 복사본**이다 |
+| `adapter.py` | 팀 대시보드 지도 문서를 Part B blueprint 로 바꾼다(읽기 전용). 대시보드가 저장한 지도 `services/dashboard/data/maps` 가 있으면 지도 목록에 나온다 |
+
+서브클래스로 더한 기능:
+
+- `ScriptedNavEnv` (env 서브클래스): 운영자 이벤트를 받는다. 장애물 등장·제거, Localization Lost, 목표 변경, 지도 버전 변경이다. 위치 오차와 Pose 지연을 줄 수 있고, 숨은 장애물을 어느 로봇이 먼저 관측했는지 기록한다.
+- `GuardedAStarController` (A* 컨트롤러 서브클래스):
+  - Pose 나이가 1 s 를 넘으면 정지한다(POSE_STALE).
+  - 모서리 회복 규칙(`corner_recovery`): 장애물 모서리에서 생기는 거부·재계획 무한 루프를 끊는다. 끄면 기존 동작과 같다.
+
+화면 사용법:
+
+- 지도와 로봇 수(1대/2대)를 고른다. 시작·목표 위치는 "지도 클릭 도구"를 누른 뒤 지도를 클릭해 정한다.
+- `Generate A* Path` → `Start Simulation` / `Step` / `Pause` / `Stop` / `Reset` 으로 실행한다.
+- 실행 중에는 "실행 중 이벤트"로 위치 상실, 동적 장애물, 새 지도 버전을 넣을 수 있다.
+- 끝나면 결과가 `data/outputs/nav/astar_dashboard_sim/<시각>_<세션>/` 에 저장된다. 파일은 `result.json`, `events.jsonl`, `trajectories.json` 이다.
+
 ## 디렉터리
 
 ```text

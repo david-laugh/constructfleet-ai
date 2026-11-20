@@ -384,6 +384,30 @@ def cmd_evaluate_nav(a) -> int:
     return 0
 
 
+def cmd_sim_astar_dashboard(a) -> int:
+    """Part B A* navigation test dashboard (SIMULATION): web page on 127.0.0.1:8096, no MQTT, no robot."""
+    from .dashsim.server import serve
+
+    serve(host=a.host, port=a.port, robots=a.robots, out_dir=a.out, scenario=a.scenario)
+    return 0
+
+
+def cmd_sim_astar_eval(a) -> int:
+    """Reproducible A* dashboard-simulation evaluation: preset scenarios + random missions (1 / 2 robots)."""
+    from .dashsim.evaluate import evaluate
+
+    out = Path(a.out or OUT / "astar_dashboard_sim" / f"eval_{time.strftime('%Y%m%d-%H%M%S')}")
+    rep = evaluate(out, n_random=a.missions, robots=[int(x) for x in a.robots.split(",")],
+                   modes=a.modes.split(","), log=lambda m: print(m, flush=True))
+    for g, d in rep["groups"].items():
+        s = d["summary"]
+        print(f"{g:22s} robots {s['robots']:3d} arrived {s['arrived']:3d} success {s['robot_success_rate']} "
+              + (f"expectations {s['expectations_met']}/{s['scenarios']} " if "expectations_met" in s else "")
+              + f"collisions {s['collisions']} deadlocks {s['deadlocks']} outcomes {s['outcomes']}")
+    print(json.dumps({"out": str(out), "html": str(out / "index.html")}))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m localization.nav")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -458,6 +482,19 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=7, help="random placement seed (scenario B)")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_sim_shared_world)
+    p = sp.add_parser("sim-astar-dashboard", help="Part B A* navigation test dashboard (SIMULATION, web page)")
+    p.add_argument("--robots", type=int, choices=[1, 2], default=1, help="start with a 1- or 2-robot scenario")
+    p.add_argument("--scenario", help="preset scenario id to load first (default S1_open / A_independent)")
+    p.add_argument("--host", default="127.0.0.1", help="bind address (default: this PC only)")
+    p.add_argument("--port", type=int, default=8096, help="Part B port (team dashboard 8095, localization 8090)")
+    p.add_argument("--out", help="result folder (default data/outputs/nav/astar_dashboard_sim)")
+    p.set_defaults(fn=cmd_sim_astar_dashboard)
+    p = sp.add_parser("sim-astar-eval", help="A* dashboard simulation: scenarios + random missions (SIMULATION)")
+    p.add_argument("--missions", type=int, default=30, help="random missions per robot count")
+    p.add_argument("--robots", default="1,2")
+    p.add_argument("--modes", default="recovery,base", help="recovery = Part B controller, base = unmodified follower")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_sim_astar_eval)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)
