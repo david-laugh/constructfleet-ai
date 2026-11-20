@@ -219,7 +219,7 @@ def cmd_sim_shared_world(a) -> int:
 
 
 def cmd_train_marl(a) -> int:
-    from .marl.train import (comparison_curriculum, default_curriculum, load_training_config, train,
+    from .marl.train import (LogConfig, comparison_curriculum, default_curriculum, load_training_config, train,
                              training_config_template)
 
     if a.write_config:
@@ -240,12 +240,20 @@ def cmd_train_marl(a) -> int:
         seed = a.seed if a.seed is not None else tc["seed"]
         threads = a.threads or tc["threads"]
         out = Path(a.out or tc["out"] or OUT / "marl" / f"{Path(a.config).stem}_{algo}_seed{seed}")
+        log_cfg = tc["log"]
     else:
         algo = a.algorithm or "qmix"
         seed = a.seed if a.seed is not None else 0
         threads = a.threads or 4
         cur, acfg = (comparison_curriculum() if a.budget == "comparison" else default_curriculum()), {}
         out = Path(a.out or OUT / "marl" / f"{a.budget}_{algo}_seed{seed}")
+        log_cfg = LogConfig()
+    if a.log_file is not None:
+        log_cfg.file = a.log_file or None
+    if a.progress_every is not None:
+        log_cfg.progress_every = max(0, a.progress_every)
+    if a.episodes_jsonl is not None:
+        log_cfg.episodes_jsonl = a.episodes_jsonl or None
     if a.scale != 1.0:
         for st in cur:
             st.max_episodes = max(1, int(st.max_episodes * a.scale))
@@ -255,10 +263,36 @@ def cmd_train_marl(a) -> int:
         cur = [s for i, s in enumerate(cur, 1) if i in keep]
     plan = " / ".join(f"{s.name}: " + (f"{s.max_env_steps} env steps" if s.max_env_steps else f"{s.max_episodes} ep")
                       + f" x <= {s.env.get('max_ticks', 600)} ticks" for s in cur)
-    print(f"{utc_iso(time.time())} train-marl: {algo} seed {seed}, out {out}\n  {plan}", flush=True)
-    res = train(out, cur, acfg, seed=seed, resume=a.resume, algorithm=algo, threads=threads,
-                log=lambda msg: print(f"{utc_iso(time.time())} {msg}", flush=True))
-    print(json.dumps(res, indent=2, default=str))
+    out.mkdir(parents=True, exist_ok=True)
+    log_fh = None
+    if log_cfg.file:
+        lp = Path(log_cfg.file)
+        log_fh = (lp if lp.is_absolute() else out / lp).open("a", encoding="utf-8")
+
+    def log(msg):
+        line = f"{utc_iso(time.time())} {msg}"
+        print(line, flush=True)
+        if log_fh is not None:
+            log_fh.write(line + "\n")
+            log_fh.flush()
+
+    log(f"train-marl: {algo} seed {seed}, out {out}" + (f", config {a.config}" if a.config else "")
+        + (f", resume {a.resume}" if a.resume else "") + f"\n  {plan}")
+    log(f"logging: file {log_cfg.file}, progress every {log_cfg.progress_every} ep, "
+        f"episodes {log_cfg.episodes_jsonl}")
+    try:
+        res = train(out, cur, acfg, seed=seed, resume=a.resume, algorithm=algo, threads=threads, log=log,
+                    progress_every=log_cfg.progress_every, episodes_jsonl=log_cfg.episodes_jsonl)
+        log("finished:\n" + json.dumps(res, indent=2, default=str))
+    except BaseException as e:  # KeyboardInterrupt too: the log shows where / why the run stopped
+        import traceback
+
+        log(f"STOPPED: {type(e).__name__}: {e}\n" + traceback.format_exc()
+            + f"  (continue with --resume {out / 'latest.pt'} if it exists)")
+        raise
+    finally:
+        if log_fh is not None:
+            log_fh.close()
     return 0
 
 
@@ -413,6 +447,12 @@ def main(argv=None) -> int:
     p.add_argument("--stages", help="comma list of stages to run, e.g. 1,2")
     p.add_argument("--resume", help="checkpoint to continue from (e.g. <out>/latest.pt)")
     p.add_argument("--threads", type=int, default=None)
+    p.add_argument("--log-file", default=None,
+                   help="log file in the output folder (overrides config log.file, default train.log; '' = off)")
+    p.add_argument("--progress-every", type=int, default=None,
+                   help="training summary line every N episodes (overrides log.progress_every; 0 = off)")
+    p.add_argument("--episodes-jsonl", default=None,
+                   help="per-episode JSONL in the output folder (overrides log.episodes_jsonl; '' = off)")
     p.set_defaults(fn=cmd_train_marl)
     p = sp.add_parser("sim-shared-world")
     p.add_argument("--seed", type=int, default=7, help="random placement seed (scenario B)")

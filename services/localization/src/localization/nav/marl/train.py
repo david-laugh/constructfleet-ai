@@ -48,6 +48,22 @@ class StageConfig:
     max_env_steps: int | None = None  # environment ticks budget for this stage (None = episodes only)
 
 
+@dataclass
+class LogConfig:
+    """`log` block of a training config. Paths are relative to the run's output folder; null / "" = off.
+    Files are appended to, so a resumed run continues the same log."""
+    file: str | None = "train.log"  # everything printed to the console (timestamped), plus errors with traceback
+    progress_every: int = 20  # every N training episodes: one summary line of the last N episodes (0 = off)
+    episodes_jsonl: str | None = "episodes.jsonl"  # one JSON line per training episode / validation, written live
+
+    def __post_init__(self):
+        if int(self.progress_every) < 0:
+            raise ValueError("log.progress_every must be >= 0")
+        self.progress_every = int(self.progress_every)
+        self.file = self.file or None
+        self.episodes_jsonl = self.episodes_jsonl or None
+
+
 STAGE4_ENV = {"knowledge": "shared", "max_ticks": 400, "dynamic_obstacles": (0, 2), "dynamic_remove_prob": 0.5,
               "comm_delay_ticks": 1, "loc_dropout_prob": 0.005, "obs_false_occupied": 0.002,
               "obs_missed_occupied": 0.02, "goal_change_prob": 0.3}
@@ -137,19 +153,24 @@ def training_config_template(algorithm: str = "qmix", episodes=(2000, 4000, 3000
         "qmix": {**asdict(QMixConfig()), "eps_decay_steps": 300_000, "buffer_size": 50_000},
         "coma": asdict(COMAConfig()),
         "mappo": asdict(MAPPOConfig()),
+        "log": {**asdict(LogConfig()),
+                "_help": "paths relative to the output folder (null = off), appended on resume. file = console "
+                         "log, progress_every = summary line every N episodes (0 = off), episodes_jsonl = one JSON "
+                         "line per episode / validation (live; metrics.json is only written at checkpoints)"},
         "motion": motion_block(),
         "stages": [asdict(s) for s in cur],
     }
 
 
 def load_training_config(path: str | Path) -> dict:
-    """-> {"algorithm", "algo_config": dict, "curriculum": [StageConfig], "seed", "threads", "out", "raw"}."""
+    """-> {"algorithm", "algo_config": dict, "curriculum": [StageConfig], "seed", "threads", "out", "log": LogConfig,
+    "raw"}."""
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     fmt = raw.get("format")
     if fmt not in (CONFIG_FORMAT, LEGACY_CONFIG_FORMAT):
         raise ValueError(f"{path}: format must be {CONFIG_FORMAT!r}")
     _check_keys("config", raw, {"format", "note", "algorithm", "seed", "threads", "out", "qmix", "coma", "mappo",
-                                "motion", "stages"})
+                                "motion", "stages", "log"})
     algo = raw.get("algorithm", "qmix")
     if algo not in ALGORITHMS:
         raise ValueError(f"algorithm {algo!r}: choose one of {', '.join(ALGORITHMS)}")
@@ -159,6 +180,9 @@ def load_training_config(path: str | Path) -> dict:
         _check_keys(a, b, config_class(a).__dataclass_fields__)
         config_class(a)(**_tuples(b))  # validate every block, not only the selected one
         blocks[a] = _tuples(b)
+    log_raw = {k: v for k, v in (raw.get("log") or {}).items() if not k.startswith("_")}
+    _check_keys("log", log_raw, LogConfig.__dataclass_fields__)
+    log_cfg = LogConfig(**log_raw)
     motion = {k: v for k, v in (raw.get("motion") or {}).items() if not k.startswith("_")}
     if motion:
         from ..motion import MotionConfig
@@ -187,7 +211,7 @@ def load_training_config(path: str | Path) -> dict:
     if len(set(names)) != len(names):
         raise ValueError("stage names must be unique (they name the checkpoints)")
     return {"algorithm": algo, "algo_config": blocks[algo], "curriculum": stages, "seed": int(raw.get("seed", 0)),
-            "threads": int(raw.get("threads", 4)), "out": raw.get("out"), "raw": raw}
+            "threads": int(raw.get("threads", 4)), "out": raw.get("out"), "log": log_cfg, "raw": raw}
 
 
 # ============================================================================================ episodes
@@ -293,8 +317,11 @@ def compute_env() -> dict:
 
 def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, algo_cfg=None, seed: int = 0,
           resume: str | Path | None = None, log=print, stop_after_stage: int | None = None,
-          algorithm: str = "qmix", threads: int = 4) -> dict:
-    """algo_cfg: a config dataclass (QMixConfig / COMAConfig / MAPPOConfig) or a dict of its fields."""
+          algorithm: str = "qmix", threads: int = 4, progress_every: int = 0,
+          episodes_jsonl: str | Path | None = None) -> dict:
+    """algo_cfg: a config dataclass (QMixConfig / COMAConfig / MAPPOConfig) or a dict of its fields.
+    progress_every: log a summary of the last N training episodes every N episodes (0 = off).
+    episodes_jsonl: append one JSON line per training episode / validation to this file (relative to out_dir)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     cur = curriculum or default_curriculum()
@@ -318,6 +345,18 @@ def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, algo
         learner = make_learner(algorithm, probe.spec(), d, seed=seed, threads=threads)
         st = TrainState(seed=seed, algorithm=algorithm)
     rng = np.random.default_rng(seed + st.total_episodes)
+    jl = None
+    if episodes_jsonl:
+        jp = Path(episodes_jsonl)
+        jl = (jp if jp.is_absolute() else out / jp).open("a", encoding="utf-8")
+
+    def jsonl(rec):
+        if jl is not None:
+            rec = {k: (None if isinstance(v, float) and not np.isfinite(v) else v) for k, v in rec.items()}
+            jl.write(json.dumps(rec, default=str) + "\n")  # NaN (e.g. MAPPO has no epsilon) -> null: valid JSON
+            jl.flush()
+
+    t_progress = time.time()
     t_start = time.time() - st.wall_s
     (out / "curriculum.json").write_text(json.dumps({"algorithm": algorithm, "stages": [asdict(s) for s in cur],
                                                      "algo_config": asdict(learner.cfg), "compute": compute_env(),
@@ -363,6 +402,19 @@ def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, algo
                                "ticks": m["ticks"], "env_steps": st.env_steps,
                                "eps": round(getattr(learner, "epsilon", float("nan")), 3),
                                "loss": m.get("upd_loss"), "vetoed": m["interventions_on_proposals"]})
+            jsonl({"type": "episode", "algorithm": algorithm, "stage_name": stage.name,
+                   "stage_episode": st.stage_episode, "t": round(time.time() - t_start, 1), **st.history[-1]})
+            if progress_every and st.stage_episode % progress_every == 0:
+                r = st.history[-progress_every:]
+                losses = [h["loss"] for h in r if isinstance(h["loss"], (int, float))]
+                now = time.time()
+                log(f"[{algorithm} {stage.name} ep {st.stage_episode}/{stage.max_episodes} env {st.env_steps}] "
+                    f"train last {len(r)}: ret {np.mean([h['ret'] for h in r]):.1f} "
+                    f"succ {np.mean([bool(h['succ']) for h in r]):.2f} goals {np.mean([h['goals'] for h in r]):.2f} "
+                    f"coll/ep {np.mean([h['coll'] for h in r]):.2f} ticks {np.mean([h['ticks'] for h in r]):.0f} "
+                    f"loss {f'{np.mean(losses):.4g}' if losses else '-'} updates {learner.updates} "
+                    f"| {len(r) / max(now - t_progress, 1e-9):.2f} ep/s t {now - t_start:.0f}s")
+                t_progress = now
             if st.stage_episode >= next_eval or not budget_left(stage):
                 next_eval = st.stage_episode + stage.eval_every
                 v = validate(learner, stage, stage.eval_episodes)
@@ -370,6 +422,7 @@ def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, algo
                        "env_steps": st.env_steps, "steps": learner.steps, "updates": learner.updates,
                        "wall_s": round(time.time() - t_start, 1), **v}
                 st.evals.append(rec)
+                jsonl({"type": "validation", "algorithm": algorithm, **rec})
                 recent = st.history[-stage.eval_every:]
                 log(f"[{algorithm} {stage.name} ep {st.stage_episode} env {st.env_steps}] val success "
                     f"{v['success_rate']} goals {v['goal_rate']} coll/ep "
@@ -384,6 +437,7 @@ def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, algo
                                  "passed": passed, "pass_success": stage.pass_success,
                                  "final_validation": st.evals[-1] if st.evals else None})
         save(f"{stage.name}")
+        jsonl({"type": "stage_end", "algorithm": algorithm, **st.stage_results[-1]})
         log(f"== {algorithm} {stage.name} {'PASSED' if passed else 'NOT passed'} (budget used: {st.stage_episode} "
             f"episodes, {st.stage_env_steps} env steps)")
         st.stage_index += 1
@@ -392,10 +446,12 @@ def train(out_dir: str | Path, curriculum: list[StageConfig] | None = None, algo
         if stop_after_stage is not None and st.stage_index > stop_after_stage:
             break
     final = save("final")
+    if jl is not None:
+        jl.close()
     return {"algorithm": algorithm, "checkpoint": str(final), "stage_results": st.stage_results,
             "episodes": st.total_episodes, "env_steps": st.env_steps, "steps": learner.steps,
             "updates": learner.updates, "wall_s": round(time.time() - t_start, 1)}
 
 
-__all__ = ["train", "StageConfig", "default_curriculum", "comparison_curriculum", "collect_episode", "validate",
+__all__ = ["train", "StageConfig", "LogConfig", "default_curriculum", "comparison_curriculum", "collect_episode", "validate",
            "load_training_config", "training_config_template", "make_env", "TrainState", "ALGORITHMS"]

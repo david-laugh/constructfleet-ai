@@ -1411,7 +1411,8 @@ python -m pytest tests/test_nav_shared_world.py -q
 
 ## 23. A* / MARL(QMIX) 이중 Navigation — 가상 4대 이동 시뮬레이션 (2026-11-18)
 
-상세: [`docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md`](../../docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md)
+상세: [`docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md`](../../docs/reports/member-04/2026-11-18-part-b-astar-marl-navigation.md)  
+비교 결과 (A* / QMIX / COMA / MAPPO): [`docs/reports/member-04/2026-11-18-part-b-marl-comparison-results.md`](../../docs/reports/member-04/2026-11-18-part-b-marl-comparison-results.md)
 
 | 파일 (`src/localization/nav/`) | 내용 |
 |---|---|
@@ -1460,6 +1461,16 @@ python -m localization.nav evaluate-nav --checkpoint data/outputs/nav/qmix/qmix-
 ```
 
 출력 폴더: `final.pt` / `<stage>.pt` / `latest.pt` (+ 같은 이름 `.json` 요약), `metrics.json` (에피소드별 보상·성공, 검증 기록), `curriculum.json` (사용한 단계 설정).
+
+로그 (설정 파일 `log` 블록, 없으면 아래 기본값, 이어서 학습하면 같은 파일 뒤에 이어 씀):
+
+| 키 | 기본값 | 내용 | CLI 덮어쓰기 |
+|---|---|---|---|
+| `file` | `train.log` | 콘솔 출력 전체(시각 포함) + 중단 시 오류·Traceback | `--log-file <이름>` (`""` = 끔) |
+| `progress_every` | 20 | N 에피소드마다 최근 N개 학습 요약 한 줄 (보상·성공률·충돌·손실·ep/s) | `--progress-every N` (0 = 끔) |
+| `episodes_jsonl` | `episodes.jsonl` | 에피소드·검증·단계 종료마다 JSON 한 줄, 바로 기록 (`metrics.json` 은 Checkpoint 때만 갱신) | `--episodes-jsonl <이름>` (`""` = 끔) |
+
+학습 중 확인: `Get-Content data/outputs/nav/marl/mappo-train.v2_mappo_seed0/train.log -Wait -Tail 20 -Encoding utf8`
 
 ## 디렉터리
 
