@@ -9,9 +9,11 @@
 지도 문서: {"name", "width_m", "height_m", "background": "bg-....png" | null, "items": [...]}
 좌표는 m, 원점은 지도 왼쪽 아래, x 오른쪽·y 위쪽 (RobotPose 와 같은 방향). 방향(heading_deg)은 +x 기준 반시계.
 item 공통: {"id", "kind", "name", "shape", ...}
-    kind  : work(작업구역) material(자재) obstacle(장애물) target(목표 시공 구역) wall(벽·경계선) bucket(버켓) robot_start(로봇 출발)
+    kind  : work(작업구역) material(자재) obstacle(장애물) target(목표 시공 구역) wall(벽·경계선) bucket(블레이드: I 자 날, heading = 미는 방향) robot_start(로봇 출발)
+            hopper(호퍼 적재소: 양옆 상자 + 병, heading = 로봇이 지나가는 방향, width_m = 상자 안쪽 간격)
+            storage(Stockpile Area: ㄷ 자, 실어 온 재료를 붓는 곳, heading = 터진 쪽(입구), width_m = 입구 폭, 깊이 0.75W)
     shape : rect {x,y,w,h} | polygon {points:[[x,y],...]} | circle {cx,cy,r} | polyline {points, thickness}
-            | pose {x,y,heading_deg} (+ bucket 은 width_m(폭, 방향과 수직), robot_start 는 robot_id)
+            | pose {x,y,heading_deg} (+ bucket·hopper·storage 는 width_m(폭, 방향과 수직), robot_start 는 robot_id)
 """
 from __future__ import annotations
 
@@ -25,7 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 KINDS = {"work": "작업구역", "material": "자재", "obstacle": "장애물", "target": "목표 시공 구역",
-         "wall": "벽·경계선", "bucket": "버켓", "robot_start": "로봇 출발"}
+         "wall": "벽·경계선", "bucket": "블레이드", "robot_start": "로봇 출발", "hopper": "호퍼", "storage": "Stockpile Area"}
+POSE_KINDS = ("bucket", "robot_start", "hopper", "storage")
+POSE_WIDTH = {"bucket": 0.3, "hopper": 0.24, "storage": 0.4}   # width_m 기본값
 AREA_KINDS = ("work", "material", "obstacle", "target")
 SHAPES = {"rect", "polygon", "circle", "polyline", "pose"}
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -66,11 +70,13 @@ def clean_item(i: dict) -> dict:
             out["thickness"] = _f(i.get("thickness", 0.02))
     else:  # pose
         out.update(x=_f(i["x"]), y=_f(i["y"]), heading_deg=_f(i.get("heading_deg", 0)))
-        if kind == "bucket":
-            out["width_m"] = _f(i.get("width_m", 0.3))
+        if kind in POSE_WIDTH:
+            out["width_m"] = _f(i.get("width_m", POSE_WIDTH[kind]))
+            if out["width_m"] <= 0:
+                raise ValueError("폭이 0")
         if kind == "robot_start":
             out["robot_id"] = str(i.get("robot_id") or "")[:20]
-    if (kind in ("wall",) and shape != "polyline") or (kind in ("bucket", "robot_start") and shape != "pose") \
+    if (kind in ("wall",) and shape != "polyline") or (kind in POSE_KINDS and shape != "pose") \
             or (kind in AREA_KINDS and shape not in ("rect", "polygon", "circle")):
         raise ValueError(f"{KINDS[kind]} 에 쓸 수 없는 모양: {shape}")
     return out
@@ -89,19 +95,26 @@ def polygon_of(i: dict, n: int = 24) -> list[list[float]] | None:
     return None
 
 
-def bucket_corners(i: dict) -> list[list[float]]:
-    """버켓 바닥 네 모서리. 입구는 heading 방향, 폭은 그와 수직, 깊이는 폭의 0.6."""
+def pose_corners(i: dict) -> list[list[float]]:
+    """방향이 있는 항목의 바닥 네 모서리 (브라우저 MapCore.poseCorners 와 같은 식). 폭은 heading 과 수직.
+    bucket(블레이드): 날 두께 0.06 m · storage: 깊이 0.75W · hopper: 상자 길이 0.2 m, 바깥 폭 W + 상자 두께 0.1 m × 2."""
     a = math.radians(i["heading_deg"])
     ux, uy, vx, vy = math.cos(a), math.sin(a), -math.sin(a), math.cos(a)
-    d, w = i["width_m"] * 0.3, i["width_m"] / 2
+    W = i["width_m"]
+    if i["kind"] == "hopper":
+        d, w = 0.1, W / 2 + 0.1
+    elif i["kind"] == "bucket":
+        d, w = 0.03, W / 2
+    else:
+        d, w = W * 0.375, W / 2
     return [[i["x"] + su * d * ux + sv * w * vx, i["y"] + su * d * uy + sv * w * vy] for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
 
 
 def points_of(i: dict) -> list[list[float]]:
     """범위 검사에 쓰는 대표 점들."""
     if i["shape"] == "pose":
-        if i["kind"] == "bucket":   # 폭 W(방향과 수직) × 깊이 0.6W(방향) 네 모서리
-            return bucket_corners(i)
+        if i["kind"] in POSE_WIDTH:   # 블레이드·호퍼·Stockpile Area 는 바닥 네 모서리
+            return pose_corners(i)
         return [[i["x"], i["y"]]]
     if i["shape"] == "polyline":
         return i["points"]
@@ -158,6 +171,11 @@ def validate(doc: dict) -> dict:
             for o, poly in obstacles:
                 if point_in(pts[0], poly):
                     errors.append(f"{name(i)} 이(가) 장애물 {o['name']} 안에 있음")
+    for i in items:
+        if i["kind"] in ("hopper", "storage"):
+            for o, poly in obstacles:
+                if overlap(pose_corners(i), poly):
+                    errors.append(f"{name(i)} 이(가) 장애물 {o['name']} 와 겹침")
     starts = [i for i in items if i["kind"] == "robot_start"]
     ids = [s.get("robot_id") for s in starts]
     if len(set(ids)) != len(ids):
@@ -167,7 +185,7 @@ def validate(doc: dict) -> dict:
     if not any(i["kind"] == "work" for i in items):
         warnings.append("작업구역이 없음")
     if not any(i["kind"] == "bucket" for i in items):
-        warnings.append("버켓 보관 위치가 없음 (P1 에서 씀)")
+        warnings.append("블레이드 위치가 없음 (P1 에서 씀)")
     if len(starts) < 4:
         warnings.append(f"로봇 출발 위치 {len(starts)}/4 대")
     return {"ok": not errors, "errors": errors, "warnings": warnings}
@@ -185,7 +203,8 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
     out = {"schema_version": "site-blueprint.v1", "blueprint_id": f"{map_id}@v{v}", "map_id": map_id, "version": v,
            "name": doc["name"], "timestamp": now_iso(), "frame": "origin bottom-left, x right, y up, metres, heading ccw from +x",
            "width_m": doc["width_m"], "height_m": doc["height_m"],
-           "zones": [], "materials": [], "obstacles": [], "walls": [], "bucket": None, "robot_starts": []}
+           "zones": [], "materials": [], "obstacles": [], "walls": [], "bucket": None, "robot_starts": [],
+           "hoppers": [], "storages": []}
     for i in doc["items"]:
         k = i["kind"]
         if k in ("work", "target"):
@@ -198,7 +217,11 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
             out["walls"].append({"wall_id": i["id"], "name": i["name"], "points": i["points"], "thickness_m": i["thickness"]})
         elif k == "bucket":
             out["bucket"] = {"x_m": i["x"], "y_m": i["y"], "heading_deg": i["heading_deg"], "width_m": i["width_m"],
-                             "footprint": [[round(x, 3), round(y, 3)] for x, y in bucket_corners(i)]}
+                             "footprint": [[round(x, 3), round(y, 3)] for x, y in pose_corners(i)]}
+        elif k in ("hopper", "storage"):
+            out[k + "s"].append({f"{k}_id": i["id"], "name": i["name"], "x_m": i["x"], "y_m": i["y"],
+                                 "heading_deg": i["heading_deg"], "width_m": i["width_m"],
+                                 "footprint": [[round(x, 3), round(y, 3)] for x, y in pose_corners(i)]})
         elif k == "robot_start":
             out["robot_starts"].append({"robot_id": i["robot_id"], "x_m": i["x"], "y_m": i["y"],
                                         "heading_rad": round(math.radians(i["heading_deg"]), 4)})
