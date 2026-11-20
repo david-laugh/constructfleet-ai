@@ -42,17 +42,45 @@ perception/
 ├── Dockerfile         # 잠정 base: python:3.12-slim, CMD = sleep infinity
 ├── README.md
 ├── model-pipeline.md  # 사전학습 모델 → MechDog 적용 → Edge Impulse 업로드 절차
+├── dataset-guide.md   # 3클래스(ball·doll·container) 데이터 수집 → 라벨 → 학습 절차
 ├── requirements.txt   # ball_bench.py 의존성
 └── src/
     ├── ball_bench.py      # P0-1 공 검출 성능 측정, MQTT 검출 결과 전송
     ├── cam_session.py     # 카메라 AP 자동 접속 → ball_bench → 원래 Wi-Fi 복귀
-    └── measure_series.py  # 거리·가림·보행·공 없음 조건을 안내하며 연속 측정
+    ├── measure_series.py  # 거리·가림·보행·공 없음 조건을 안내하며 연속 측정
+    ├── dataset_tool.py    # 학습 데이터: 웹캠 사전 확인, 장면별 수집, 자동 라벨, 통계
+    └── fomo_live.py       # Edge Impulse 에서 학습한 FOMO 모델(.tflite/.onnx)을 PC 에서 로봇 영상에 적용
 ```
 
 ## MQTT 출력
 
 `--mqtt-host` 를 주면 `dogistics/v1/robots/{robot_id}/detections` (ObjectDetection, 공마다) 와
 `dogistics/v1/metrics/pipeline-timing` (PipelineTiming, 프레임마다) 을 보낸다. 자세한 내용: [`model-pipeline.md`](model-pipeline.md) ⑦
+
+## 3클래스 학습 데이터 `src/dataset_tool.py`
+
+공(잔재) · 인형(작업자·장애물) · 반찬통(자재)을 로봇 카메라 사진으로 학습한다. 절차: [`dataset-guide.md`](dataset-guide.md)
+
+```bash
+python services/perception/src/dataset_tool.py check --source 0 --all  # PC 웹캠으로 사전 확인
+python services/perception/src/dataset_tool.py collect --manual        # 로봇 카메라 장면별 수집 (SPACE 1번 = 1장)
+python services/perception/src/dataset_tool.py prelabel                # 자동 라벨 → Edge Impulse / YOLO 폴더
+```
+
+## 학습한 모델을 로봇 영상에 적용 `src/fomo_live.py`
+
+Edge Impulse Dashboard → Download block output → **Object detection model – TensorFlow Lite (float32)** 를 받아
+중앙 PC 에서 돌린다 (Windows 는 `.eim` 미지원). 필요 패키지: `pip install ai-edge-litert`
+
+```bash
+# 찍어 둔 사진으로 먼저 확인 (인터넷 유지)
+python services/perception/src/fomo_live.py --model model.tflite --source data/vision/dataset/raw/mix-near
+# 로봇 카메라에 적용 (카메라 AP 접속 → 끝나면 원래 Wi-Fi 복귀)
+python services/perception/src/fomo_live.py --model model.tflite --source robot
+```
+
+`--resize` 는 Edge Impulse Create impulse 의 Resize mode 와 같게 (기본 `fit-long`), `--labels` 는 라벨 알파벳순 (기본 `ball,container,doll`).
+모델 파일은 저장소에 올리지 않는다.
 
 ## P0-1 측정 도구 `src/ball_bench.py`
 
