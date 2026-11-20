@@ -54,3 +54,24 @@ def test_rejects_bad_items(tmp_path):
         st.save(mid, doc([GOOD[0], GOOD[0]]))                  # id 중복
     with pytest.raises(KeyError):
         st.get("../etc")
+
+
+def test_hopper_and_storage(tmp_path):
+    hop = {"id": "hopper-1", "kind": "hopper", "name": "호퍼", "shape": "pose", "x": 0.45, "y": 1.65, "heading_deg": 0, "width_m": 0.24}
+    sto = {"id": "storage-1", "kind": "storage", "name": "보관함", "shape": "pose", "x": 2.2, "y": 0.25, "heading_deg": 90, "width_m": 0.4}
+    st = MapStore(tmp_path)
+    mid = st.create("호퍼")["map_id"]
+    r = st.save(mid, doc(GOOD + [hop, sto]))
+    assert r["check"]["ok"]
+    msg = to_message(mid, r["v"], r["doc"])
+    h, s = msg["hoppers"][0], msg["storages"][0]
+    assert h["hopper_id"] == "hopper-1" and h["width_m"] == 0.24
+    xs = sorted({p[0] for p in h["footprint"]}); ys = sorted({p[1] for p in h["footprint"]})
+    assert xs == [0.35, 0.55] and ys == [1.43, 1.87]            # 상자 길이 0.2, 바깥 폭 0.24 + 0.1 × 2
+    ys = sorted({p[1] for p in s["footprint"]}); xs = sorted({p[0] for p in s["footprint"]})
+    assert ys == [0.1, 0.4] and xs == [2.0, 2.4]               # 깊이 0.75 × 0.4 = 0.3 (입구 방향), 폭 0.4
+    # 장애물과 겹치거나 지도 밖이면 오류, 자세가 아니면 거부
+    c = validate(doc(GOOD + [{**hop, "x": 1.5, "y": 1.5}, {**sto, "y": 0.05}]))
+    assert "장애물" in " ".join(c["errors"]) and "지도 밖" in " ".join(c["errors"])
+    with pytest.raises(ValueError):
+        st.save(mid, doc([{**sto, "shape": "rect", "x": 0, "y": 0, "w": 1, "h": 1}]))
