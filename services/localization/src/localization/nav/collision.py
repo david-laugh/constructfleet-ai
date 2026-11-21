@@ -23,7 +23,7 @@ Two checkers with DIFFERENT information (do not mix them up):
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -42,9 +42,27 @@ SONAR_HALF_ANGLE_DEG = 12.5  # ASSUMED (explore/config.py)
 
 @dataclass(frozen=True)
 class Footprint:
+    """Body model used by the collision checks.
+
+    shape "discs" (DEFAULT, unchanged since 11-18; keeps A* / MARL comparison runs reproducible): two discs of radius
+          width/2 on the body axis. KNOWN GAP (2026-11-21 review): at the body centre the discs are only +-0.030 m wide
+          (true body +-0.063 m) and the box corners are outside them.
+    shape "rect"  the true 237 x 126 mm box (nav/body_geometry.BodyModel), opt-in (footprint safety profile).
+          `exact` (body_geometry.ExactObstacles) = the blueprint shapes the robot KNOWS; with it, blueprint obstacles
+          are checked exactly and only map cells NOT in `static_cells` (shared-map observations, dynamic obstacles)
+          are checked as 5 cm squares."""
+
     length_m: float = RobotSpec.length_m
     width_m: float = RobotSpec.width_m
     margin_m: float = 0.0
+    shape: str = "discs"
+    exact: object = field(default=None, compare=False, repr=False)
+    static_cells: object = field(default=None, compare=False, repr=False)
+
+    def body(self):
+        from .body_geometry import BodyModel
+
+        return BodyModel(self.length_m, self.width_m, self.margin_m)
 
     @property
     def radius(self) -> float:
@@ -98,7 +116,35 @@ class ObstacleField:
         return np.minimum(np.minimum(pts[:, 0], self.w - pts[:, 0]), np.minimum(pts[:, 1], self.h - pts[:, 1]))
 
 
+def _rect_hits(field: ObstacleField | None, fp: Footprint, pose, check_edge: bool) -> str | None:
+    body = fp.body()
+    if check_edge and field is not None:
+        c = body.corners([pose])[0]
+        if (c[:, 0] < 0).any() or (c[:, 0] > field.w).any() or (c[:, 1] < 0).any() or (c[:, 1] > field.h).any():
+            return "boundary"
+    if fp.exact is not None and fp.exact.body_clearance(body, [pose])[0][0] <= 0.0:
+        return "obstacle"
+    if field is not None and field.any:
+        occ = field.occupied if fp.exact is None or fp.static_cells is None else (field.occupied & ~fp.static_cells)
+        if occ.any():
+            r = field.r
+            u = np.linspace(-body.half_length, body.half_length, int(math.ceil(2 * body.half_length / 0.01)) + 1)
+            v = np.linspace(-body.half_width, body.half_width, int(math.ceil(2 * body.half_width / 0.01)) + 1)
+            U, V = np.meshgrid(u, v)
+            x, y, yaw = pose
+            cs, sn = math.cos(yaw), math.sin(yaw)
+            px, py = x + cs * U - sn * V, y + sn * U + cs * V
+            ok = (px >= 0) & (px < field.w) & (py >= 0) & (py < field.h)
+            ix = np.clip((px[ok] / r).astype(int), 0, field.nx - 1)
+            iy = np.clip((py[ok] / r).astype(int), 0, field.ny - 1)
+            if occ[iy, ix].any():
+                return "obstacle"
+    return None
+
+
 def pose_hits(field: ObstacleField | None, fp: Footprint, pose, check_edge: bool = True) -> str | None:
+    if fp.shape == "rect":
+        return _rect_hits(field, fp, pose, check_edge)
     c = fp.centres(pose)
     if check_edge and (field is not None) and (field.edge(c) < fp.radius).any():
         return "boundary"
@@ -108,6 +154,10 @@ def pose_hits(field: ObstacleField | None, fp: Footprint, pose, check_edge: bool
 
 
 def robots_touch(fp: Footprint, a, b, extra_m: float = 0.0) -> bool:
+    if fp.shape == "rect":
+        from .body_geometry import bodies_clearance
+
+        return bool(bodies_clearance(fp.body(), np.asarray([a], float), np.asarray([b], float))[0] < extra_m + 1e-12)
     ca, cb = fp.centres(a), fp.centres(b)
     d = np.linalg.norm(ca[:, None, :] - cb[None, :, :], axis=2)
     return bool((d < 2 * fp.radius + extra_m).any())
@@ -224,7 +274,7 @@ class ExecutionSafetyChecker:
             if sonar_m < SONAR_MAX_M and sonar_m - SONAR_OFFSET_M < SONAR_STOP_M + ex.spec.distance_m:
                 return SafetyResult(False, f"ultrasonic {sonar_m * 100:.0f} cm: forward {ex.spec.distance_m * 100:.0f} "
                                            "cm would end inside the firmware stop distance")
-        fp = Footprint(self.fp.length_m, self.fp.width_m, self.fp.margin_m + self.cfg.margin_m)
+        fp = replace(self.fp, margin_m=self.fp.margin_m + self.cfg.margin_m)
         sweep = ex.sweep()
         for p in sweep[1:]:
             k = pose_hits(known, fp, p)

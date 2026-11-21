@@ -22,7 +22,7 @@ import copy
 import json
 import math
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -30,10 +30,14 @@ import numpy as np
 from localization.explore.config import RobotSpec
 
 from ..blueprint import parse_blueprint
+from ..body_geometry import ExactObstacles, exact_sonar
+from ..collision import Footprint
 from ..controllers import AStarNavigationController
+from ..footprint_nav import ExactCollisionValidator, FootprintConfig, plan_footprint_safe
 from ..frames import wrap
 from ..grid import NavGrid, parse_blueprint_shape
 from ..marl.env import EnvConfig, MultiRobotNavEnv
+from ..world_model import planning_view
 from ..mission import Mission, clearance_map
 from ..motion import MotionConfig, MotionNoise
 from ..multisim import ROBOT_IDS
@@ -59,7 +63,16 @@ class ScriptedNavEnv(MultiRobotNavEnv):
     """MultiRobotNavEnv + operator events (applied between ticks) + localization error / delay + observation log."""
 
     def __init__(self, cfg: EnvConfig | None = None, n_slots: int = 4, loc_noise_std_m: float = 0.0,
-                 loc_noise_yaw_deg: float = 0.0, pose_delay_ticks: int = 0, seed: int = 0):
+                 loc_noise_yaw_deg: float = 0.0, pose_delay_ticks: int = 0, seed: int = 0,
+                 body_model: str = "discs", truth_model: str = "grid"):
+        """body_model   discs (default: the env's two-disc Footprint) | rect (237 x 126 mm box; blueprint shapes
+                        exact, shared-map cells as squares) for the EXECUTION SAFETY CHECKER.
+        truth_model  grid (default: two discs vs occupied 5 cm cells) | exact (box vs exact shapes) for the
+                        simulator's own contact judgement."""
+        if body_model not in ("discs", "rect") or truth_model not in ("grid", "exact"):
+            raise ValueError("body_model discs|rect, truth_model grid|exact")
+        self.body_model, self.truth_model = body_model, truth_model
+        self.contact_events: list[dict] = []
         super().__init__(cfg, n_slots)
         self.loc_noise_std_m = loc_noise_std_m
         self.loc_noise_yaw_deg = loc_noise_yaw_deg
@@ -71,6 +84,7 @@ class ScriptedNavEnv(MultiRobotNavEnv):
 
     def reset(self, seed=None, options=None):
         self.seen_by, self._masks = {}, {}
+        self.contact_events = []
         self.extra_kind = {k: "hidden" for k in (options or {}).get("mission").hidden}
         return super().reset(seed, options)
 
@@ -101,6 +115,29 @@ class ScriptedNavEnv(MultiRobotNavEnv):
                 n = self._loc_rng.normal(0.0, 1.0, 3)
                 r.est = (x + n[0] * self.loc_noise_std_m, y + n[1] * self.loc_noise_std_m,
                          wrap(yaw + math.radians(n[2] * self.loc_noise_yaw_deg)))
+
+    def _rebuild_truth(self):
+        super()._rebuild_truth()
+        if self.truth_model == "exact":
+            self.validator = ExactCollisionValidator(self.truth.base.bp, self.truth.extra, self.W, self.H)
+            self.validator.events = self.contact_events  # one log across truth rebuilds
+        if self.body_model == "rect":
+            self.fp = Footprint(shape="rect", exact=ExactObstacles.from_blueprint(self.base.bp),
+                                static_cells=self.base.static | self.base.keepout)
+
+    def _sonar(self, rid):
+        """Exact truth: the same 3-ray cone as simulate_sonar, but against the exact shapes (not 5 cm cells, which
+        narrow a 0.24 m hopper passage enough to fake an echo 22 cm ahead)."""
+        if self.truth_model != "exact":
+            return super()._sonar(rid)
+        r = self.robots[rid]
+        if not r.active:
+            return None
+        v = self.validator
+        others = [o.pose for o in self.robots.values() if o.active and o.rid != rid]
+        world = ExactObstacles(v.static_exact.polygons + v.dynamic_exact.polygons,
+                               v.static_exact.circles + v.dynamic_exact.circles, self.W, self.H)
+        return exact_sonar(world, r.pose, others)
 
     # ---------------------------------------------------------------- events (called between ticks)
     def _after_truth_change(self):
@@ -223,6 +260,72 @@ class GuardedAStarController(AStarNavigationController):
             self.corner_recoveries[rid] += 1
         return super()._decide_one(rid, v)
 
+class FootprintAStarController(GuardedAStarController):
+    """Footprint safety profile (opt-in): the guarded A* follower, but every (re-)plan comes from
+    footprint_nav.plan_footprint_safe - exact-distance grid + the follower's own macro-actions swept with the
+    237 x 126 mm body; spots where the body would touch / come closer than required are blocked and the plan redone.
+    No plan passes -> NO_PATH (the robot STOPs; the session ends it as blocked). Nothing is forced through.
+    (self.fcfg is the base class's follow config; the footprint settings are self.fp_cfg.)"""
+
+    def __init__(self, fp_cfg: FootprintConfig | None = None, **kw):
+        # corner recovery (an invented obstacle 0.14 m ahead after a sweep veto) works around the OLD planner /
+        # checker mismatch; with one body model it would only close passages (e.g. the hopper entrance). Off here.
+        kw["corner_recovery"] = False
+        super().__init__(**kw)
+        self.fp_cfg = fp_cfg or FootprintConfig()
+        self._known_exact: dict = {}
+
+    def note_sonar(self, rid, view):
+        """Ultrasonic STOP: mark an obstacle at the echo only when the KNOWN map does not explain it (an echo from a
+        blueprint wall / box is not new information; marking it again inflates it and closes corridors)."""
+        st = self.r[rid]
+        if st.get("sonar_veto") and view.sonar_m is not None and view.pose is not None:
+            key = view.base.bp.content_hash()
+            if key not in self._known_exact:
+                self._known_exact = {key: ExactObstacles.from_blueprint(view.base.bp)}
+            known = self._known_exact[key]
+            if abs((exact_sonar(known, view.pose) or 0.0) - view.sonar_m) <= 0.03:
+                st.pop("sonar_veto", None)
+                self.explained_echoes[rid] = self.explained_echoes.get(rid, 0) + 1
+                return
+        super().note_sonar(rid, view)
+
+    def reset(self, env) -> None:
+        super().reset(env)
+        self.motion = env.cfg.motion
+        self.safe_checks: dict[str, list] = {rid: [] for rid in env.possible_agents}
+        self.explained_echoes: dict[str, int] = {}
+
+    def _plan(self, rid, v, reason, avoid_mates=False):
+        from ..footprint_nav import FootprintGrid
+
+        st = self.r[rid]
+        g, unk = planning_view(v.base, v.known.copy())
+        extra = list(st["extra"])
+        if avoid_mates:
+            extra += [(tm["pose"][0], tm["pose"][1], self.fcfg.teammate_radius_m) for tm in v.teammates.values()
+                      if tm.get("pose") is not None]
+        if extra:
+            m = g.observed.copy()
+            for x, y, rr in extra:
+                m |= g.shape_mask(parse_blueprint_shape({"type": "circle", "cx_m": x, "cy_m": y, "radius_m": rr}))
+            g.set_observed_obstacles(m)
+        fg = FootprintGrid.from_grid(g, self.fp_cfg)
+        ps, pg = self._nearest_trav(fg, v.pose[:2]), self._nearest_trav(fg, v.goal)
+        sp = plan_footprint_safe(fg, v.pose, v.goal, self.fp_cfg, self.acfg, self.fcfg, self.motion,
+                                 plan_start=ps, plan_goal=pg)
+        res = sp.plan
+        self.safe_checks[rid].append({"reason": reason, "ok": sp.ok, "repairs": len(sp.repairs),
+                                      "error_code": res.error_code,
+                                      "check": None if sp.check is None else sp.check.to_dict()})
+        st["plan"], st["version"], st["wp"], st["goal"] = res, v.shared_version, 1, v.goal
+        if reason != "initial":
+            st["replans"] += 1
+        if not res.ok:
+            st["plan_fail"] += 1
+        st["reason"] = reason
+        return res
+
 
 # ============================================================================================ session
 @dataclass
@@ -267,6 +370,10 @@ class SessionConfig:
     no_path_abort_s: float = 10.0
     collision_abort: int = 3  # contact events (simulator truth) -> robot ends as failed (COLLISION)
     heading_tol_deg: float = 15.0
+    # 2026-11-21 footprint safety review. Defaults = the behaviour before it (reproducible comparisons):
+    safety_profile: str = "baseline"  # baseline | footprint (FootprintAStarController + 237 x 126 mm box in the checker)
+    truth_model: str = "grid"  # grid (two discs vs 5 cm cells) | exact (box vs exact shapes; for evaluations)
+    motion_noise_overrides: dict = field(default_factory=dict)  # e.g. {"lateral_drift_per_m": 0.05} (sensitivity runs)
     request: dict = field(default_factory=dict)  # robot_id -> {"map_id", "map_version"} carried by the nav request
     description: str = ""
     expect: dict = field(default_factory=dict)  # scenario expectation (documentation / evaluation)
@@ -346,13 +453,21 @@ class SimSession:
                           {r.robot_id: tuple(r.start) for r in active},
                           {r.robot_id: {"x_m": r.goal[0], "y_m": r.goal[1], "kind": "operator", "zone_id": None}
                            for r in active}, {"status": "ok", "source": "dashboard simulation"})
-        motion = MotionConfig(noise=measured_motion_noise()) if c.motion_noise else MotionConfig()
+        if c.motion_noise_overrides and not c.motion_noise:
+            raise ValueError("motion_noise_overrides need motion_noise=True")
+        motion = (MotionConfig(noise=replace(measured_motion_noise(), **c.motion_noise_overrides)) if c.motion_noise
+                  else MotionConfig())
         tol = min([r.tol_m for r in active] or [0.12])
         env_cfg = EnvConfig(max_ticks=int(math.ceil(c.max_time_s / 0.5)) + 1, goal_tolerance_m=tol,
                             comm_delay_ticks=c.comm_delay_ticks, motion=motion)
+        if c.safety_profile not in ("baseline", "footprint"):
+            raise ValueError("safety_profile must be baseline | footprint")
         self.env = ScriptedNavEnv(env_cfg, loc_noise_std_m=c.loc_noise_std_m, loc_noise_yaw_deg=c.loc_noise_yaw_deg,
-                                  pose_delay_ticks=c.pose_delay_ticks, seed=c.seed)
-        self.ctl = GuardedAStarController(max_pose_age_s=c.max_pose_age_s, corner_recovery=c.corner_recovery)
+                                  pose_delay_ticks=c.pose_delay_ticks, seed=c.seed,
+                                  body_model="rect" if c.safety_profile == "footprint" else "discs",
+                                  truth_model=c.truth_model)
+        ctl_cls = FootprintAStarController if c.safety_profile == "footprint" else GuardedAStarController
+        self.ctl = ctl_cls(max_pose_age_s=c.max_pose_age_s, corner_recovery=c.corner_recovery)
         self.active = [r.robot_id for r in active]
         self.final: dict[str, dict] = {rid: {"status": "rejected", "reason": f"{v['code']}: {v['reason']}",
                                              "t": 0.0} for rid, v in self.rejected.items()}
@@ -721,6 +836,7 @@ class SimSession:
                 "pose_stale_stops": self.ctl.stale_stops.get(rid, 0),
                 "corner_recoveries": self.ctl.corner_recoveries.get(rid, 0),
                 "safety_intervention_count": r.interventions, "collision_count": len(r.collisions),
+                **self._contact_split(rid),
                 "collision_kinds": sorted({k.split(":")[0] for _, k in r.collisions}),
                 "waypoints_total": len(lp.waypoints) - 1 if lp is not None and lp.ok else None,
                 "waypoints_reached": (len(lp.waypoints) - 1 if r.arrived and lp is not None and lp.ok
@@ -729,6 +845,14 @@ class SimSession:
                 "nonstop_actions_while_lost": rt["nonstop_while_lost"],
                 "final_status": status, "failure_reason": None if status == "arrived" else (f or {}).get("reason"),
                 "goal_check": self.checks.get(rid, {}).get("goal")}
+
+    def _contact_split(self, rid: str) -> dict:
+        """Exact truth only: contacts while moving / turning / standing (None with the grid truth model)."""
+        if self.cfg.truth_model != "exact":
+            return {"body_contact_count": None, "rotation_contact_count": None}
+        ev = [e for e in self.env.contact_events if e["robot_id"] == rid]
+        return {"body_contact_count": sum(1 for e in ev if e["action_kind"] == "move"),
+                "rotation_contact_count": sum(1 for e in ev if e["action_kind"] == "turn")}
 
     def results(self) -> dict:
         robots = [self.robot_result(rid) for rid in self.setup]

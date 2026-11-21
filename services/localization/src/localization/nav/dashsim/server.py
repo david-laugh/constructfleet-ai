@@ -151,7 +151,7 @@ def _session_config(body: dict, maps: dict) -> SessionConfig:
             raise ValueError(f"robot_id must be one of {ALLOWED_ROBOTS}")
     keys = ("seed", "hidden", "events", "max_time_s", "comm_delay_ticks", "motion_noise", "loc_noise_std_m",
             "loc_noise_yaw_deg", "pose_delay_ticks", "max_pose_age_s", "corner_recovery", "stall_s", "request",
-            "name", "description")
+            "name", "description", "safety_profile", "truth_model")
     kw = {k: body[k] for k in keys if k in body and body[k] is not None}
     kw.setdefault("name", "dashboard")
     return SessionConfig(blueprint=bp, robots=robots, **kw)

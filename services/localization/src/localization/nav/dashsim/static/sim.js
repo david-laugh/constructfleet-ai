@@ -44,6 +44,7 @@
     $("locStd").value = s.loc_noise_std_m ?? 0; $("locYaw").value = s.loc_noise_yaw_deg ?? 0;
     $("poseDelay").value = s.pose_delay_ticks ?? 0; $("commDelay").value = s.comm_delay_ticks ?? 0;
     $("cornerRec").checked = s.corner_recovery !== false; $("maxTime").value = s.max_time_s ?? 300;
+    $("safetyProfile").value = s.safety_profile || "baseline"; $("truthModel").value = s.truth_model || "grid";
     const sel = $("mapSel");
     sel.querySelector("option[value='__session']").textContent = `현재 세션 지도: ${st.map.map_id} v${st.map.map_version}`;
     sel.value = "__session";
@@ -78,6 +79,7 @@
       seed: +$("seed").value, motion_noise: $("motionNoise").checked, loc_noise_std_m: +$("locStd").value,
       loc_noise_yaw_deg: +$("locYaw").value, pose_delay_ticks: +$("poseDelay").value, comm_delay_ticks: +$("commDelay").value,
       corner_recovery: $("cornerRec").checked, max_time_s: +$("maxTime").value, hidden: setup.hidden, name: "dashboard",
+      safety_profile: $("safetyProfile").value, truth_model: $("truthModel").value,
     };
     if (setup.map_ref) b.map_ref = setup.map_ref; else b.blueprint = setup.blueprint;
     return b;

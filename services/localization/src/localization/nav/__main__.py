@@ -408,6 +408,29 @@ def cmd_sim_astar_eval(a) -> int:
     return 0
 
 
+def cmd_footprint_eval(a) -> int:
+    """Footprint safety review: baseline vs footprint profile on the 1.2 m x 1.8 m dashboard maps (SIMULATION)."""
+    from .footprint_eval import drift_sensitivity, evaluate
+
+    out = Path(a.out or OUT / "footprint_eval" / f"eval_{time.strftime('%Y%m%d-%H%M%S')}")
+    rep = evaluate(seeds=a.seeds, only=a.scenarios.split(",") if a.scenarios else None, out=out)
+    for sid, d in rep["scenarios"].items():
+        for prof in ("baseline", "footprint"):
+            s = d[prof]["all"]
+            print(f"{sid:18s} {prof:9s} plan {s['path_planning_success_rate']:.2f} arrive {s['goal_arrival_rate']:.2f} "
+                  f"body {s['body_collisions']} rot {s['rotation_collisions']} other {s['other_contacts']} "
+                  f"veto {s['safety_interventions']} replan {s['replans']} deadlock {s['deadlocks']}", flush=True)
+    if a.drift:
+        ds = drift_sensitivity(seeds=a.seeds)
+        (out / "drift_sensitivity.json").write_text(json.dumps(ds, indent=1), encoding="utf-8")
+        for d, v in ds.items():
+            for prof, s in v.items():
+                print(f"drift {d:>5s} {prof:9s} plan {s['path_planning_success_rate']:.2f} "
+                      f"arrive {s['goal_arrival_rate']:.2f} veto {s['safety_interventions']}", flush=True)
+    print(json.dumps({"out": str(out), "overall": rep["overall"]}, ensure_ascii=False))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m localization.nav")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -495,6 +518,12 @@ def main(argv=None) -> int:
     p.add_argument("--modes", default="recovery,base", help="recovery = Part B controller, base = unmodified follower")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_sim_astar_eval)
+    p = sp.add_parser("footprint-eval", help="baseline vs footprint safety profile on the 1.2 x 1.8 m maps (SIMULATION)")
+    p.add_argument("--seeds", type=int, default=10, help="runs with measured motion noise per scenario and profile")
+    p.add_argument("--scenarios", help="comma list (default: all, see footprint_eval.scenarios)")
+    p.add_argument("--drift", action="store_true", help="also run the lateral-drift sensitivity")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_footprint_eval)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

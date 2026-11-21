@@ -1544,6 +1544,30 @@ $env:PYTHONPATH="src"
 python -m pytest tests/test_nav_blueprint_compat.py -q   # 1.2 m x 1.8 m 대시보드 지도 (fixtures/dashboard/)
 ```
 
+## 26. 로봇 몸체 기준 경로 안전성 — footprint 안전 프로필 (2026-11-21, 시뮬레이션)
+
+상세: [`docs/reports/member-04/2026-11-21-part-b-footprint-safety.md`](../../docs/reports/member-04/2026-11-21-part-b-footprint-safety.md)
+
+기존 Planner(중심 원 0.083 m, 5 cm 셀), 안전 검사기·시뮬레이터(원 2개), 실제 로봇(237 × 126 mm 상자)이 서로 다른 몸체 모델을 썼다. 새 `footprint` 프로필은 Planner 셀 분류, 계획 검증, 실행 중 안전 검사기, 시뮬레이터 판정을 **한 모델**로 맞춘다. 공통 모델은 237 × 126 mm 상자, 실제 도형, 같은 초음파 예측, 같은 이동 편향이다. 기본값(`baseline`, `grid`, `Footprint(shape="discs")`)은 바뀌지 않아 기존 A*/MARL 비교는 그대로 재현된다.
+
+| 파일 (`src/localization/nav/`) | 내용 |
+|---|---|
+| `body_geometry.py` | `BodyModel` (상자), `ExactObstacles` (blueprint 실제 도형), 정확한 거리, 정확한 초음파 광선 |
+| `footprint_nav.py` | `FootprintGrid`, `rollout_follow` (실제 A* follower 판단 그대로), `check_rollout` (몸체 궤적 검사), `plan_footprint_safe` (위반 지점 차단 후 재계획, 실패 시 NO_PATH), `ExactCollisionValidator` |
+| `footprint_eval.py` | baseline vs footprint 비교 (1.2 × 1.8 m 대시보드 지도 2개, 같은 시작·목표·seed) |
+| `dashsim/session.py` | `SessionConfig.safety_profile` (baseline/footprint), `truth_model` (grid/exact), `motion_noise_overrides`, `FootprintAStarController` |
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.nav footprint-eval --seeds 10 --drift    # data/outputs/nav/footprint_eval/<시각>/
+python -m localization.nav sim-astar-dashboard --robots 2        # 화면: 안전 프로필 / 충돌 판정 선택
+python -m pytest tests/test_nav_footprint_safety.py -q
+```
+
+- 결과(143회씩, 판정은 둘 다 정확 기하): 충돌 baseline 22 → footprint 0, 안전 거부 3,152 → 10. 도착은 둘 다 3회다. 측면 드리프트(실측 최악 0.20 m/m)와 2대 교착(MAPF 없음) 때문이다.
+- 드리프트 0.05 m/m 이하에서는 footprint 도착률 0.67, 거부 0 이다. 실물 드리프트 측정이 다음 단계다.
+- 블레이드 장착 몸체는 치수가 없어 **미검증**이다.
+
 ## 디렉터리
 
 ```text

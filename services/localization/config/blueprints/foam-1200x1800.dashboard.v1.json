@@ -1,0 +1,521 @@
+{
+ "schema_version": "site-blueprint.v1",
+ "blueprint_id": "foam-1121090000@v1",
+ "map_id": "foam-1121090000",
+ "map_version": 1,
+ "coordinate_frame": {
+  "frame_id": "map",
+  "origin": "bottom_left",
+  "x_axis": "right",
+  "y_axis": "up",
+  "units": "m"
+ },
+ "width_m": 1.2,
+ "height_m": 1.8,
+ "zones": [
+  {
+   "zone_id": "work-01",
+   "kind": "work_zone",
+   "name": "토공 구역",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      0.2,
+      0.95
+     ],
+     [
+      1.0,
+      0.95
+     ],
+     [
+      1.0,
+      1.25
+     ],
+     [
+      0.2,
+      1.25
+     ]
+    ]
+   }
+  },
+  {
+   "zone_id": "target-01",
+   "kind": "material_target",
+   "name": "목표 시공 구역",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      0.15,
+      1.4
+     ],
+     [
+      0.5,
+      1.4
+     ],
+     [
+      0.5,
+      1.7
+     ],
+     [
+      0.15,
+      1.7
+     ]
+    ]
+   }
+  }
+ ],
+ "obstacles": [
+  {
+   "obstacle_id": "obstacle-01",
+   "kind": "static",
+   "name": "기둥",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      0.55,
+      0.6
+     ],
+     [
+      0.65,
+      0.6
+     ],
+     [
+      0.65,
+      0.7
+     ],
+     [
+      0.55,
+      0.7
+     ]
+    ]
+   }
+  },
+  {
+   "obstacle_id": "obstacle-02",
+   "kind": "static",
+   "name": "돌",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      0.65,
+      1.45
+     ],
+     [
+      0.648,
+      1.463
+     ],
+     [
+      0.643,
+      1.475
+     ],
+     [
+      0.635,
+      1.485
+     ],
+     [
+      0.625,
+      1.493
+     ],
+     [
+      0.613,
+      1.498
+     ],
+     [
+      0.6,
+      1.5
+     ],
+     [
+      0.587,
+      1.498
+     ],
+     [
+      0.575,
+      1.493
+     ],
+     [
+      0.565,
+      1.485
+     ],
+     [
+      0.557,
+      1.475
+     ],
+     [
+      0.552,
+      1.463
+     ],
+     [
+      0.55,
+      1.45
+     ],
+     [
+      0.552,
+      1.437
+     ],
+     [
+      0.557,
+      1.425
+     ],
+     [
+      0.565,
+      1.415
+     ],
+     [
+      0.575,
+      1.407
+     ],
+     [
+      0.587,
+      1.402
+     ],
+     [
+      0.6,
+      1.4
+     ],
+     [
+      0.613,
+      1.402
+     ],
+     [
+      0.625,
+      1.407
+     ],
+     [
+      0.635,
+      1.415
+     ],
+     [
+      0.643,
+      1.425
+     ],
+     [
+      0.648,
+      1.437
+     ]
+    ]
+   }
+  },
+  {
+   "obstacle_id": "wall-01-seg1",
+   "kind": "wall",
+   "name": "외곽 벽",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.2,
+      0.0
+     ],
+     [
+      1.2,
+      0.01
+     ],
+     [
+      0.0,
+      0.01
+     ]
+    ]
+   }
+  },
+  {
+   "obstacle_id": "wall-01-seg2",
+   "kind": "wall",
+   "name": "외곽 벽",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      1.2,
+      0.0
+     ],
+     [
+      1.2,
+      1.8
+     ],
+     [
+      1.19,
+      1.8
+     ],
+     [
+      1.19,
+      0.0
+     ]
+    ]
+   }
+  },
+  {
+   "obstacle_id": "wall-01-seg3",
+   "kind": "wall",
+   "name": "외곽 벽",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      1.2,
+      1.8
+     ],
+     [
+      0.0,
+      1.8
+     ],
+     [
+      0.0,
+      1.79
+     ],
+     [
+      1.2,
+      1.79
+     ]
+    ]
+   }
+  },
+  {
+   "obstacle_id": "wall-01-seg4",
+   "kind": "wall",
+   "name": "외곽 벽",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      0.0,
+      1.8
+     ],
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.01,
+      0.0
+     ],
+     [
+      0.01,
+      1.8
+     ]
+    ]
+   }
+  },
+  {
+   "obstacle_id": "bucket",
+   "kind": "bucket",
+   "name": "bucket",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      1.05,
+      0.57
+     ],
+     [
+      1.05,
+      0.63
+     ],
+     [
+      0.75,
+      0.63
+     ],
+     [
+      0.75,
+      0.57
+     ]
+    ]
+   }
+  },
+  {
+   "obstacle_id": "hopper-01-box-right",
+   "kind": "hopper_box",
+   "name": "호퍼",
+   "shape": {
+    "type": "rect",
+    "cx_m": 0.47,
+    "cy_m": 0.65,
+    "width_m": 0.2,
+    "height_m": 0.1,
+    "yaw_rad": 1.570796
+   }
+  },
+  {
+   "obstacle_id": "hopper-01-box-left",
+   "kind": "hopper_box",
+   "name": "호퍼",
+   "shape": {
+    "type": "rect",
+    "cx_m": 0.13,
+    "cy_m": 0.65,
+    "width_m": 0.2,
+    "height_m": 0.1,
+    "yaw_rad": 1.570796
+   }
+  },
+  {
+   "obstacle_id": "storage-01-wall-back",
+   "kind": "storage_wall",
+   "name": "Stockpile Area",
+   "shape": {
+    "type": "rect",
+    "cx_m": 1.09,
+    "cy_m": 1.55,
+    "width_m": 0.02,
+    "height_m": 0.4,
+    "yaw_rad": 3.141593
+   }
+  },
+  {
+   "obstacle_id": "storage-01-wall-right",
+   "kind": "storage_wall",
+   "name": "Stockpile Area",
+   "shape": {
+    "type": "rect",
+    "cx_m": 0.95,
+    "cy_m": 1.74,
+    "width_m": 0.3,
+    "height_m": 0.02,
+    "yaw_rad": 3.141593
+   }
+  },
+  {
+   "obstacle_id": "storage-01-wall-left",
+   "kind": "storage_wall",
+   "name": "Stockpile Area",
+   "shape": {
+    "type": "rect",
+    "cx_m": 0.95,
+    "cy_m": 1.36,
+    "width_m": 0.3,
+    "height_m": 0.02,
+    "yaw_rad": 3.141593
+   }
+  }
+ ],
+ "materials": [
+  {
+   "object_id": "material-01",
+   "size_class": "unknown",
+   "shape": {
+    "type": "polygon",
+    "points_m": [
+     [
+      0.3,
+      1.05
+     ],
+     [
+      0.38,
+      1.05
+     ],
+     [
+      0.38,
+      1.13
+     ],
+     [
+      0.3,
+      1.13
+     ]
+    ]
+   }
+  }
+ ],
+ "robot_starts": [
+  {
+   "robot_id": "mechdog-01",
+   "x_m": 0.3,
+   "y_m": 0.25,
+   "heading_rad": 1.5708
+  },
+  {
+   "robot_id": "mechdog-02",
+   "x_m": 0.9,
+   "y_m": 0.25,
+   "heading_rad": 1.5708
+  }
+ ],
+ "stations": [
+  {
+   "station_id": "hopper-01",
+   "kind": "hopper",
+   "name": "호퍼",
+   "x_m": 0.3,
+   "y_m": 0.65,
+   "heading_rad": 1.570796,
+   "passage_width_m": 0.24,
+   "footprint_m": [
+    [
+     0.52,
+     0.55
+    ],
+    [
+     0.52,
+     0.75
+    ],
+    [
+     0.08,
+     0.75
+    ],
+    [
+     0.08,
+     0.55
+    ]
+   ],
+   "blocking_parts": [
+    "hopper-01-box-right",
+    "hopper-01-box-left"
+   ],
+   "use": "drive through along heading between the side boxes (bottle bar is overhead)"
+  },
+  {
+   "station_id": "storage-01",
+   "kind": "storage",
+   "name": "Stockpile Area",
+   "x_m": 0.95,
+   "y_m": 1.55,
+   "heading_rad": 3.141593,
+   "opening_width_m": 0.4,
+   "depth_m": 0.3,
+   "footprint_m": [
+    [
+     1.1,
+     1.75
+    ],
+    [
+     0.8,
+     1.75
+    ],
+    [
+     0.8,
+     1.35
+    ],
+    [
+     1.1,
+     1.35
+    ]
+   ],
+   "blocking_parts": [
+    "storage-01-wall-back",
+    "storage-01-wall-right",
+    "storage-01-wall-left"
+   ],
+   "wall_thickness_m": 0.02,
+   "wall_thickness_provenance": "assumed",
+   "use": "open side faces heading; robots dump from the opening, inside stays floor"
+  }
+ ],
+ "source": {
+  "input_format": "dashboard_message",
+  "dashboard_name": "폼보드 1.2x1.8",
+  "converter": "nav/blueprint_compat.py",
+  "warnings": [
+   "wall wall-01-seg1: 0.0124 m^2 outside the field (wall on the field edge, thickness 0.02 m) clipped; the inside part stays a blocking obstacle",
+   "wall wall-01-seg2: 0.0184 m^2 outside the field (wall on the field edge, thickness 0.02 m) clipped; the inside part stays a blocking obstacle",
+   "wall wall-01-seg3: 0.0124 m^2 outside the field (wall on the field edge, thickness 0.02 m) clipped; the inside part stays a blocking obstacle",
+   "wall wall-01-seg4: 0.0184 m^2 outside the field (wall on the field edge, thickness 0.02 m) clipped; the inside part stays a blocking obstacle"
+  ]
+ },
+ "timestamp": "2026-11-21T00:00:00.000Z"
+}
