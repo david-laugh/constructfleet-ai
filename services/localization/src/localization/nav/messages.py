@@ -122,7 +122,9 @@ def nav_status_message(robot_id: str, status: str, map_id: str | None, map_versi
 
 def blueprint_status_message(ok: bool, blueprint_id: str | None, map_id: str | None, map_version: int | None,
                              errors: list[str] | None = None, warnings: list[str] | None = None,
-                             grid: dict | None = None) -> dict:
+                             grid: dict | None = None, input_format: str | None = None) -> dict:
+    """`input_format`: part_b | dashboard_message | dashboard_doc (nav/blueprint_compat.py), None if unknown."""
     return {"schema_version": "blueprint-status.v1", "message_id": message_id("bps"), "timestamp": utc_iso(time.time()),
             "status": "accepted" if ok else "rejected", "blueprint_id": blueprint_id, "map_id": map_id,
-            "map_version": map_version, "errors": errors or [], "warnings": warnings or [], "grid": grid}
+            "map_version": map_version, "input_format": input_format, "errors": errors or [],
+            "warnings": warnings or [], "grid": grid}

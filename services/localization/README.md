@@ -1496,7 +1496,7 @@ Git Bash 에서는 `export PYTHONPATH=src` 로 설정하고, Python 은 `.venv/S
 | `scenarios.py` | 1대 S1–S7, 2대 A–D 시나리오와 기대 결과(`expect`). 재현 가능한 무작위 미션 |
 | `evaluate.py` | 일괄 평가. 결과를 `summary.json`, `robots.csv`, `index.html`, 실행별 `runs/` 로 저장 |
 | `server.py`, `static/` | FastAPI 화면. `127.0.0.1:8096` 에서만 열리고 MQTT 는 없다. `static/map-core.js` 는 팀 대시보드 원본의 **읽기 전용 복사본**이다 |
-| `adapter.py` | 팀 대시보드 지도 문서를 Part B blueprint 로 바꾼다(읽기 전용). 대시보드가 저장한 지도 `services/dashboard/data/maps` 가 있으면 지도 목록에 나온다 |
+| `adapter.py` | 팀 대시보드 지도 문서를 Part B blueprint 로 바꾼다(읽기 전용). 변환 자체는 §25 `nav/blueprint_compat.py` 를 쓴다. 대시보드가 저장한 지도 `services/dashboard/data/maps` 가 있으면 지도 목록에 나온다 |
 
 서브클래스로 더한 기능:
 
@@ -1511,6 +1511,38 @@ Git Bash 에서는 `export PYTHONPATH=src` 로 설정하고, Python 은 `.venv/S
 - `Generate A* Path` → `Start Simulation` / `Step` / `Pause` / `Stop` / `Reset` 으로 실행한다.
 - 실행 중에는 "실행 중 이벤트"로 위치 상실, 동적 장애물, 새 지도 버전을 넣을 수 있다.
 - 끝나면 결과가 `data/outputs/nav/astar_dashboard_sim/<시각>_<세션>/` 에 저장된다. 파일은 `result.json`, `events.jsonl`, `trajectories.json` 이다.
+
+## 25. Dashboard Blueprint 호환 — 팀 대시보드 지도를 Navigation 이 그대로 받음 (2026-11-21)
+
+상세: [`docs/reports/member-04/2026-11-21-part-b-dashboard-blueprint-compat.md`](../../docs/reports/member-04/2026-11-21-part-b-dashboard-blueprint-compat.md)
+
+팀 대시보드(`services/dashboard`, Part A)의 "현재 지도 적용"이 `dogistics/site/blueprint` 로 보내는 메시지는 이름만 `site-blueprint.v1` 이고 구조가 다르다(`version`, `work`/`target`, 문자열 `shape` + `polygon`, `walls`·`bucket`·`hoppers`·`storages`). 예전에는 `serve-mqtt` 가 이 메시지를 거부했다. 이제 `NavigationFoundation.load_blueprint` 가 모든 입력을 `nav/blueprint_compat.py` 로 먼저 정규화한다. 대시보드 코드는 바꾸지 않았다.
+
+| 입력 형식 (`input_format`) | 처리 |
+|---|---|
+| `part_b` (계약 형식) | 그대로 `parse_blueprint` (이전과 같음) |
+| `dashboard_message` (`maps.to_message()`) | Part B 형식으로 변환 후 검증 |
+| `dashboard_doc` (저장 파일 `data/maps/<id>/vNNN.json`) | 메시지 형식으로 바꾼 뒤 위와 같은 경로. `map_id`·버전은 파일 경로에서 받는다 |
+
+| 대시보드 항목 | Part B 결과 |
+|---|---|
+| `work` / `target` | zone `work_zone` / `material_target` (바닥 표시, 통행 가능) |
+| `obstacle`, `material` | 막힘 (대시보드가 보낸 `polygon` 그대로) |
+| `wall` | 실제 벽. 구간마다 길이+두께 사각형. 지도 가장자리에 그린 벽은 바깥으로 나간 두께 절반만 잘라 내고(경고) 안쪽은 막힘으로 남긴다. 끝점이 지도 밖이면 오류 |
+| `bucket` (블레이드) | 대시보드 `footprint` (0.06 m × 폭) 그대로 막힘 |
+| `hopper` | 양옆 상자 2개(0.2 × 0.1 m)만 막힘. 상자 사이 통로(`width_m`)는 로봇이 지나가는 곳이라 바닥으로 둔다 |
+| `storage` (Stockpile Area) | ㄷ 자 벽 3개만 막힘(두께 0.02 m, **가정**). 터진 쪽과 안쪽은 바닥 |
+| `robot_start` | `robot_starts` (`robot_id` 필수) |
+
+- 호퍼와 Stockpile 은 `stations` 목록(진입 방향, 통로·입구 폭, footprint)으로도 남는다(`Blueprint.raw["stations"]`).
+- 지도 가장자리(벽이 없는 폼보드 끝)는 blueprint 장애물이 아니다. Grid 가 `boundary_is_obstacle` 로 로봇을 떼어 놓는다.
+- 형식이 섞였거나, 값이 없거나 숫자가 아니거나, 모르는 kind·frame, `blueprint_id`/`footprint` 불일치는 **추측하지 않고 오류**로 거부한다. 거부해도 현재 지도는 그대로다. `dogistics/site/blueprint/status` 에 `input_format` 과 오류 목록이 실린다.
+- 같은 버전을 다시 적용(타임스탬프만 다름)해도 같은 내용으로 본다(`content_hash` 에서 `timestamp` 제외).
+
+```powershell
+$env:PYTHONPATH="src"
+python -m pytest tests/test_nav_blueprint_compat.py -q   # 1.2 m x 1.8 m 대시보드 지도 (fixtures/dashboard/)
+```
 
 ## 디렉터리
 
