@@ -128,6 +128,7 @@ class Blueprint:
     source_frame: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     raw: dict = field(default_factory=dict)
+    input_format: str = "part_b"  # nav/blueprint_compat.py: part_b | dashboard_message | dashboard_doc
 
     # -------------------------------------------------------------- identity / versioning
     def frame_signature(self) -> str:
@@ -138,7 +139,11 @@ class Blueprint:
         return hashlib.sha256(key.encode()).hexdigest()[:16]
 
     def content_hash(self) -> str:
-        return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True).encode()).hexdigest()[:16]
+        """Hash of the map CONTENT. The publish `timestamp` is left out: re-publishing the same map version (e.g. the
+        dashboard's "apply" pressed twice) is the same content, not a reused version with different content."""
+        d = self.to_dict()
+        d.pop("timestamp", None)
+        return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()[:16]
 
     def items(self) -> list[Item]:
         return [*self.zones, *self.obstacles, *self.objects]
@@ -154,7 +159,7 @@ class Blueprint:
                 "width_m": self.width_m, "height_m": self.height_m, "zones": len(self.zones),
                 "obstacles": len(self.obstacles), "objects": len(self.objects),
                 "robot_starts": len(self.robot_starts), "frame_signature": self.frame_signature(),
-                "content_hash": self.content_hash(), "warnings": self.warnings}
+                "content_hash": self.content_hash(), "input_format": self.input_format, "warnings": self.warnings}
 
     def to_dict(self) -> dict:
         """Canonical (map frame, metres) blueprint message."""

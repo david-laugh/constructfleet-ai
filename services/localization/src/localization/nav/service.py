@@ -2,7 +2,8 @@
 
 Public interface (names follow the 2026-11-17 Part B task; transport-independent):
 
-    load_blueprint(src)            -> Blueprint            parse + validate (does not touch the current map)
+    load_blueprint(src)            -> Blueprint            normalise (blueprint_compat: Part B or dashboard form)
+                                                           + parse + validate (does not touch the current map)
     build_occupancy_map(bp=None)   -> NavGrid              build / update the planning grid, set the map frame
     get_robot_pose(robot_id)       -> PoseEstimate         current map pose + honest status
     update_robot_pose(obs)         -> dict                 SLAM/VO (SlamObservation) or map-frame pose input
@@ -25,6 +26,7 @@ from localization.spatial.frames import Extrinsics
 
 from . import messages as M
 from .blueprint import Blueprint, BlueprintError, Shape, parse_blueprint
+from .blueprint_compat import normalize_blueprint
 from .frames import FRAME_MAP, Pose2D
 from .grid import DynamicObstacle, GridConfig, NavGrid, parse_blueprint_shape
 from .localization import LocalizationManager, LocConfig, LocStatus, MapPoseObservation, PoseEstimate, SlamObservation
@@ -51,11 +53,17 @@ class NavigationFoundation:
     # ------------------------------------------------------------------ blueprint / map
     @staticmethod
     def load_blueprint(src: dict | str | Path) -> Blueprint:
+        """Accepts the Part B form (contracts site-blueprint.v1) and the team dashboard's message / saved map
+        document (nav/blueprint_compat.py converts them; anything unclear is rejected, never guessed)."""
         if isinstance(src, (str, Path)) and not str(src).lstrip().startswith("{"):
             src = json.loads(Path(src).read_text(encoding="utf-8"))
         elif isinstance(src, str):
             src = json.loads(src)
-        return parse_blueprint(src)
+        n = normalize_blueprint(src)
+        bp = parse_blueprint(n.blueprint)
+        bp.input_format = n.input_format
+        bp.warnings[:0] = n.warnings
+        return bp
 
     def check_version(self, bp: Blueprint) -> str | None:
         """Reject a blueprint that would move the map backwards (e.g. an old retained message)."""
@@ -95,14 +103,16 @@ class NavigationFoundation:
                 self.build_occupancy_map(bp)
         except BlueprintError as e:
             self.counters["blueprints_rejected"] += 1
-            st = M.blueprint_status_message(False, msg.get("blueprint_id") if isinstance(msg, dict) else None,
-                                            msg.get("map_id") if isinstance(msg, dict) else None,
-                                            msg.get("map_version") if isinstance(msg, dict) else None, e.errors)
+            d = msg if isinstance(msg, dict) else {}
+            st = M.blueprint_status_message(False, d.get("blueprint_id"), d.get("map_id"),
+                                            d.get("map_version", d.get("version")), e.errors,
+                                            input_format=_format_or_none(d))
             self._publish(M.T_BLUEPRINT_STATUS, st, 1, True)
             return st
         self.counters["blueprints_accepted"] += 1
         st = M.blueprint_status_message(True, bp.blueprint_id, bp.map_id, bp.map_version, warnings=bp.warnings,
-                                        grid={**self.grid.version(), "counts": self.grid.counts()})
+                                        grid={**self.grid.version(), "counts": self.grid.counts()},
+                                        input_format=bp.input_format)
         self._publish(M.T_BLUEPRINT_STATUS, st, 1, True)
         self.publish_nav_map()
         return st
@@ -232,6 +242,15 @@ class NavigationFoundation:
     def _publish(self, topic: str, payload: dict, qos: int, retain: bool) -> None:
         if self.publisher is not None:
             self.publisher(topic, payload, qos, retain)
+
+
+def _format_or_none(msg: dict) -> str | None:
+    from .blueprint_compat import detect_format
+
+    try:
+        return detect_format(msg)
+    except BlueprintError:
+        return None
 
 
 __all__ = ["NavigationFoundation", "Shape", "OBSTACLE_CLASSES"]

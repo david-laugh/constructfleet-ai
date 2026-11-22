@@ -40,6 +40,8 @@
         <label>Pose 지연</label><input id="poseDelay" type="number" min="0" value="0" title="tick (0.5 s)">
         <label>통신 지연</label><input id="commDelay" type="number" min="0" value="0" title="tick (0.5 s)">
         <label>모서리 회복</label><label><input type="checkbox" id="cornerRec" checked> Part B 제안 규칙</label>
+        <label>안전 프로필</label><select id="safetyProfile"><option value="baseline">baseline (기존 A*)</option><option value="footprint">footprint (몸체 기준 검증)</option></select>
+        <label>충돌 판정</label><select id="truthModel"><option value="grid">grid (기존: 원 2개 vs 5 cm 셀)</option><option value="exact">exact (237×126 mm 몸체 vs 실제 도형)</option></select>
         <label>최대 시간</label><input id="maxTime" type="number" value="300" title="s">
       </div>
       <div class="btns" style="margin-top:10px"><button class="primary" id="applySetup">설정 적용 (새 세션)</button></div>
