@@ -39,11 +39,13 @@ else:
     except Exception:
         _dg_bat = -1
     _dg_noservo = "dg_noservo" in os.listdir("/")
+    _dg_noimu = "dg_noimu" in os.listdir("/")  # experiment (Member 03, 2026-11-22): no QMI8658 reader thread
     try:
         import machine as _m
         with open("dglog.txt", "a") as _f:
             _f.write("0 boot dg_main %s bat=%d reset_cause=%s servo=%s\n" % (
-                DG_BOOT_VERSION, _dg_bat, _m.reset_cause(), "OFF(flag)" if _dg_noservo else "on" if _dg_bat >= MIN_SERVO_MV else "OFF(usb-only?)"))
+                DG_BOOT_VERSION, _dg_bat, _m.reset_cause(), "OFF(flag)" if _dg_noservo else "on" if _dg_bat >= MIN_SERVO_MV else "OFF(usb-only?)")
+                     + (" imu=OFF(flag)" if _dg_noimu else ""))
     except Exception:
         pass
     if _dg_noservo:
@@ -56,11 +58,15 @@ else:
         print("dg_main: battery %d mV < %d -> servos NOT initialised (USB-only power?)" % (_dg_bat, MIN_SERVO_MV))
     i2c1 = Hiwonder_IIC.IIC(1)
     i2csonar = Hiwonder_IIC.I2CSonar(i2c1)
-    try:
-        _dg_imu = Hiwonder_IIC.QMI8658(i2c1)  # starts its own reader thread
-    except Exception as _e:  # noqa
-        _dg_imu = None
-        print("dg_main: IMU init failed:", _e)
+    if _dg_noimu:
+        _dg_imu = None  # Wi-Fi isolation test: IMU reader thread deliberately not started (flag file /dg_noimu)
+        print("dg_main: /dg_noimu present -> IMU NOT initialised (diagnostic boot)")
+    else:
+        try:
+            _dg_imu = Hiwonder_IIC.QMI8658(i2c1)  # starts its own reader thread
+        except Exception as _e:  # noqa
+            _dg_imu = None
+            print("dg_main: IMU init failed:", _e)
     try:
         i2csonar.setRGB(0, 0x00, 0x00, 0x40)  # dim blue = Dogistics boot, idle
     except Exception:

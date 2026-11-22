@@ -23,7 +23,7 @@
 #           "robot_t_ms":<t_ms of the newest telemetry the PC saw>,"ttl_ms":1000,"timestamp":"<PC ISO time>"}
 #   motion: FORWARD | BACKWARD (step_mm, duration_ms) | TURN_LEFT | TURN_RIGHT (angle_deg)
 #   always executed first, any session: STOP | EMERGENCY_STOP
-#   other:  HEARTBEAT | CLEAR_ESTOP | CALIBRATE | STATUS | PING
+#   other:  HEARTBEAT | CLEAR_ESTOP | CALIBRATE | STATUS | PING | TELEMETRY (one telemetry message on request)
 #   * everything except STOP / EMERGENCY_STOP needs the current session_id AND boot_id
 #   * motion needs robot_t_ms within ttl_ms of the robot clock (the PC echoes the robot's own telemetry time, no
 #     clock sync) -> a command delayed by a Wi-Fi gap is refused; duplicate command_id is ignored; sequence must grow
@@ -48,7 +48,7 @@ import dgbridge
 from umqtt.simple import MQTTClient
 
 VERSION = "0.2.2"
-TEL_MS = 200
+TEL_MS = 400  # 0.4.0+idle2 experiment (Member 03, 2026-11-22): 5 Hz -> 2.5 Hz, team lead: 2-3 per second is enough
 WIFI_CHECK_MS = 500
 RETRY_MS = 3000
 SOCK_TIMEOUT_S = 0.4      # longest a stalled socket can hold the control loop (~4 cm at 10 cm/s)
@@ -61,7 +61,7 @@ MOTION = ("FORWARD", "BACKWARD", "TURN_LEFT", "TURN_RIGHT")
 
 _T = {}
 _st = {"rid": None, "ip": None, "boot": None, "sess": None, "up": False, "t_try": -RETRY_MS, "t_tel": 0, "t_wifi": 0,
-       "tseq": 0, "t_poll": None, "lmax": 0, "rx": 0, "bad": 0, "dup": 0, "stale": 0, "wdrop": 0, "mdrop": 0,
+       "tseq": 0, "txskip": 0, "txpause": False, "t_poll": None, "lmax": 0, "rx": 0, "bad": 0, "dup": 0, "stale": 0, "wdrop": 0, "mdrop": 0,
        "mconn": 0, "err": None, "bat": None, "act": None, "last_seq": -1, "cause": None, "estop_pub": None,
        "fails": 0, "t_flog": -FAIL_LOG_MS, "idf": (None, None, None), "mi": 0}
 _mem = [None] * MEM_RING  # (t_ms, gc_free, idf_free, idf_largest) ring
@@ -191,15 +191,16 @@ def _s(v):
     return '"%s"' % str(v).replace('"', "").replace("\\", "")[:48]
 
 
-def _wifi(ssid, password, timeout_s):
+def _wifi(ssid, password, timeout_s, pm_none=True):
     global _w
     import network
     w = _w = network.WLAN(network.STA_IF)
     w.active(True)
-    try:
-        w.config(pm=w.PM_NONE)  # power save off
-    except Exception:
-        pass
+    if pm_none:  # experiment (Member 03, 2026-11-22): pm_none=False keeps the driver default, as mqtt_robot does
+        try:
+            w.config(pm=w.PM_NONE)  # power save off
+        except Exception:
+            pass
     if not w.isconnected():
         try:
             w.disconnect()  # a driver left mid-(re)connect raises "Wifi Internal Error" on connect()
@@ -302,6 +303,8 @@ def _on_msg(topic, msg):
         _result(cid, seq, r.get("status"), r.get("reason") or a)
     elif a == "STATUS":
         _status()
+    elif a == "TELEMETRY":  # request-response telemetry (Member 03 experiment, 2026-11-22): use with tel_ms=0
+        _telemetry(time.ticks_ms())
     elif a == "PING":
         _result(cid, seq, "completed", "pong")
     else:
@@ -336,21 +339,47 @@ def _status():
          True)
 
 
+_TOPT = {"bat": True, "idf": True, "rssi": True}  # experiment (Member 03, 2026-11-22): driver calls per telemetry
+
+
+TX_GUARD = 0  # experiment (Member 03, 2026-11-22): ESP-IDF free bytes below which telemetry pauses (0 = off)
+
+
+def _tx_ok(now):
+    """Back-pressure: a stalled radio link fills the Wi-Fi TX queue from the ESP-IDF heap (46 KB -> 4 KB in < 2 s
+    measured). Below TX_GUARD bytes free, skip this telemetry so the queue can drain; log pause / resume once."""
+    if not TX_GUARD:
+        return True
+    f = _idf()[0]
+    if f is not None and f < TX_GUARD:
+        _st["txskip"] += 1
+        if not _st["txpause"]:
+            _st["txpause"] = True
+            _log("tx pause", "idf=%s" % _kb(f))
+        return False
+    if _st["txpause"]:
+        _st["txpause"] = False
+        _log("tx resume", "idf=%s" % _kb(f), "skipped=%d" % _st["txskip"])
+    return True
+
+
 def _telemetry(now):
     S = dgbridge._S
     _st["tseq"] += 1
     if _st["tseq"] % 5 == 1:
-        _st["bat"] = dgbridge.battery_mv()  # 1 Hz is enough for the battery
-        idf = _st["idf"] = _idf()
+        if _TOPT["bat"]:
+            _st["bat"] = dgbridge.battery_mv()  # 1 Hz is enough for the battery
+        idf = _st["idf"] = _idf() if _TOPT["idf"] else (None, None, None)
         _mem[_st["mi"] % MEM_RING] = (now, gc.mem_free(), idf[0], idf[1])
         _st["mi"] += 1
     ok = dgbridge._sonar_ok(now)
     ang = S["angle"] or (None, None)
     rssi = None
-    try:
-        rssi = _w.status("rssi")
-    except Exception:
-        pass
+    if _TOPT["rssi"]:
+        try:
+            rssi = _w.status("rssi")
+        except Exception:
+            pass
     act = _st["act"][2] if _st["act"] is not None else None
     _pub("tel", '{"robot_id":"%s","seq":%d,"t_ms":%d,"boot_id":"%s","state":"%s","action":%s,"ready":%d,'
                 '"estop":%d,"estop_reason":%s,"near_lock":%d,"link_ok":%d,"sonar_cm":%s,"sonar_raw":%s,'
@@ -464,16 +493,25 @@ def poll():
             if r is not None and r.get("status") in ("completed", "stopped", "rejected"):
                 _final(r)
                 _st["act"] = None
-        if time.ticks_diff(now, _st["t_tel"]) >= TEL_MS:
+        if TEL_MS > 0 and time.ticks_diff(now, _st["t_tel"]) >= TEL_MS:  # tel_ms=0: no periodic telemetry
             _st["t_tel"] = now
-            _telemetry(now)
+            if _tx_ok(now):
+                _telemetry(now)
     except Exception as e:  # noqa  (OSError: timeout / reset)
         _drop("io:%s" % e)
 
 
 def run(ssid, wifi_pw, host, port, user, mqtt_pw, robot_id, session, dog=None, sonar=None, imu=None, battery=None,
         timeout_s=25, prefix="dogistics/robots", **cfg):
-    global _auth
+    global _auth, TEL_MS, SOCK_TIMEOUT_S, TX_GUARD
+    TEL_MS = int(cfg.pop("tel_ms", TEL_MS))  # idle2 experiment: telemetry period chosen at setup (default 400 ms)
+    # idle2 experiment only (robot standing still): a longer socket timeout tests whether short Wi-Fi stalls are what
+    # turn into ETIMEDOUT drops. NOT for walking: a stalled socket holds the control loop for up to this long.
+    SOCK_TIMEOUT_S = float(cfg.pop("sock_timeout_s", SOCK_TIMEOUT_S))
+    for k in _TOPT:  # tel_bat / tel_idf / tel_rssi = False: that driver call is skipped in telemetry (field null)
+        _TOPT[k] = bool(cfg.pop("tel_" + k, True))
+    TX_GUARD = int(cfg.pop("tx_guard_kb", 0)) * 1024
+    pm_none = bool(cfg.pop("pm_none", True))  # experiment: False = Wi-Fi power save left at the driver default
     base = prefix + "/" + robot_id
     for k, s in (("tel", "telemetry"), ("status", "status"), ("cmd", "command"), ("res", "command_result")):
         _T[k] = base + "/" + s
@@ -487,7 +525,7 @@ def run(ssid, wifi_pw, host, port, user, mqtt_pw, robot_id, session, dog=None, s
     except Exception:
         pass
     if ssid is not None:
-        _st["ip"] = _wifi(ssid, wifi_pw, timeout_s)
+        _st["ip"] = _wifi(ssid, wifi_pw, timeout_s, pm_none)
     cfg.setdefault("trace_max", 0)  # no per-walk sonar trace in RAM: telemetry carries the distance at 5 Hz
     dgbridge.start(dog, sonar=sonar, imu=imu, battery=battery, spawn=False, **cfg)
     _connect()

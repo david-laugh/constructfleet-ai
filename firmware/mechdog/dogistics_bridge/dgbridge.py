@@ -43,7 +43,7 @@
 import _thread
 import time
 
-VERSION = "0.4.0"
+VERSION = "0.4.0+idle2"
 
 CFG = {
     "loop_ms": 20,
@@ -70,6 +70,15 @@ CFG = {
     "stop_cm": 15.0,         # calibrated distance at which forward motion stops
     "margin_cm": 1.5,        # calibration residual (max 1.1 cm) + reserve
     "imu_ms": 200,
+    # 0.4.0+idle1/idle2 (Member 03 experiment, 2026-11-22): while idle (no command running or pending) the sensors
+    # are read slowly: gyro z + roll/pitch every idle_imu_ms (values for telemetry, no yaw integration), sonar every
+    # idle_sonar_ms. idle2 = team lead's rule "IMU, sonar, battery values are needed, 2-3 per second is enough".
+    # forward() always takes a fresh sonar reading before judging the command.
+    # Moving modes (forward/turn/backward/calib/settle) read the sensors exactly as before. Hypothesis under test:
+    # the 50 Hz idle I2C reads + Wi-Fi traffic trigger the ETIMEDOUT -> ESP-IDF heap exhaustion fault (11-12 report).
+    "idle_slow": True,       # False = 0.4.0 behaviour (full-rate sensors while idle): control runs on the same code
+    "idle_imu_ms": 400,      # 2.5 Hz
+    "idle_sonar_ms": 333,    # 3 Hz
     "v_max_cm_s": 15.0,      # upper bound of forward speed for the distance budget (measured 9.8-12.5 cm/s)
     "near_cm": 30.0,         # near lock threshold (calibrated cm)
     "near_clear_deg": 60.0,  # a completed turn of at least this much releases the near lock
@@ -302,8 +311,20 @@ def loop_once():
     """One control cycle. Called by the thread every loop_ms (tests call it directly)."""
     now = _now()
     _S["loops"] += 1
-    _read_imu(now)
-    if time.ticks_diff(now, _S["t_sonar"]) >= CFG["sonar_ms"]:
+    # idle1: full-rate sensors only while a command runs or is about to start (pending -> fresh sonar before start)
+    active = not CFG["idle_slow"] or _S["mode"] != "idle" or _S["pending"] is not None
+    if active:
+        _read_imu(now)
+    else:
+        _S["t_last"] = None  # yaw integration restarts with the next command (no stale dt)
+        if _imu is not None and time.ticks_diff(now, _S["t_imu"]) >= CFG["idle_imu_ms"]:
+            _S["t_imu"] = now
+            try:
+                _S["gz"] = float(_imu.read_gyro_data()[2])  # value only (telemetry); yaw is integrated while moving
+                _S["angle"] = list(_imu.read_angle())
+            except Exception:
+                _S["imu_err"] += 1
+    if time.ticks_diff(now, _S["t_sonar"]) >= (CFG["sonar_ms"] if active else CFG["idle_sonar_ms"]):
         _S["t_sonar"] = now
         _read_sonar(now)
     hb = _S["hb"]
@@ -489,6 +510,8 @@ def forward(seq, step_mm, ms):
     if not (100 <= ms <= CFG["max_move_ms"]):
         return _reject(seq, "ms_out_of_range")
     now = _now()
+    _S["t_sonar"] = now  # idle1: idle sonar is slower -> always judge the command on a fresh reading
+    _read_sonar(now)
     why = _forward_block(now)
     if why is None and _budget_ms(_S["sonar_cm"]) < 100:
         why = "obstacle"
