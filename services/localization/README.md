@@ -1568,6 +1568,31 @@ python -m pytest tests/test_nav_footprint_safety.py -q
 - 드리프트 0.05 m/m 이하에서는 footprint 도착률 0.67, 거부 0 이다. 실물 드리프트 측정이 다음 단계다.
 - 블레이드 장착 몸체는 치수가 없어 **미검증**이다.
 
+## 27. MechDog Motion Calibration M0–M2 실험 도구 (2026-11-22, 실측 전)
+
+상세 절차: [`docs/reports/member-04/2026-11-22-part-b-motion-calibration-prep.md`](../../docs/reports/member-04/2026-11-22-part-b-motion-calibration-prep.md)
+
+`localization.motioncal`은 다음 세 가지를 한다.
+- 실제 MechDog의 전진 10/20 cm를 Part B 동작과 같은 시간(1100/2200 ms, step 50)으로 실행한다. 기존 `MechDogMqttLink.move_forward`를 그대로 쓴다.
+- 운영자가 잰 외부 실측값을 CSV에 기록한다.
+- 전진 거리, 측면 드리프트, yaw를 분석한다.
+
+안전 규칙:
+- 이동 명령은 `run`만 보낸다. `--confirm-motion`이 있어야 하고, 회차마다 사전 점검과 `go` 입력이 필요하다.
+- IMU yaw는 `imu_yaw_deg`에만 기록한다. 외부 실측 컬럼은 `measure`로만 채운다.
+- SAMPLE 데이터는 `data_kind=SAMPLE`이고, 분석에서 기본으로 제외된다.
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.motioncal plan                                   # 명령·제한 (오프라인)
+python -m localization.motioncal init --marker-sep-cm 16.0 --operator 이규혁
+python -m localization.motioncal m0 --csv <CSV> --tape-cm 70.0 --check-stop
+python -m localization.motioncal run M2 --csv <CSV> --confirm-motion     # 1회, 'go' 입력 후 전송
+python -m localization.motioncal measure --csv <CSV> --trial-id M2-01 --front-du-cm .. --front-v-cm .. --rear-du-cm .. --rear-v-cm ..
+python -m localization.motioncal analyze --csv <CSV>
+python -m pytest tests/test_motioncal.py -q
+```
+
 ## 디렉터리
 
 ```text
