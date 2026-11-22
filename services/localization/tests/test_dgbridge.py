@@ -193,8 +193,42 @@ def test_loop_exception_latches_estop(br):
         raise OSError("i2c")
 
     imu.read_gyro_data = boom  # handled as imu error, not fatal
+    br.turn(90, 30)  # idle1/2: the gyro is read every loop only while a command runs
     run(br, 100)
     assert br.status()["errors"]["imu"] > 0 and not br.status()["estop"]
+
+
+def test_idle1_sensors_slow_while_idle_full_rate_while_moving(br):
+    """0.4.0+idle2: idle -> gyro + roll/pitch every idle_imu_ms (2.5 Hz), sonar every idle_sonar_ms (3 Hz);
+    a running command reads the gyro every loop and the sonar every sonar_ms (unchanged)."""
+    _, sonar, imu = br._test
+    n = {"gyro": 0, "sonar": 0, "angle": 0}
+    g0, s0, a0 = imu.read_gyro_data, sonar.getDistance, imu.read_angle
+    imu.read_gyro_data = lambda: (n.__setitem__("gyro", n["gyro"] + 1), g0())[1]
+    sonar.getDistance = lambda: (n.__setitem__("sonar", n["sonar"] + 1), s0())[1]
+    imu.read_angle = lambda: (n.__setitem__("angle", n["angle"] + 1), a0())[1]
+    yaw0 = br.status()["yaw_deg"]
+    run(br, 2000)
+    assert 4 <= n["gyro"] <= 6 and 4 <= n["angle"] <= 6
+    assert 5 <= n["sonar"] <= 7
+    assert br.status()["yaw_deg"] == pytest.approx(yaw0, abs=1e-6)  # idle reads do not integrate yaw
+    n.update(gyro=0, sonar=0)
+    assert br.turn(91, 90)["status"] == "accepted"
+    run(br, 1000)
+    assert n["gyro"] >= 45 and n["sonar"] >= 9
+
+
+def test_idle_slow_off_restores_full_rate_idle_reads(br):
+    """Control setting for the robot experiment: idle_slow=False reads the gyro every loop and the sonar every
+    sonar_ms while idle, like 0.4.0."""
+    _, sonar, imu = br._test
+    n = {"gyro": 0, "sonar": 0}
+    g0, s0 = imu.read_gyro_data, sonar.getDistance
+    imu.read_gyro_data = lambda: (n.__setitem__("gyro", n["gyro"] + 1), g0())[1]
+    sonar.getDistance = lambda: (n.__setitem__("sonar", n["sonar"] + 1), s0())[1]
+    br.CFG["idle_slow"] = False
+    run(br, 1000)
+    assert n["gyro"] >= 48 and n["sonar"] >= 9
 
 
 # ---------------------------------------------------------------- Wi-Fi transport (dgnet.py) over localhost UDP

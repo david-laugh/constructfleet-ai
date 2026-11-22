@@ -317,3 +317,78 @@ def test_drop_logs_memory_before_the_drop(node):
     lines = [" ".join(str(x) for x in a) for a in net._plog]
     assert any(l.startswith("mem before drop") and ":" in l for l in lines)
     tel = [json.loads(m) for tp, m, _ in net._c.pub if tp.endswith("telemetry")] if net._c else []
+
+
+def test_tel_ms_zero_stops_periodic_telemetry_but_ping_still_answers(node, monkeypatch):
+    """Cause-isolation experiment (Member 03, 2026-11-22): tel_ms=0 -> no telemetry stream; requests still answered."""
+    br, net, dog, t = node
+    monkeypatch.setattr(net, "TEL_MS", 0)
+    for _ in range(100):  # 2 s
+        t.now += 20
+        net.poll()
+    assert not [m for tp, m, _ in net._c.pub if tp.endswith("/telemetry")]
+    cid = cmd(net, "PING", seq=None)
+    assert [r for r in results(net, cid) if r["reason"] == "pong"]
+    monkeypatch.setattr(net, "TEL_MS", 400)
+    for _ in range(100):
+        t.now += 20
+        net.poll()
+    assert 4 <= len([m for tp, m, _ in net._c.pub if tp.endswith("/telemetry")]) <= 6
+
+
+def test_telemetry_on_request_with_stream_off(node, monkeypatch):
+    """Request-response telemetry: tel_ms=0 and the PC asks; one TELEMETRY command -> exactly one telemetry message."""
+    br, net, dog, t = node
+    monkeypatch.setattr(net, "TEL_MS", 0)
+    for _ in range(50):
+        t.now += 20
+        net.poll()
+    cmd(net, "TELEMETRY", seq=None)
+    tel = [json.loads(m) for tp, m, _ in net._c.pub if tp.endswith("/telemetry")]
+    assert len(tel) == 1 and tel[0]["boot_id"] == "b00t01"
+    assert not [r for r in results(net) if r["command_id"].startswith("c-TELEMETRY")]
+
+
+def test_telemetry_switches_skip_driver_calls(node, monkeypatch):
+    """Experiment switches: tel_bat / tel_idf / tel_rssi = False -> that call is skipped, the field is null."""
+    br, net, dog, t = node
+    calls = {"bat": 0}
+    monkeypatch.setattr(br, "battery_mv", lambda: calls.__setitem__("bat", calls["bat"] + 1) or 8000)
+    monkeypatch.setattr(net, "_idf", lambda: (_ for _ in ()).throw(AssertionError("idf called")))
+    monkeypatch.setitem(net._TOPT, "bat", False)
+    monkeypatch.setitem(net._TOPT, "idf", False)
+    monkeypatch.setitem(net._TOPT, "rssi", False)
+    net._st["bat"] = None
+    net._st["estop_pub"] = (br._S["estop"], br._S["estop_reason"])  # no status publish (that path reads idf too)
+    for _ in range(6):
+        t.now += 400
+        net._telemetry(t.now)
+    tel = [json.loads(m) for tp, m, _ in net._c.pub if tp.endswith("/telemetry")]
+    assert calls["bat"] == 0 and len(tel) == 6
+    assert tel[-1]["battery_mv"] is None and tel[-1]["idf_free"] is None and tel[-1]["rssi"] is None
+    assert "yaw_deg" in tel[-1] and "sonar_cm" in tel[-1]  # sensor fields still sent
+
+
+def test_tx_guard_pauses_telemetry_while_idf_heap_is_low(node, monkeypatch):
+    """Back-pressure experiment: below tx_guard the stream pauses (queue can drain), resumes when memory returns."""
+    br, net, dog, t = node
+    free = [48 * 1024]
+    monkeypatch.setattr(net, "_idf", lambda: (free[0], free[0], free[0]))
+    monkeypatch.setattr(net, "TX_GUARD", 30 * 1024)
+    monkeypatch.setattr(net, "TEL_MS", 400)
+    logs = []
+    monkeypatch.setattr(net, "_log", lambda *a: logs.append(a))
+
+    def run(ms):
+        for _ in range(ms // 20):
+            t.now += 20
+            net.poll()
+        return len([m for tp, m, _ in net._c.pub if tp.endswith("/telemetry")])
+
+    n0 = run(2000)
+    assert 4 <= n0 <= 6
+    free[0] = 4 * 1024
+    assert run(2000) == n0  # paused
+    free[0] = 46 * 1024
+    assert run(2000) >= n0 + 4  # resumed
+    assert [a[0] for a in logs if a[0].startswith("tx")] == ["tx pause", "tx resume"]
