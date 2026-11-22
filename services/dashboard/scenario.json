@@ -1,0 +1,40 @@
+{
+  "_설명": "시험 동작 순서 (python -m dashboard.server --scenario scenario.json). 거리·시간은 현장에 맞게 고친다. 실측 전 임시값.",
+  "settings": {
+    "robot_id": "mechdog-01",
+    "topic_prefix": "dogistics/v1/robots",
+    "speed_forward_cm_s": 9.1,
+    "speed_backward_cm_s": 6.8,
+    "rate_turn_deg_s": 10.5,
+    "crawl_speed_ratio": 0.73,
+    "max_move_m": 0.8,
+    "max_turn_deg": 90,
+    "action_timeout_s": 8
+  },
+  "title": "호퍼에서 받아 와서 붓기",
+  "steps": [
+    {"do": "posture", "height_mm": -15, "name": "엎드리기"},
+    {"do": "move", "distance_m": 0.40, "crouched": true, "name": "호퍼 밑으로 기어가기"},
+    {"do": "posture", "height_mm": 0, "name": "일어서기 (호퍼 열림)"},
+    {"do": "wait", "s": 4, "name": "재료 받기"},
+    {"do": "move", "distance_m": 0.30, "name": "앞으로 지나가기 (호퍼 닫힘)"},
+    {"do": "turn", "deg": 180, "name": "돌아서기"},
+    {"do": "posture", "height_mm": -15, "name": "엎드리기 (호퍼 밑 다시 지나감)"},
+    {"do": "move", "distance_m": 0.70, "crouched": true, "name": "제자리로 기어가기"},
+    {"do": "posture", "height_mm": 0, "name": "일어서기"},
+    {"do": "action", "preset": "stand_two_legs", "name": "뒷다리로 서서 붓기"},
+    {"do": "action", "preset": "stand_four_legs", "name": "네 발로 서기"}
+  ],
+  "quick": {
+    "crouch":  [{"do": "posture", "height_mm": -15, "name": "엎드리기"}],
+    "standup": [{"do": "posture", "height_mm": 0, "name": "일어서기"}],
+    "forward": [{"do": "move", "distance_m": 0.20, "name": "앞으로 20 cm"}],
+    "back":    [{"do": "move", "distance_m": -0.10, "name": "뒤로 10 cm"}],
+    "left":    [{"do": "turn", "deg": 90, "name": "왼쪽으로 90°"}],
+    "right":   [{"do": "turn", "deg": -90, "name": "오른쪽으로 90°"}],
+    "dump":    [{"do": "action", "preset": "stand_two_legs", "name": "뒷다리로 서서 붓기"},
+                {"do": "action", "preset": "stand_four_legs", "name": "네 발로 서기"}],
+    "sit":     [{"do": "action", "preset": "sit_dowm", "name": "앉기"}],
+    "greet":   [{"do": "action", "preset": "scrape_a_bow", "name": "인사"}]
+  }
+}

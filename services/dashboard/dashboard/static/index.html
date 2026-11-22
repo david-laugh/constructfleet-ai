@@ -80,6 +80,8 @@
     <button id="mic" class="mic">🎤 누르고 말하기<small>V 키를 누르고 있어도 됨</small></button>
     <div id="heard" class="heard muted">—</div>
     <div id="latency" class="latency" title="말을 끝낸 순간부터 결과까지 걸린 시간 (data/latency.jsonl 에 기록)">⏱ 지연 시간: 마이크로 말하면 표시</div>
+    <div id="scn" class="scn hidden"><div class="scn-head"><b>시험 동작</b> <span id="scnState" class="muted small"></span></div><ol id="scnSteps"></ol>
+      <div class="muted small">말하기: 작업 시작 · 잠깐 멈춰 · 다시 시작해 · 취소 · 엎드려 · 일어서 · 앞으로 · 뒤로 · 왼쪽/오른쪽 · 부어 · 앉아 · 인사해</div></div>
     <div id="confirm" class="confirm hidden">
       <div id="confirmText"></div>
       <div class="row">

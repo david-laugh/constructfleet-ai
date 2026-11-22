@@ -116,6 +116,49 @@ Docker 없이 Windows 에서 연결한 방법:
   `dg_main.py` 를 `main.py` 로 직접 써 넣었다.
 - 와이파이 정보 `services/localization/data/secrets/wifi.json` 은 git 에 올리지 않는다 (개인 와이파이).
 
+## 시험 동작 모드 (`--scenario`) — 음성으로 로봇 1대 움직여 보기
+
+공정 엔진(Part D)이 붙기 전에 **음성 → 로봇 → 움직임**이 끝까지 되는지 보는 임시 기능이다. 켜면 "작업 시작" 이 공정 지시 대신
+`scenario.json` 의 동작 순서를 로봇 1대에 차례로 보낸다. 로봇 쪽은 Member 03 의
+[`firmware/mechdog/control_timing/mqtt_robot.py`](../../firmware/mechdog/control_timing/README.md) 를 그대로 쓴다 (토픽 `dogistics/v1/robots/...`).
+
+| 말 | 하는 일 | 확인 |
+|---|---|---|
+| 작업 시작 | 순서 처음부터 (기본: 엎드려 기어감 → 일어서 호퍼 열기 → 받기 → 지나감 → 돌아서 → 엎드려 돌아옴 → 일어서 → 뒷다리로 서서 붓기 → 네 발) | 없음 |
+| 잠깐 멈춰 / 정지 / 일시정지 | 그 자리에서 멈춤 (로봇에 `stop`) | 없음 |
+| 다시 시작해 / 재개 | 멈춘 단계부터 **남은 만큼** (이동·회전·대기는 지난 시간으로 어림, 자세·내장 동작은 처음부터) | 없음 |
+| 취소 / 처음으로 | 순서를 끝냄 | 없음 |
+| 엎드려 · 일어서 · 앞으로 · 뒤로 · 왼쪽 · 오른쪽 · 부어 · 앉아 · 인사해 | 짧은 동작 하나 (`scenario.json` 의 `quick`). 순서가 진행/멈춤 중이면 안 받음 | 없음 |
+
+- 시험 모드에서는 시작·재개·짧은 동작도 **말하면 확인 없이 바로** 움직인다. 멈춤은 언제나 바로.
+- 동작 순서·거리·시간은 `scenario.json` 에서 고친다 (코드 수정 없음). 단계: `posture`(몸 높이 mm), `move`(m, `crouched` 면 낮춘 자세 속도 0.73 배로 보정),
+  `turn`(°, 90° 씩 나눔), `wait`(s), `action`(내장 동작 이름).
+- 대시보드가 0.5 s 마다 하트비트를 보낸다. 대시보드가 꺼지면 로봇은 2 s 안에 스스로 멈춘다.
+- 화면 음성 칸 아래 "시험 동작" 상자에 지금 단계가 보이고, 기록 창에 단계마다 한 줄씩 남는다.
+
+**로봇 준비** (`mqtt_robot.py` 올리는 법은 위 링크 README). 로봇의 `ct_config.json` 에서 내장 동작 허용 목록만 늘린다:
+```json
+"presets": ["left_foot_kick", "right_foot_kick", "stand_four_legs", "stand_two_legs", "sit_dowm", "go_prone", "scrape_a_bow"]
+```
+(안 늘리면 "부어" 단계에서 로봇이 `rejected` 로 답하고 순서가 멈춘다.)
+
+**실행** — 로봇과 같은 브로커(로봇이 붙을 수 있는 LAN 리스너)에 붙인다:
+```
+python -m dashboard.server --host <브로커 IP> --port 1884 --scenario scenario.json
+```
+**개인 시험 (팀 프로그램 없이, 집 와이파이)**: `tools/scenario_robot.py` 가 로봇을 직접 움직인다 (로봇 저장공간에 아무것도 안 씀).
+```
+python tools/scenario_robot.py install      # (USB 1회) 로봇 /main.py 를 개인 부팅(tools/robot/sc_main.py)으로: 켜지면 스스로 와이파이 + 명령 서버
+python tools/scenario_robot.py wifi         # 대시보드(같은 PC 브로커 127.0.0.1:1883)와 로봇을 이어 줌 (로봇을 네트워크에서 찾음)
+python -m dashboard.server --scenario scenario.json
+python tools/crawl_sweep.py                 # 낮은 포복 찾기: 몸 높이 × 발 드는 높이 × 보폭 (정면 60–70 cm 앞에 벽)
+```
+- 와이파이 정보는 `services/localization/data/secrets/wifi.json`(git 제외)에서 읽어 로봇 `/sc_wifi.json` 에 넣는다.
+- 팀 부팅 파일은 로봇에 `/dg_main.py` 로 남는다. **팀 작업 전에는 로봇에 `/sc_disable` 파일을 만들어 팀 부팅으로 되돌린다.**
+- 부팅 파일 없이 이번 한 번만: `scenario_robot.py wifi-setup` (USB), USB 로만: `scenario_robot.py usb`.
+
+**로봇 없이 연습**: `python tools/fake_scenario_robot.py --port 1884` (같은 방식으로 답하는 가짜 로봇, `--default-presets` 면 설정 안 고친 로봇 흉내).
+
 ## 팀원 연결 (공정 엔진·경로·인식 프로그램이 붙는 곳)
 
 대시보드는 아래 메시지만 맞으면 다른 프로그램 내용과 관계없이 표시·전달한다. 코드 수정 없이 붙는다.

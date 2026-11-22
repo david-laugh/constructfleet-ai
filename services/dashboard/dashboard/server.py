@@ -1,7 +1,8 @@
 """Dogistics 관제 대시보드 서버 — MQTT ↔ 브라우저(WebSocket) 중계 + 음성 명령 해석.
 
     python -m dashboard.server                       # 브로커 127.0.0.1:1883 (익명), http://localhost:8095/
-    python -m dashboard.server --host 172.30.1.89 --user pc --password-env DASHBOARD_MQTT_PASSWORD
+    python -m dashboard.server --host <브로커 IP> --user pc --password-env DASHBOARD_MQTT_PASSWORD
+    python -m dashboard.server --scenario scenario.json   # 시험 동작 모드 (음성 → 로봇 1대 동작 순서, dashboard/scenario.py)
 
 로봇 토픽은 팀 로봇 브리지(firmware/mechdog/dogistics_bridge/dgmqtt.py) 형식을 그대로 쓴다.
   받음  dogistics/robots/<id>/telemetry, status, command_result, dogistics/process/state
@@ -24,6 +25,7 @@ import paho.mqtt.client as mqtt
 from aiohttp import WSMsgType, web
 
 from dashboard.fall import FALL_DEG, RECOVER_DEG, FallWatch
+from dashboard import scenario as scn
 from dashboard.maps import MapStore, to_message, validate
 from dashboard.voice import LABELS, interpret, make_llm
 
@@ -64,6 +66,12 @@ class Dashboard:
         self.seq = itertools.count(1)
         self.acks: dict[str, tuple[str, float]] = {}   # command_id → (음성 측정 uid, 보낸 시각) — 지연 측정용
         self.llm = None if args.no_llm else make_llm(args.llm)
+        # 시험 동작 모드 (--scenario): 시작·멈춤·재개·짧은 동작을 로봇 1대의 동작 순서로 보낸다
+        self.scn: scn.Runner | None = None
+        if getattr(args, "scenario", None):
+            s, self.scn_title, self.scn_steps, self.scn_quick = scn.load(Path(args.scenario))
+            self.scn = scn.Runner(s, lambda topic, msg: self.publish(topic, msg),
+                                  on_note=self.note, on_state=lambda st: self.broadcast({"type": "scenario", "data": st}))
         self.mqtt = self._make_mqtt()
 
     # ------------------------------------------------------------ MQTT (paho 스레드 → asyncio)
@@ -82,7 +90,8 @@ class Dashboard:
         if ok:
             c.subscribe([(f"{ROBOT_PREFIX}/+/telemetry", 0), (f"{ROBOT_PREFIX}/+/status", 0),
                          (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1),
-                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0)])
+                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0)]
+                        + ([(f"{self.scn.settings.topic_prefix}/{self.scn.settings.robot_id}/command/result", 0)] if self.scn else []))
         self._call(self._set_mqtt, ok, str(rc))
 
     def _on_disconnect(self, _c, _ud, _flags, rc, _props=None):
@@ -109,6 +118,14 @@ class Dashboard:
         if topic == T_PROCESS:
             self.process = data
             self.broadcast({"type": "process", "data": data})
+            return
+        if self.scn and topic == f"{self.scn.settings.topic_prefix}/{self.scn.settings.robot_id}/command/result":
+            self.scn.on_result(data)
+            cid = str(data.get("command_id", ""))
+            if cid in self.acks:   # 음성 → 시험 동작 첫 응답 시간 (지연 측정)
+                uid, t0 = self.acks.pop(cid)
+                self.broadcast({"type": "ack", "uid": uid, "robot_id": self.scn.settings.robot_id,
+                                "status": data.get("status"), "ms": round((time.perf_counter() - t0) * 1000)})
             return
         parts = topic.split("/")
         if parts[-1] == "pose" and len(parts) >= 4 and parts[-2] in self.robots:   # RobotPose (Part B), v1 토픽 포함
@@ -183,11 +200,42 @@ class Dashboard:
     def name(self, rid: str) -> str:
         return next((r.get("name") or rid for r in self.cfg["robots"] if r["robot_id"] == rid), rid)
 
+    def _ack_cb(self, uid: str | None):
+        if not uid:
+            return None
+        return lambda cid: self.acks.__setitem__(cid, (uid, time.perf_counter()))
+
+    def scenario_execute(self, command: str, who: str, uid: str | None) -> bool:
+        """시험 동작 모드에서 이 명령을 처리했으면 True (상태 질문·승인 등은 False → 원래대로)."""
+        r = self.scn
+        if command in ("stop", "pause"):   # 그 자리에서 멈춤 (로봇에 stop), '다시 시작' 으로 이어서
+            r.pause(f"{who} {LABELS.get(command, command)}", self._ack_cb(uid))
+            return True
+        if command == "start":
+            r.start(self.scn_title, self.scn_steps, self._ack_cb(uid))
+            return True
+        if command == "resume":
+            r.resume(self._ack_cb(uid))
+            return True
+        if command == "cancel":
+            r.cancel()
+            return True
+        if command in self.scn_quick:
+            if r.busy:
+                self.note("warn", f"[{who}] {LABELS.get(command, command)}: 시험 동작 '{r.title}' 이(가) 진행/멈춤 중 — "
+                                  "'다시 시작' 또는 '취소' 먼저")
+            else:
+                r.start(LABELS.get(command, command), self.scn_quick[command], self._ack_cb(uid))
+            return True
+        return False
+
     def execute(self, command: str, source: str, text: str | None = None, uid: str | None = None,
                 robots: list[str] | None = None) -> None:
         label = LABELS.get(command, command)
         who = "음성" if source == "voice" else "버튼"
         robots = [r for r in (robots or []) if r in self.robots]
+        if self.scn and self.scenario_execute(command, who, uid):
+            return
         if robots and command in ("stop", "pause"):
             # 로봇별 일시정지: 그 로봇만 정지 상태로 잡아 둔다 (재개할 때까지 공정 엔진이 다시 움직이지 못함)
             names = "·".join(self.name(r) for r in robots)
@@ -285,7 +333,8 @@ class Dashboard:
         return {"type": "hello", "config": {k: v for k, v in self.cfg.items()},
                 "llm": bool(self.llm and self.llm.available), "mqtt": self.mqtt_ok,
                 "robots": {rid: self._robot_view(rid) for rid in self.robot_ids},
-                "process": self.process, "poses": self.poses, "map": self.active_map(), "log": self.history[-50:]}
+                "process": self.process, "poses": self.poses, "map": self.active_map(), "log": self.history[-50:],
+                "scenario": self.scn.view() if self.scn else None}
 
     async def ws_handler(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=15)
@@ -315,7 +364,9 @@ class Dashboard:
             text = str(req.get("text", ""))[:200]
             uid = str(req.get("uid") or "")[:40] or None
             t0 = time.perf_counter()
-            it = await interpret(text, self.llm, {rid: self.name(rid) for rid in self.robot_ids})
+            it = await interpret(text, self.llm, {rid: self.name(rid) for rid in self.robot_ids}, quick=bool(self.scn))
+            if self.scn and it.command and (it.command in ("start", "resume", "cancel") or it.command in self.scn_quick):
+                it.force_immediate = True   # 시험 동작 모드: 말하면 바로 (멈춤은 늘 바로)
             ms = round((time.perf_counter() - t0) * 1000, 1)
             self.note("voice", f"음성 \"{text}\" → {it.to_dict()['label'] or '명령 아님'} ({it.via}"
                                f"{', ' + it.note if it.note else ''})")
@@ -421,11 +472,25 @@ class Dashboard:
         self.mqtt.connect_async(self.args.host, self.args.port, keepalive=15)
         self.mqtt.loop_start()
         self._tick = asyncio.create_task(self.tick())
+        self._hb = asyncio.create_task(self.scenario_heartbeat()) if self.scn else None
+        if self.scn:
+            s = self.scn.settings
+            self.note("warn", f"시험 동작 모드 — {s.robot_id} ({s.topic_prefix}), '{self.scn_title}' {len(self.scn_steps)}단계. "
+                              "'작업 시작'·'다시 시작'·짧은 동작은 말하면 확인 없이 바로 움직입니다")
         self.note("info", f"대시보드 시작 — 브로커 {self.args.host}:{self.args.port}, 로봇 {len(self.robot_ids)}대, "
                           f"LLM {'켜짐 (' + self.llm.model + ')' if self.llm and self.llm.available else '꺼짐'}")
 
+    async def scenario_heartbeat(self):
+        """로봇(mqtt_robot)은 PC 하트비트가 2 s 끊기면 멈추고, 한 번도 못 받았으면 움직이는 명령을 거부한다."""
+        while True:
+            if self.mqtt_ok:
+                self.scn.heartbeat()
+            await asyncio.sleep(self.scn.settings.heartbeat_s)
+
     async def on_cleanup(self, _app):
         self._tick.cancel()
+        if self._hb:
+            self._hb.cancel()
         self.mqtt.loop_stop()
         self.mqtt.disconnect()
 
@@ -463,6 +528,8 @@ def main():
     ap.add_argument("--web-host", default="127.0.0.1",
                     help="화면을 열 주소. 같은 와이파이의 팀원도 보게 하려면 0.0.0.0 (로그인 없음, 시연장 와이파이에서만)")
     ap.add_argument("--no-llm", action="store_true", help="LLM 해석 끄기 (규칙만)")
+    ap.add_argument("--scenario", default=None,
+                    help="시험 동작 모드: 동작 순서 JSON (예: scenario.json). 음성 '작업 시작' → 로봇 1대가 순서대로 움직임")
     ap.add_argument("--llm", choices=["gemini", "claude"], default=None,
                     help="LLM 종류 (기본: Gemini 키가 있으면 gemini, 아니면 claude)")
     args = ap.parse_args()

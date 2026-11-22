@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const LABEL = { start: "작업 시작", approve: "승인", pause: "일시정지", resume: "재개", stop: "정지",
-  status: "로봇 상태", warmup: "준비운동" };
+  status: "로봇 상태", warmup: "준비운동", cancel: "시험 동작 취소" };
 const NEED_CONFIRM = new Set(["start", "approve", "resume", "warmup"]);
 const STAGES = ["P0", "P1", "P2", "P3", "P4", "P5", "P6"];
 
@@ -35,12 +35,32 @@ function onMsg(m) {
     Object.entries(m.robots).forEach(([id, d]) => updateRobot(id, d));
     showProcess(m.process);
     $("log").innerHTML = ""; m.log.forEach(addLog);
+    showScenario(m.scenario);
   } else if (m.type === "robot") updateRobot(m.robot_id, m.data);
   else if (m.type === "process") showProcess(m.data);
   else if (m.type === "mqtt") badge("mqttBadge", m.ok ? "MQTT 연결" : "MQTT 끊김", m.ok);
   else if (m.type === "log") addLog(m);
   else if (m.type === "interpretation") onInterpretation(m);
   else if (m.type === "ack") onAck(m);
+  else if (m.type === "scenario") showScenario(m.data);
+}
+
+// ---------------------------------------------------------------- 시험 동작 (서버 --scenario 일 때만)
+const SCN_STATE = { idle: "대기", running: "진행 중", paused: "멈춤 — '다시 시작' 하면 이어서", done: "끝",
+  failed: "실패 — 기록 확인", cancelled: "취소됨" };
+function showScenario(s) {
+  const box = $("scn"); if (!box) return;
+  if (!s) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  box.className = "scn " + s.state;
+  $("scnState").textContent = `${s.robot_id} · ${s.title ? s.title + " · " : ""}${SCN_STATE[s.state] || s.state}`;
+  const ol = $("scnSteps"); ol.innerHTML = "";
+  s.steps.forEach((name, i) => {
+    const li = document.createElement("li"); li.textContent = name;
+    if (i < s.index || s.state === "done") li.className = "done";
+    else if (i === s.index && s.state !== "idle" && s.state !== "cancelled") li.className = "cur";
+    ol.appendChild(li);
+  });
 }
 
 // ---------------------------------------------------------------- 로봇 카드
@@ -218,7 +238,7 @@ function onInterpretation(m) {
 // 총 시간 = 말을 끝낸 순간(브라우저 speechend, 없으면 손 뗀 순간)부터 결과가 나올 때까지. 사람이 '실행'을 누르는 시간은 뺀다.
 // "정지"처럼 말하는 도중 바로 보낸 경우는 말 시작부터 잰다.
 let lat = null;
-const ROBOT_ACK = new Set(["stop", "resume"]);   // 로봇이 command_result 로 답하는 명령
+const ROBOT_ACK = new Set(["stop", "resume", "start", "crouch", "standup", "forward", "back", "left", "right", "dump", "sit", "greet"]);   // 로봇이 command_result 로 답하는 명령
 function latMark(k) { if (lat && !lat.done && lat[k] === undefined) lat[k] = performance.now(); }
 function latSent(early) {
   if (!lat || lat.sent) return;
