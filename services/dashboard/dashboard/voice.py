@@ -21,7 +21,25 @@ LABELS = {
     "stop": "정지",
     "status": "로봇 상태",
     "warmup": "준비운동",
+    # 시험 동작 모드(--scenario)에서만 쓰는 짧은 동작
+    "crouch": "엎드리기", "standup": "일어서기", "forward": "앞으로", "back": "뒤로",
+    "left": "왼쪽으로 돌기", "right": "오른쪽으로 돌기", "dump": "붓기 (뒷다리로 서기)",
+    "sit": "앉기", "greet": "인사", "cancel": "시험 동작 취소",
 }
+
+# 시험 동작 모드에서만 보는 규칙 (RULES 다음, LLM 전). 정지·재개·시작이 먼저 잡히므로 "멈" 이 들어가면 늘 정지다.
+QUICK_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("cancel", ("취소", "처음으로")),
+    ("dump", ("부어", "부워", "쏟아", "붓기", "비워")),
+    ("crouch", ("엎드려", "엎드리", "엎드", "숙여", "낮춰")),
+    ("standup", ("일어서", "일어나", "일어서기", "똑바로서")),
+    ("forward", ("앞으로", "전진")),
+    ("back", ("뒤로", "후진")),
+    ("left", ("왼쪽", "좌회전")),
+    ("right", ("오른쪽", "우회전")),
+    ("sit", ("앉아", "앉기")),
+    ("greet", ("인사",)),
+]
 
 # 확인 없이 바로 실행하는 명령. 나머지(start, approve, resume)는 화면 확인 후 실행.
 IMMEDIATE = {"stop", "pause", "status"}
@@ -53,10 +71,11 @@ class Interpretation:
     note: str = ""
     robots: list[str] = field(default_factory=list)   # 말한 로봇만 (비면 전체)
     names: dict[str, str] = field(default_factory=dict)
+    force_immediate: bool = False    # 시험 동작 모드: 시작·재개·짧은 동작도 확인 없이 바로
 
     @property
     def immediate(self) -> bool:
-        return self.command in IMMEDIATE
+        return self.force_immediate or self.command in IMMEDIATE
 
     def to_dict(self) -> dict:
         label = LABELS.get(self.command or "", "")
@@ -288,10 +307,19 @@ def make_llm(provider: str | None = None):
     return LlmInterpreter()
 
 
-async def interpret(text: str, llm: LlmInterpreter | GeminiInterpreter | None, robots: dict[str, str] | None = None) -> Interpretation:
-    """robots: {robot_id: 이름}. 주면 "2호기 멈춰" 처럼 말한 로봇만 대상으로 잡는다."""
+def match_quick(text: str) -> str | None:
+    t = _norm(text)
+    return next((cmd for cmd, words in QUICK_RULES if any(w in t for w in words)), None) if t else None
+
+
+async def interpret(text: str, llm: LlmInterpreter | GeminiInterpreter | None, robots: dict[str, str] | None = None,
+                    quick: bool = False) -> Interpretation:
+    """robots: {robot_id: 이름}. 주면 "2호기 멈춰" 처럼 말한 로봇만 대상으로 잡는다.
+    quick: 시험 동작 모드 — 규칙에 없으면 짧은 동작 규칙(QUICK_RULES)도 본다 (LLM 은 짧은 동작을 내지 않는다)."""
     text = (text or "").strip()
     cmd, via, note = match_rules(text), "rule", ""
+    if not cmd and quick:
+        cmd = match_quick(text)
     if not cmd:
         if llm is None or not llm.available:
             return Interpretation(text, None, "none", "규칙에 없는 말 (LLM 꺼짐)")
