@@ -41,6 +41,11 @@ struct Stats {
   std::atomic<int32_t> wifi_last_reason{0};
   std::atomic<int32_t> mqtt_last_errno{0};
   std::atomic<uint32_t> fail_streak{0}, fail_streak_max{0};
+  // sensor task (A-2)
+  std::atomic<uint32_t> imu_n{0}, imu_err{0};                        // totals: good reads, failed reads / inits
+  std::atomic<uint32_t> imu_sum_us{0}, imu_max_us{0};                // since the last report (reset by the reporter)
+  std::atomic<uint32_t> imu_max_all_us{0};
+  std::atomic<uint32_t> son_n{0}, son_err{0}, son_sum_us{0}, son_max_us{0}, son_max_all_us{0};  // A-3 sonar
 };
 extern Stats g_stats;
 
@@ -68,7 +73,8 @@ class SnapshotSlot {
 extern SnapshotSlot g_snap;
 
 // ---------------------------------------------------------------- phase A2..A4 seams (declared, NOT implemented)
-// A2 SensorManager : reads IMU / ultrasonic / battery inside the control task, writes g_snap.
+// A2 SensorManager : A-2 (11-23) reads the IMU in its own lower-priority task (dg_sensor.*), not inside the control
+//                    task, because an I2C transaction blocks. Ultrasonic (A-3) and battery are not read yet.
 // A3 CommandManager: parses <base>/command on the esp-mqtt task, validates session / boot / seq / ttl / id, hands an
 //                    accepted command to the control task through a 1-slot mailbox (STOP / E-STOP bypass: an atomic
 //                    flag the control task checks every tick), publishes command_result from the net task.

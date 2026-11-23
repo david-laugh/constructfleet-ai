@@ -14,5 +14,11 @@ struct TelFields {
   float yaw_deg, sonar_cm;
   int rssi;
   uint32_t int_free, int_largest, pub_prev_us;
+  // A-2: newest REAL IMU sample (imu_n = 0: no sample yet, values 0)
+  int imu_addr;
+  uint32_t imu_n, imu_age_ms;
+  float ax, ay, az, gx, gy, gz;
+  // A-3: sonar_n / sonar_age_ms describe sonar_cm (REAL when sonar_n > 0)
+  uint32_t sonar_n, sonar_age_ms;
 };
 int build_payload(char *buf, int cap, int target, const TelFields &f);
