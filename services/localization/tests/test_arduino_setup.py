@@ -96,3 +96,15 @@ def test_preflight_refuses_dry_gait_and_estop():
 
     p = follow.preflight(L())
     assert any("DRY" in x for x in p) and any("e-stop" in x for x in p)
+
+
+def test_preflight_refuses_gait_not_started():
+    class L:
+        tel = {"ready": 1, "sonar_valid": 1, "gait": "hiwonder", "gait_state": "off"}
+
+        def get_status(self):
+            return {"estop": False}
+
+    assert any("gait not started" in x for x in follow.preflight(L()))
+    L.tel = {**L.tel, "gait_state": "ready"}
+    assert follow.preflight(L()) == []

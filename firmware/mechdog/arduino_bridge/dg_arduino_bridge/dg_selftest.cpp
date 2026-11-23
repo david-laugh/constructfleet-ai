@@ -365,12 +365,12 @@ void json_cases() {
   c.sonar_ok = c.raw_ok = c.angle_ok = c.imu_present = true;
   c.sonar_cm = 42.0f;
   c.sonar_raw = 44.85f;
-  NetInfo ni{"mechdog-01", "abc123", "0.4.0-a4", "dry", 4294967295u, 4294967295u, -99, 4294967295u, 4294967295u,
+  NetInfo ni{"mechdog-01", "abc123", "0.4.0-a4", "dry", "refused_no_offsets", 4294967295u, 4294967295u, -99, 4294967295u, 4294967295u,
              4294967295u, 4294967295u, 4294967295u, 4294967295u, 4294967295u};
   int n = build_telemetry(buf, sizeof buf, ni, c);
   // the keys MechDogMqttLink.get_status() reads with [] (mqtt_link.py) + boot_id / t_ms echoed in every command
   static const char *const TK[] = {"state", "estop", "near_lock", "link_ok", "yaw_deg", "sonar_raw", "sonar_valid",
-                                   "sonar_cm", "battery_mv", "t_ms", "boot_id", "ready", "gyro_z_dps", "gait"};
+                                   "sonar_cm", "battery_mv", "t_ms", "boot_id", "ready", "gyro_z_dps", "gait", "gait_state"};
   bool ok = n > 0 && has_keys(buf, TK, sizeof TK / sizeof TK[0], miss, sizeof miss);
   char d[64];
   snprintf(d, sizeof d, "len=%d %s", n, miss);

@@ -8,6 +8,7 @@
 #include "dg_mqtt.h"
 #include "dg_selftest.h"
 #include "dg_sensor.h"
+#include "dg_servo.h"
 #include "dg_wifi.h"
 #include "secrets.h"
 
@@ -64,10 +65,10 @@ int build_telemetry(char *buf, int cap, const NetInfo &n, const CtrlSnap &c) {  
   // battery_mv: the measuring pin of this board is UNCONFIRMED -> null (never a made-up value)
   b.add(",\"battery_mv\":null,\"heap_free\":%lu,\"idf_free\":%lu,\"idf_largest\":%lu,\"idf_min_free\":%lu,"
         "\"loop_max_ms\":%lu,\"loops\":%lu,\"rssi\":%d,\"wifi_drops\":%lu,\"mqtt_drops\":%lu,"
-        "\"src\":\"arduino\",\"fw\":\"%s\",\"gait\":\"%s\",\"imu\":%d}",
+        "\"src\":\"arduino\",\"fw\":\"%s\",\"gait\":\"%s\",\"gait_state\":\"%s\",\"imu\":%d}",
         (unsigned long)n.heap_free, (unsigned long)n.idf_free, (unsigned long)n.idf_largest,
         (unsigned long)n.idf_min_free, (unsigned long)n.loop_max_ms, (unsigned long)c.loops, n.rssi,
-        (unsigned long)n.wifi_drops, (unsigned long)n.mqtt_drops, n.fw, n.gait, (int)c.imu_present);
+        (unsigned long)n.wifi_drops, (unsigned long)n.mqtt_drops, n.fw, n.gait, n.gait_state, (int)c.imu_present);
   return b.ok ? b.n : 0;
 }
 
@@ -113,8 +114,8 @@ static int build_status(char *buf, int cap, const CtrlSnap &c) {  // dgmqtt._sta
   cmd_session(sess, sizeof(sess));
   Buf b{buf, cap, 0, true};
   b.add("{\"robot_id\":\"%s\",\"connection\":\"online\",\"node\":\"%s\",\"bridge\":\"%s\",\"src\":\"arduino\","
-        "\"gait\":\"%s\",\"boot_id\":\"%s\",\"session_id\":",
-        DGA_ROBOT_ID, DGA_VERSION, DGA_VERSION, gait_name(), g_boot);
+        "\"gait\":\"%s\",\"gait_state\":\"%s\",\"boot_id\":\"%s\",\"session_id\":",
+        DGA_ROBOT_ID, DGA_VERSION, DGA_VERSION, gait_name(), gait_state(), g_boot);
   b.str(sess);
   b.add(",\"ip\":");
   b.str(wifi_ip());
@@ -139,7 +140,7 @@ static uint32_t g_tel_seq = 0;
 
 static void send_telemetry(uint32_t now, const CtrlSnap &c) {
   HeapSnap h = heap_snap();
-  NetInfo ni{DGA_ROBOT_ID, g_boot, DGA_VERSION, gait_name(), ++g_tel_seq, now, wifi_rssi(), h.int_free, h.d8_free,
+  NetInfo ni{DGA_ROBOT_ID, g_boot, DGA_VERSION, gait_name(), gait_state(), ++g_tel_seq, now, wifi_rssi(), h.int_free, h.d8_free,
              h.d8_largest, h.d8_min, g_stats.tick_max_int_us.load() / 1000, g_stats.wifi_drops.load(),
              g_stats.mqtt_drops.load()};
   int len = build_telemetry(g_tel, sizeof(g_tel), ni, c);
@@ -155,7 +156,7 @@ static void report(uint32_t now, uint32_t t0, uint32_t &tick_prev, const CtrlSna
       "DGA t=%lu up=%lu ws=%d rssi=%d mq=%d tx=%lu txe=%lu pn=%lu pavg=%lu pmax=%lu pmaxall=%lu wd=%lu wf=%lu "
       "md=%lu mc=%lu me=%lu tk=%lu tkmax=%lu tklate=%lu tkmaxall=%lu tkmiss=%lu tkbig=%lu int=%lu/%lu/%lu "
       "imu=%lu/%lu son=%lu/%lu st=%s act=%s rdy=%d es=%d esr=%s nl=%d lk=%d cm=%.1f raw=%.1f yaw=%.2f bias=%.3f "
-      "gait=%s/%lu/%lu/%lu/%d/%d rx=%lu bad=%lu dup=%lu stale=%lu rdrop=%lu obf=%lu\n",
+      "gait=%s/%s/%lu/%lu/%lu/%d/%d rx=%lu bad=%lu dup=%lu stale=%lu rdrop=%lu obf=%lu\n",
       (unsigned long)now, (unsigned long)((now - t0) / 1000), (int)wifi_state(), wifi_rssi(), (int)mqtt_up(),
       (unsigned long)g_stats.tx.load(), (unsigned long)g_stats.txe.load(), (unsigned long)pn,
       (unsigned long)(pn ? ps / pn : 0), (unsigned long)g_stats.pub_max_us.exchange(0),
@@ -170,7 +171,7 @@ static void report(uint32_t now, uint32_t t0, uint32_t &tick_prev, const CtrlSna
       mode_name(c.mode), c.action[0] ? c.action : "-", (int)c.ready, (int)c.estop,
       estop_name(c.estop_reason) ? estop_name(c.estop_reason) : "-", (int)c.near_lock, (int)c.link_ok,
       c.sonar_ok ? (double)c.sonar_cm : -1.0, c.raw_ok ? (double)c.sonar_raw : -1.0, (double)c.yaw_deg,
-      (double)c.bias, gait_name(), (unsigned long)gs.applied, (unsigned long)gs.max_call_us,
+      (double)c.bias, gait_name(), gait_state(), (unsigned long)gs.applied, (unsigned long)gs.max_call_us,
       (unsigned long)gs.max_lag_us, gs.step, gs.turn, (unsigned long)g_cmd.rx.load(), (unsigned long)g_cmd.bad.load(),
       (unsigned long)g_cmd.dup.load(), (unsigned long)g_cmd.stale.load(), (unsigned long)cmd_results_dropped(),
       (unsigned long)g_stats.ob_full.load());
@@ -195,6 +196,31 @@ static void serial_cmd(const char *s) {
     Serial.printf("DGA EV cmd_%s t=%lu\n", s, (unsigned long)millis());
   } else if (!strcmp(s, "selftest")) {
     selftest_run();
+  } else if (!strcmp(s, "gait on")) {  // HIWONDER: legs move to the default pose (robot on its stand / free space)
+    gait_request_start();
+    Serial.printf("DGA EV cmd_gait_on t=%lu backend=%s state=%s\n", (unsigned long)millis(), gait_name(),
+                  gait_state());
+  } else if (!strcmp(s, "offsets")) {
+    int8_t o[9];
+    servo_offsets_read(o);
+    Serial.printf("DGA EV offsets t=%lu present=%d steer=%d servos=%d,%d,%d,%d,%d,%d,%d,%d\n",
+                  (unsigned long)millis(), (int)servo_offsets_present(), o[0], o[1], o[2], o[3], o[4], o[5], o[6],
+                  o[7], o[8]);
+  } else if (!strncmp(s, "offsets set ", 12)) {  // 9 ints, vendor order: steer, servo1..servo8 (us, -125..125)
+    int v[9], n = sscanf(s + 12, "%d,%d,%d,%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7],
+                         &v[8]);
+    int8_t o[9];
+    bool range = n == 9;
+    for (int i = 0; range && i < 9; i++) {
+      range = v[i] >= -125 && v[i] <= 125;
+      o[i] = (int8_t)v[i];
+    }
+    bool ok = range && servo_offsets_write(o);
+    int8_t r[9];
+    servo_offsets_read(r);
+    Serial.printf("DGA EV offsets_set t=%lu ok=%d parsed=%d running=%d readback steer=%d servos=%d,%d,%d,%d,%d,%d,%d,%d\n",
+                  (unsigned long)millis(), (int)ok, n, (int)servo_running(), r[0], r[1], r[2], r[3], r[4], r[5], r[6],
+                  r[7], r[8]);
   } else if (!strcmp(s, "wifi drop")) {
     wifi_force_drop();
   } else if (!strcmp(s, "mqtt stop")) {
@@ -208,7 +234,7 @@ static void serial_cmd(const char *s) {
     Serial.flush();
     esp_restart();
   } else if (*s) {
-    Serial.printf("DGA EV cmd_unknown '%s' (session [hex] | stop | estop | selftest | wifi drop | mqtt stop | "
+    Serial.printf("DGA EV cmd_unknown '%s' (session [hex] | stop | estop | selftest | gait on | offsets [set a,..] | wifi drop | mqtt stop | "
                   "mqtt start | heap | reboot)\n", s);
   }
 }

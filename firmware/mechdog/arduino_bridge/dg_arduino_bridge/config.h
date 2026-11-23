@@ -23,6 +23,11 @@
 #define DGA_GAIT_PRIO 7                 // below control (10), above sensor (5)
 #define DGA_GAIT_STACK 4096
 #define DGA_GAIT_POLL_MS 5              // the gait task applies a changed (step, turn) within this time
+// HIWONDER: dgbridge move(step_mm, turn_deg) -> quad_kinematics move(speed_x = step * S, angle_rate = turn * T deg/s).
+// The vendor MechDog::move() takes (speed_x, angle_rate deg/s); whether MicroPython move(step, turn) used the same
+// numbers is UNVERIFIED -> 1.0 until P4/P5 measure it (turns stop on the gyro anyway; distance is judged by pose).
+#define DGA_GAIT_STEP_SCALE 1.0f
+#define DGA_GAIT_TURN_SCALE 1.0f
 
 // ---------------------------------------------------------------- MQTT contract (dgmqtt 0.2.2)
 #define DGA_TOPIC_PREFIX "dogistics/robots"  // <prefix>/<robot_id>/{command,telemetry,status,command_result}

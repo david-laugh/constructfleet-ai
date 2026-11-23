@@ -12,7 +12,7 @@ void net_start(const char *boot_id, int reset_reason);
 
 // Pure JSON builders (no I/O), exposed for the selftest. Return the length written (0 = did not fit).
 struct NetInfo {
-  const char *robot_id, *boot_id, *fw, *gait;
+  const char *robot_id, *boot_id, *fw, *gait, *gait_state;
   uint32_t seq, t_ms;
   int rssi;
   uint32_t heap_free, idf_free, idf_largest, idf_min_free, loop_max_ms, wifi_drops, mqtt_drops;

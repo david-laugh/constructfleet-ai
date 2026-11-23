@@ -146,13 +146,28 @@ def test_control_task_never_blocks_on_shared_resources():
 
 def test_gait_backend_is_isolated_and_dry_by_default():
     gait = (SK / "dg_gait.cpp").read_text(encoding="utf-8")
-    assert '#error "DGA_GAIT_HIWONDER needs' in gait  # never builds a half backend without the library
-    assert "mechdog.move(step, turn)" in gait         # only the wiki-confirmed call
+    hw = gait[gait.index("#if DGA_GAIT == DGA_GAIT_HIWONDER"):gait.index("#else")]
+    assert "#include <quad_kinematics.h>" in hw          # vendor gait engine (MechDog_Arduino library)
+    assert "static const bool AUTO_START = false;" in hw  # legs never move at boot: operator `gait on`
+    assert "servo_offsets_present()" in hw                # refuses to start without offsets in NVS
+    assert "g_kin.set_gait_params(150, 200, 25)" in hw    # vendor MechDog_init() values
     ctrl = (SK / "dg_control.cpp").read_text(encoding="utf-8")
     assert "gait_move(step, turn)" in ctrl and "stop_inflight" in ctrl
     cmd = (SK / "dg_cmd.cpp").read_text(encoding="utf-8")
     i = cmd.index("if (c.act == Act::STOP || c.act == Act::ESTOP)")
     assert cmd.index("gait_stop_now()", i) < cmd.index("g_check.check(", i)  # STOP before any validation
+    assert '"rejected", "gait_not_ready"' in cmd
+
+
+def test_servo_driver_matches_vendor_facts():
+    """Hiwonder example pwm_servo.cpp (2026-11-23): pins, clamps, ramp timer, offset store."""
+    src = (SK / "dg_servo.cpp").read_text(encoding="utf-8")
+    assert "PINS[10] = {25, 26, 27, 14, 16, 17, 15, 2, 0, 4}" in src
+    for clamp in ("lo = 500; hi = 2300", "lo = 900; hi = 1900", "lo = 700; hi = 2500", "lo = 1100; hi = 2100"):
+        assert clamp in src
+    assert "esp_timer_start_periodic(g_timer, 5000)" in src and 'p.begin("mechdog"' in src
+    assert '"offset_s%d"' in src and 'a.begin("move_angle"' in src and "in[i] < -125 || in[i] > 125" in src
+    assert "if (g_running.load()) return false;" in src  # offsets never change under running servos
 
 
 def test_no_credentials_in_tracked_sources():

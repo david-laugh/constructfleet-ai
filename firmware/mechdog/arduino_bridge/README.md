@@ -5,7 +5,7 @@
 > - **0.4.0-a4**는 MicroPython `dgmqtt 0.2.2 + dgbridge 0.4.0`의 명령 계약과 안전 상태 기계를 C++로 옮긴 운영 브리지다(10장).
 > - 빌드·정적 테스트·로직 테스트까지 했다. **실물 업로드·보행은 아직 하지 않았다.**
 > - 기본 보행 백엔드는 `DGA_GAIT_DRY`로, **서보 신호를 내보내지 않는다**.
-> - Hiwonder 보행 라이브러리 백엔드는 라이브러리를 받기 전까지 **미검증**이다(10-3).
+> - HIWONDER 백엔드(공식 `quad_kinematics` + 자체 서보 드라이버)는 빌드까지 확인했다. 부팅 시 다리를 움직이지 않으며, 실제 보행은 **미검증**이다(10-3·10-4).
 
 기존 MicroPython 브리지(`../dogistics_bridge/dgmqtt.py`, `dgbridge.py`)는 수정하지 않는다. 이 폴더는 그와 별개인 Arduino(C++) 펌웨어다.
 11-23 결정에 따라 운영 펌웨어는 Arduino로 옮긴다. MicroPython M3에서는 5 Hz 송신과 20 ms 주기를 유지하지 못했다(보고서 5-10절).
@@ -289,8 +289,8 @@ A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면
 | roll/pitch (`read_angle`) | 가속도 `atan2` | 구현 (공장 공식과 다를 수 있음) | P0 |
 | 배터리 전압 | `battery_mv: null` | **미구현** | 측정 핀 미확인. 임의 값을 보내지 않음 |
 | 이벤트 로그 파일 (`dglog.txt`) | — | **미구현** | USB 시리얼 기록으로 대체 |
-| 실제 보행 (`MechDog.move`) | `dg_gait` HIWONDER | **검증 필요 (라이브러리 없음)** | 10-3 |
-| 서보 오프셋 복원 | — | **미구현** | 10-4, 공식 `offset_setting.ino` 필요 |
+| 실제 보행 (`MechDog.move`) | `dg_gait` HIWONDER (`quad_kinematics` + `dg_servo`) | 구현, **검증 필요** | 10-3, P3~P5 |
+| 서보 오프셋 복원 | 시리얼 `offsets set` (NVS, 공장 형식) | 구현, **검증 필요** | 10-4 |
 
 ### 10-2. 의도한 차이 (dgbridge 대비)
 
@@ -301,39 +301,69 @@ A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면
 5. **세션 전달 방식.** dgmqtt는 실행할 때 USB로 세션을 받았다. 0.4.0-a4는 USB 시리얼 `session <hex>`로 받아 NVS에 저장한다. `python -m localization.robot.arduino_setup session`이 이 일을 한다.
 6. **추가 필드.** telemetry와 status에 `src:"arduino"`, `fw`, `gait`를 추가했다. PC는 `gait:"dry"`이면 이동을 거부한다(`nav.follow` 사전 점검).
 
-### 10-3. 보행 백엔드 — 미검증 항목
+### 10-3. 보행 백엔드 (11-23 Hiwonder 자료 확인)
 
-**공식 라이브러리.** Hiwonder wiki §5에 있는 `MechDog_Arduino.zip`이다(Google Drive 배포, 소스 비공개).
-- wiki 예제로 확인한 것: `#include "HW_MechDog.h"`, `MechDog mechdog; mechdog.MechDog_init(); mechdog.move(step, turn)`.
-- 인자 의미는 MicroPython과 같다: step mm(+ 전진), turn °(+ 좌).
-- 이 저장소와 이 PC에는 라이브러리가 **없다**.
+**확인한 자료.** 둘 다 `vendor_tmp/`에 두고 읽기만 했다. git에서 제외했고 실행하지 않았다.
+- `MechDog_Arduino.zip` v1.2.5
+  - 헤더 `quad_kinematics.h`, `mech_base_types.h`와 미리 컴파일된 `MechDog_Arduino.a`만 있다.
+  - 빌드 툴체인은 esp-2021r2-patch5 gcc 8.4.0으로, 우리 core 2.0.17과 같다.
+- `Arduino Programming Projects.zip` (wiki 예제)
+  - 각 예제 폴더에 `HW_MechDog.*`, `pwm_servo.*`, `Servo.*`, `Hiwonder.*`, `offset_setting.ino`가 있다.
 
-**라이브러리 헤더·소스에서 확인해야 할 것** (`DGA_GAIT_HIWONDER` 빌드 전):
-1. 서보 구동 방식(PWM 핀 / 버스 서보 / 보조 MCU). 추측해서 구현하지 않는다.
-2. `move()`가 블로킹인지, 내부 태스크가 있는지.
-3. `MechDog_init()`이 I2C(SDA22/SCL23)나 IMU(MPU6050 드라이버)를 초기화해서 우리 `Wire` 사용과 충돌하는지.
-4. 오프셋 저장 위치(NVS / EEPROM)와 읽기·쓰기 함수.
+**확인된 사실 (코드 기준)**
 
-**절차:**
-1. zip을 새 폴더에 풀어 위 항목을 읽는다.
-2. 충돌이 없으면 `config.h`의 `DGA_GAIT`를 `DGA_GAIT_HIWONDER`로 바꾼다.
-3. 컴파일한다.
-4. 거치대에서 P3·P4를 진행한다.
+| 항목 | 내용 |
+|---|---|
+| 걸음새 엔진 | `quad_kinematics`(라이브러리). `begin(cb)`이 20 ms `esp_timer`(`pose_control_timer`)를 만든다. 서보 출력은 콜백 `cb(servo_index, pulse_us, duration_ms)`로 나간다. `move()`는 목표만 바꾼다(비블로킹) |
+| `MechDog::move` (예제) | `move(speed_x, angle_rate_deg_s)` → `quad_kinematics::move(speed_x, rad/s)`. MicroPython `move(step_mm, turn_deg)`와 **같은 숫자를 쓰는지 미확인**이다. 그래서 `DGA_GAIT_STEP_SCALE`·`DGA_GAIT_TURN_SCALE`을 1.0으로 두었다. P4·P5에서 측정한다 |
+| 초기화 (예제) | 서보 초기화 → `begin` → 1 s 대기 → 기본 발끝 `{59.25,46,-80} {-71.25,46,-80} {59.25,-46,-80} {-71.25,-46,-80}` mm로 1 s 동안 이동 → `set_gait_params(150, 200, 25)` |
+| 서보 | PWM 10채널. GPIO 25 26 27 14 16 17 15 2 0 4, LEDC 채널 0~9, 50 Hz 16 bit, 500~2500 µs. 다리별 제한: 좌 허벅지 500~2300, 좌 종아리 900~1900, 우 허벅지 700~2500, 우 종아리 1100~2100. 5 ms 타이머가 선형으로 램프한다 |
+| 오프셋 저장 | 서보: NVS `mechdog`/`offset_s1..8`, µs, ±125. 조향: NVS `move_angle`/`offset`(라이브러리가 `begin`에서 읽음) |
+| I2C·IMU | 예제 `IIC1 = TwoWire(0)`, SDA22/SCL23은 우리 센서와 같은 버스다. `MechDog_init()`은 I2C를 쓰지 않는다. MPU6050은 `homeostasis()`에서만 쓴다. **0.4.0-a4는 예제 파일(`HW_MechDog`, `Hiwonder`, MPU6050)을 쓰지 않는다** |
 
-라이브러리가 없으면 빌드가 `#error`로 멈추도록 해 두었다.
+**0.4.0-a4의 HIWONDER 백엔드**
+- `dg_servo`: 위 사실로 새로 작성한 서보 드라이버다. 예제 파일은 복사하지 않았다.
+- 걸음새는 라이브러리의 `quad_kinematics`를 쓴다.
+- **부팅할 때 다리를 움직이지 않는다.** 아래 두 조건이 모두 맞아야 일어선다.
+  - 운영자가 USB 시리얼에 `gait on`을 입력한다.
+  - NVS에 오프셋 9개가 모두 있다.
+- 그 전에는 이동 명령을 `gait_not_ready`로 거부한다.
+
+**빌드 방법:**
+1. Arduino IDE → Sketch → Include Library → Add .ZIP Library → `MechDog_Arduino.zip`을 고른다. MPU6050 라이브러리는 필요 없다.
+2. `config.h`에서 `#define DGA_GAIT DGA_GAIT_HIWONDER`로 바꾼다.
+3. 업로드한다.
+
+11-23에 확인한 빌드:
+- DRY: 경고 0, flash 72%
+- HIWONDER + 라이브러리: 경고 0, flash 73%
+- HIWONDER, 라이브러리 없음: `quad_kinematics.h` 없음 오류로 멈춤
+
+**아직 미검증:** 실제 걸음, STOP 지연, step·turn 숫자의 의미, 서보 방향과 번호 대응.
 
 ### 10-4. 서보 오프셋 복원 (보행 전에 반드시)
 
-- **현재 상태.** 11-23에 MicroPython 공장 이미지를 다시 쓴 뒤 오프셋이 전부 0이었다. 그 뒤 Arduino를 업로드했다. wiki에 따르면 Arduino 업로드는 저장된 오프셋을 지운다.
-- **백업값.** `services/localization/src/localization/robot/wifi_diag.py`의 `OFFSETS_BACKUP`에 있다(11-11 측정).
-  - `mechdog-01`: `[9, -59, 20, -14, 5, 58, 2, -45, -2]`, angle offset `-2`
-- **공식 절차 (wiki §5.1.2):**
-  1. 라이브러리 예제 `offset_setting.ino`의 `MechDog_offset` 9원소 배열에 백업값을 넣는다.
-  2. 한 번 업로드한다.
-  3. 시리얼 출력에서 값을 읽어 백업과 같은지 확인한다.
-  4. 그다음 0.4.0-a4(HIWONDER)를 업로드한다.
-- angle offset −2의 Arduino 쪽 대응 항목은 **미확인**이다.
-- 이 절차는 라이브러리를 받기 전에는 할 수 없다. **확인 전에는 P3 이후로 진행하지 않는다.**
+현재 상태는 오프셋 0이다. 11-23에 MicroPython 공장 이미지를 다시 썼고, 그 뒤 Arduino를 업로드했다.
+
+**백업값** (11-11, MicroPython `read_all_offset()`, `read_angleoffset()`):
+- `read_all_offset` = `[9, -59, 20, -14, 5, 58, 2, -45, -2]`
+- `read_angleoffset` = `-2`
+
+**Arduino 순서로 바꾸면** (조향, 서보1..8): **`-2, 9, -59, 20, -14, 5, 58, 2, -45`**
+- 이 변환은 **추론**이다. 근거는 다음과 같다.
+  - MicroPython 목록의 마지막 원소(−2)가 `read_angleoffset`과 같다. 그래서 MicroPython 순서는 [서보1..8, 조향]으로 본다.
+  - 단위(µs, ±125)도 같은 Hiwonder 드라이버 계열이라 같다고 본다.
+- 처음 일어선 자세로 확인한다. 다리 각도가 이상하면 바로 전원을 끈다.
+
+**절차** (USB 시리얼 115200, Newline, 펌웨어는 HIWONDER 빌드):
+1. 로봇을 거치대에 올린다(다리가 바닥에 닿지 않게). 배터리를 켠다.
+2. `offsets` 입력 → 현재 값과 `present=0/1`을 확인한다.
+3. `offsets set -2,9,-59,20,-14,5,58,2,-45` 입력 → `ok=1`인지, 읽어 들인 값이 같은지 확인한다.
+   - NVS 쓰기라 서보가 돌기 전에만 가능하다.
+4. `gait on` 입력 → **다리가 1초 동안 기본 자세로 움직인다.** 좌우 대칭인지, 한 다리만 꺾이지 않았는지 본다.
+5. 이상하면 전원 스위치를 끈다. 오프셋을 고친 뒤 재부팅하고 2번부터 다시 한다.
+
+공장 예제 `offset_setting.ino`도 같은 NVS 키를 쓴다. 다만 MPU6050 라이브러리가 있어야 빌드되므로, 우리 펌웨어의 `offsets set`으로 대신한다.
 
 ### 10-5. 실물 시험 순서 (사용자가 직접 업로드·실행)
 
@@ -342,7 +372,7 @@ A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면
 | P0 | 0.4.0-a4 DRY | 부팅, `selftest`, 세션 설정, telemetry·status 수신 | `DGA ST done fail=0`, `robot --mqtt status` 정상, `gait:"dry"` |
 | P1 | DRY | STOP / E-STOP / CLEAR_ESTOP, heartbeat 끊김, Wi-Fi drop → `link_lost` 래치 | 상태 줄 `es=1 esr=...`, CLEAR 전 이동 명령 거부 |
 | P2 | DRY | 명령 계약: 중복·stale·old_sequence·session·범위 오류 → rejected 사유 | 결과 사유가 dgmqtt와 같음 |
-| P3 | HIWONDER | 오프셋 복원·검증, 기본 자세 유지 (거치대) | 10-4 확인, 자세 정상 |
+| P3 | HIWONDER | 오프셋 복원(`offsets set`)·`gait on` 기본 자세 (거치대) | 10-4 확인, 자세 대칭 |
 | P4 | HIWONDER | 짧은 전진 (step 50, 500→1100 ms)과 STOP 지연 | 실제 거리 측정, `gait` 최대 지연 |
 | P5 | HIWONDER | 좌·우 15°/30° 회전 | 실제 회전각, 회전 중심 이동 |
 | P6 | HIWONDER | motioncal M0~M2 | 실측 CSV |

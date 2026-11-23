@@ -48,6 +48,8 @@ def preflight(link) -> list[str]:
         out.append("ultrasonic not valid")
     if tel.get("gait") == "dry":
         out.append("firmware gait backend is DRY (no servo): the robot cannot walk - rebuild with DGA_GAIT_HIWONDER")
+    elif tel.get("gait") and tel.get("gait_state") != "ready":
+        out.append(f"gait not started ({tel.get('gait_state')}): offsets set + USB `gait on` first (README 10-4)")
     return out
 
 

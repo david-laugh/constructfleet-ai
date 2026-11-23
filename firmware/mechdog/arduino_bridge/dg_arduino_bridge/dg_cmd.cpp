@@ -202,6 +202,10 @@ void cmd_on_message(const char *data, int len, bool retain) {
         result(cid, c.has_seq, c.seq, "rejected", "unknown_action");
         send = false;
       }
+      if (send && act_is_motion(c.act) && !gait_ready()) {  // HIWONDER before `gait on` / without offsets
+        result(cid, c.has_seq, c.seq, "rejected", "gait_not_ready");
+        send = false;
+      }
       if (send && xQueueSend(q_req, &q, 0) != pdTRUE) result(cid, c.has_seq, c.seq, "rejected", "busy");
       break;
     }
