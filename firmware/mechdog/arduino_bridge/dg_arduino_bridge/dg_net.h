@@ -18,5 +18,7 @@ struct TelFields {
   int imu_addr;
   uint32_t imu_n, imu_age_ms;
   float ax, ay, az, gx, gy, gz;
+  // A-3: sonar_n / sonar_age_ms describe sonar_cm (REAL when sonar_n > 0)
+  uint32_t sonar_n, sonar_age_ms;
 };
 int build_payload(char *buf, int cap, int target, const TelFields &f);

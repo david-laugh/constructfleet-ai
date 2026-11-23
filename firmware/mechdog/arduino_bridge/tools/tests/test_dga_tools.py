@@ -44,16 +44,18 @@ def _payload_format() -> str:
 def test_payload_head_fits_configured_size_with_worst_case_fields():
     fmt = _payload_format().replace("%lu", "%d")
     # IMU values come from int16 / scale: |a| <= 2 g, |g| <= 512 dps (factory CTRL2/CTRL3 ranges)
-    worst = ("mechdog-01", "0.2.0-a2", "ffffff", 4294967295, 4294967295, 4294967295, 4294967295, -99999.99, -9999.9,
+    # sonar_cm real range 0..6553.5; the old -9999.9 bound is kept as the worst case
+    worst = ("mechdog-01", "0.3.0-a3", "ffffff", 4294967295, 4294967295, 4294967295, 4294967295, -99999.99, -9999.9,
              -128, 4294967295, 4294967295, 4294967295, 107, 4294967295, 4294967295, -2.0, -2.0, -2.0,
-             -512.0, -512.0, -512.0)
+             -512.0, -512.0, -512.0, 4294967295, 4294967295)
     head = fmt % worst
     for size in {int(_define("DGA_PAYLOAD_BYTES"))}:
         assert len(head) + 2 <= size, f"head {len(head)} B leaves no room: payload would exceed {size} B"
         full = head + "x" * (size - len(head) - 2) + '"}'
         d = json.loads(full)
         assert len(full) == size and d["diag"] == 1 and d["synthetic"] is True and d["src"] == "arduino"
-        assert {"imu_addr", "imu_n", "imu_age_ms", "ax", "ay", "az", "gx", "gy", "gz"} <= d.keys()
+        assert {"imu_addr", "imu_n", "imu_age_ms", "ax", "ay", "az", "gx", "gy", "gz", "sonar_n",
+                "sonar_age_ms"} <= d.keys()
 
 
 def test_mqtt_buffer_holds_configured_packet():
@@ -72,7 +74,11 @@ def test_sensor_bus_matches_factory_firmware():
     # writes: the factory IMU config (CTRL2..CTRL7) + CTRL1 |= ADDR_AI (A-2 fix); nothing else
     assert "{{0x03, 0x03}, {0x04, 0x43}, {0x05, 0x00}, {0x06, 0x11}, {0x07, 0x00}, {0x08, 0x03}}" in src
     assert src.count("wr(a, ") == 2 and "wr(a, REG_CTRL1, (uint8_t)(c1 | CTRL1_ADDR_AI))" in src
-    assert "REG_CTRL1 = 0x02, CTRL1_ADDR_AI = 0x40" in src and "0x77" not in src  # ultrasonic not touched in A-2
+    assert "REG_CTRL1 = 0x02, CTRL1_ADDR_AI = 0x40" in src
+    # A-3 sonar: factory getDistance() order, read only (no wr() to the sonar address)
+    assert (_define("DGA_SONAR_ADDR"), _define("DGA_SONAR_MS")) == ("0x77", _define("DGA_IMU_MS"))
+    assert "rd(DGA_SONAR_ADDR, SONAR_REG_HI, &hi, 1) && rd(DGA_SONAR_ADDR, SONAR_REG_LO, &lo, 1)" in src
+    assert "SONAR_REG_HI = 0x01, SONAR_REG_LO = 0x00" in src and "wr(DGA_SONAR_ADDR" not in src
 
 
 def test_control_task_never_blocks_on_shared_resources():
@@ -120,7 +126,7 @@ def test_summary_parses_status_events_and_heap():
     assert s["tick"]["max_interval_us"] == 20300 and s["tick"]["deadline_miss"] == 0
     assert s["heap_int"]["free_min"] == 178000 and s["heap_int"]["low_water"] == 160000
     assert [h["tag"] for h in s["heap_checkpoints"]] == ["boot"]
-    assert s["imu"] is None  # A1 log: no imu fields
+    assert s["imu"] is None and s["sonar"] is None  # A1 log: no sensor fields
 
 
 def test_summary_parses_imu_fields():
@@ -132,6 +138,10 @@ def test_summary_parses_imu_fields():
     s = dga_log.summarize([ev, line])
     assert s["imu"] == {"init": [{"ev": "imu_init", "t": 600, "addr": "0x6a", "config_ok": 1}], "reads": 44,
                         "errors": 1, "per_s_min": 5, "per_s_max": 5, "avg_us": 480, "max_us": 900}
+    s2 = dga_log.summarize([line + " son=40/2 spn=5 savg=900 smax=950 smaxall=1200",
+                            "1763800001100 DGA EV sonar_first t=700 addr=0x77 hi=1 lo=244 cm=50.0 us=850"])
+    assert s2["sonar"]["reads"] == 40 and s2["sonar"]["errors"] == 2 and s2["sonar"]["max_us"] == 1200
+    assert s2["sonar"]["first"][0]["cm"] == "50.0"
 
 
 def test_cli_capture_and_summary_dispatch(tmp_path, monkeypatch):

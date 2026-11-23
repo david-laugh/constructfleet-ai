@@ -4,7 +4,7 @@
 // copy secrets.example.h). Change a value, rebuild, upload: one condition per build keeps runs comparable.
 #pragma once
 
-#define DGA_VERSION "0.2.2-a2"  // A-2: + real IMU (QMI8658) read at DGA_IMU_MS. 0.1.0-a1 = A1 / A-1
+#define DGA_VERSION "0.3.0-a3"  // A-3: IMU + ultrasonic 5 Hz. 0.2.x-a2 = A-2 (IMU only), 0.1.0-a1 = A1 / A-1
 
 // ---------------------------------------------------------------- telemetry (diagnostic, SYNTHETIC)
 // Same rate / size as the production MicroPython bridge (dgmqtt 0.2.2: TEL_MS 400, ~438 B). 200 / 640 reproduces
@@ -57,7 +57,7 @@
 //   Hiwonder_IIC.IIC(1) = machine.I2C(0, scl=Pin(23), sda=Pin(22), freq=100000)   <- dg_main.py uses IIC(1)
 //   QMI8658(i2c, addr=0x6A); WhoAmI(): reg 0x00 == 0x05, else retry at 0x6B
 //   Config_apply(): 0x03=0x03 0x04=0x43 0x05=0x00 0x06=0x11 0x07=0x00 0x08=0x03 ; data: 12 B from 0x35 (accel, gyro)
-//   I2CSonar addr 0x77 (A-3, not used here)
+//   I2CSonar addr 0x77: getDistance() reads reg 1 (hi) and reg 0 (lo), (hi*256+lo)/10 cm
 #define DGA_IMU_MS 200                  // IMU read period; 0 = sensor task not started (A1 / A-1 behaviour)
 #define DGA_I2C_PORT 0
 #define DGA_I2C_SDA 22
@@ -65,10 +65,15 @@
 #define DGA_I2C_HZ 100000
 #define DGA_IMU_ADDR 0x6A
 #define DGA_IMU_ADDR_ALT 0x6B
+#define DGA_SONAR_MS 200                // A-3: ultrasonic read period; 0 = off (A-2). Must be 0 or DGA_IMU_MS
+#define DGA_SONAR_ADDR 0x77
 #define DGA_IMU_RETRY_MS 5000           // init retry period while the IMU does not answer
 #define DGA_SENSOR_CORE 1               // with the control task; lower priority, so a slow I2C read never delays a tick
 #define DGA_SENSOR_PRIO 5
 #define DGA_SENSOR_STACK 3072
+#if DGA_SONAR_MS != 0 && DGA_SONAR_MS != DGA_IMU_MS
+#error "DGA_SONAR_MS must be 0 or equal to DGA_IMU_MS (one sensor cycle)"
+#endif
 
 #define DGA_REPORT_MS 1000              // one "DGA t=..." status line per second on USB serial
 #define DGA_SERIAL_BAUD 115200

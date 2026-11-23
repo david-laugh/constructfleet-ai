@@ -104,6 +104,7 @@ def summarize(lines: list[str]) -> dict:
         "heap_d8": _heap_series(status, "d8"),
         "heap_checkpoints": heaps,
         "imu": _imu(status, events),
+        "sonar": _sonar(status, events),
         "events": len(events),
     }
     return out
@@ -119,6 +120,18 @@ def _imu(status: list[dict], events: list[dict]) -> dict | None:
     return {"init": [e for e in events if e["ev"] in ("imu_init", "imu_probe")], "reads": s[-1]["imu"][0],
             "errors": s[-1]["imu"][1], "per_s_min": min(ipn), "per_s_max": max(ipn),
             "avg_us": round(sum(iavg) / len(iavg)) if iavg else None, "max_us": s[-1]["imaxall"]}
+
+
+def _sonar(status: list[dict], events: list[dict]) -> dict | None:
+    """A-3: "son=<ok total>/<err total> spn=<reads this second> savg=<us> smax=<us> smaxall=<us>"."""
+    s = [x for x in status if isinstance(x.get("son"), list)]
+    if not s or (not s[-1]["son"][0] and not s[-1]["son"][1]):
+        return None
+    spn = [x["spn"] for x in s[1:]] or [s[0]["spn"]]
+    savg = [x["savg"] for x in s if x.get("spn")]
+    return {"first": [e for e in events if e["ev"] in ("sonar_first", "sonar_first_error")], "reads": s[-1]["son"][0],
+            "errors": s[-1]["son"][1], "per_s_min": min(spn), "per_s_max": max(spn),
+            "avg_us": round(sum(savg) / len(savg)) if savg else None, "max_us": s[-1]["smaxall"]}
 
 
 def _heap_series(status: list[dict], key: str) -> dict | None:

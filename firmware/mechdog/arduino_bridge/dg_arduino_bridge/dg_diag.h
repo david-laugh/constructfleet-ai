@@ -45,6 +45,7 @@ struct Stats {
   std::atomic<uint32_t> imu_n{0}, imu_err{0};                        // totals: good reads, failed reads / inits
   std::atomic<uint32_t> imu_sum_us{0}, imu_max_us{0};                // since the last report (reset by the reporter)
   std::atomic<uint32_t> imu_max_all_us{0};
+  std::atomic<uint32_t> son_n{0}, son_err{0}, son_sum_us{0}, son_max_us{0}, son_max_all_us{0};  // A-3 sonar
 };
 extern Stats g_stats;
 
