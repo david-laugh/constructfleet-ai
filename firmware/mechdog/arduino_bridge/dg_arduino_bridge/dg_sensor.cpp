@@ -15,7 +15,7 @@ static const uint8_t REG_GYRO = 0x3B;  // GX_L .. GZ_H, 6 bytes (factory read_gy
 static const uint8_t REG_CTRL1 = 0x02, CTRL1_ADDR_AI = 0x40;
 static const uint8_t CFG[][2] = {{0x03, 0x03}, {0x04, 0x43}, {0x05, 0x00}, {0x06, 0x11}, {0x07, 0x00}, {0x08, 0x03}};
 static const float ACC_LSB_PER_G = 16384.0f;  // +-2 g
-static const float GYR_LSB_PER_DPS = 64.0f;   // +-512 dps
+static const float GYR_LSB_PER_DPS = 128.0f;  // CTRL3 0x43: gFS=100 -> +-256 dps (64 read 2x: P5 11-24)
 static const uint8_t SONAR_REG_HI = 0x01, SONAR_REG_LO = 0x00;  // factory getDistance(), read only
 
 static TwoWire g_wire(DGA_I2C_PORT);
