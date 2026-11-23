@@ -3,6 +3,7 @@
 #include "config.h"
 #include "dg_diag.h"
 #include "dg_mqtt.h"
+#include "dg_sensor.h"
 #include "dg_wifi.h"
 #include "secrets.h"
 
@@ -15,10 +16,14 @@ int build_payload(char *buf, int cap, int target, const TelFields &f) {
   int n = snprintf(buf, cap,
                    "{\"robot_id\":\"%s\",\"diag\":1,\"synthetic\":true,\"src\":\"arduino\",\"fw\":\"%s\","
                    "\"boot_id\":\"%s\",\"seq\":%lu,\"t_ms\":%lu,\"tick\":%lu,\"tick_t_ms\":%lu,\"yaw_deg\":%.2f,"
-                   "\"sonar_cm\":%.1f,\"rssi\":%d,\"int_free\":%lu,\"int_largest\":%lu,\"pub_prev_us\":%lu,\"pad\":\"",
+                   "\"sonar_cm\":%.1f,\"rssi\":%d,\"int_free\":%lu,\"int_largest\":%lu,\"pub_prev_us\":%lu,"
+                   "\"imu_addr\":%d,\"imu_n\":%lu,\"imu_age_ms\":%lu,\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
+                   "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,\"pad\":\"",
                    f.robot_id, DGA_VERSION, f.boot_id, (unsigned long)f.seq, (unsigned long)f.t_ms,
                    (unsigned long)f.tick, (unsigned long)f.tick_t_ms, (double)f.yaw_deg, (double)f.sonar_cm, f.rssi,
-                   (unsigned long)f.int_free, (unsigned long)f.int_largest, (unsigned long)f.pub_prev_us);
+                   (unsigned long)f.int_free, (unsigned long)f.int_largest, (unsigned long)f.pub_prev_us, f.imu_addr,
+                   (unsigned long)f.imu_n, (unsigned long)f.imu_age_ms, (double)f.ax, (double)f.ay, (double)f.az,
+                   (double)f.gx, (double)f.gy, (double)f.gz);
   if (n < 0 || n + 2 >= cap) return 0;
   int pad = target - n - 2;
   if (pad < 0) pad = 0;
@@ -39,10 +44,14 @@ static void report(uint32_t now, uint32_t t0, uint32_t &tick_prev) {
   // attempt (up to network timeout). Seen on hardware 11-23: NET task stalled ~0.5 s at every failed connect.
   // Only query while connected; ob=-1 means "not measured".
   int ob = mqtt_up() ? mqtt_outbox() : -1;
+  static uint32_t imu_prev = 0;  // A-2: good IMU reads since the last report
+  uint32_t imu_n = g_stats.imu_n.load(), ipn = imu_n - imu_prev, isum = g_stats.imu_sum_us.exchange(0);
+  imu_prev = imu_n;
   Serial.printf(
       "DGA t=%lu up=%lu ws=%d rssi=%d mq=%d tx=%lu txe=%lu skip=%lu late=%lu slow=%lu to=%lu obf=%lu ob=%d "
       "pn=%lu pavg=%lu pmax=%lu pmaxall=%lu fs=%lu/%lu wd=%lu wf=%lu wsp=%lu wr=%ld md=%lu mc=%lu me=%lu errno=%ld "
-      "tk=%lu tkmax=%lu tklate=%lu tkmaxall=%lu tkmiss=%lu tkbig=%lu int=%lu/%lu/%lu d8=%lu/%lu/%lu\n",
+      "tk=%lu tkmax=%lu tklate=%lu tkmaxall=%lu tkmiss=%lu tkbig=%lu int=%lu/%lu/%lu d8=%lu/%lu/%lu "
+      "imu=%lu/%lu ipn=%lu iavg=%lu imax=%lu imaxall=%lu\n",
       (unsigned long)now, (unsigned long)((now - t0) / 1000), (int)wifi_state(), wifi_rssi(), (int)mqtt_up(),
       (unsigned long)g_stats.tx.load(), (unsigned long)g_stats.txe.load(), (unsigned long)g_stats.tx_skip.load(),
       (unsigned long)g_stats.tel_late.load(), (unsigned long)g_stats.tx_slow.load(), (unsigned long)g_stats.tx_to.load(),
@@ -57,7 +66,10 @@ static void report(uint32_t now, uint32_t t0, uint32_t &tick_prev) {
       (unsigned long)g_stats.tick_max_int_us.exchange(0), (unsigned long)g_stats.tick_max_late_us.exchange(0),
       (unsigned long)g_stats.tick_max_int_all_us.load(), (unsigned long)g_stats.tick_miss.load(),
       (unsigned long)g_stats.tick_big.load(), (unsigned long)h.int_free, (unsigned long)h.int_largest,
-      (unsigned long)h.int_min, (unsigned long)h.d8_free, (unsigned long)h.d8_largest, (unsigned long)h.d8_min);
+      (unsigned long)h.int_min, (unsigned long)h.d8_free, (unsigned long)h.d8_largest, (unsigned long)h.d8_min,
+      (unsigned long)imu_n, (unsigned long)g_stats.imu_err.load(), (unsigned long)ipn,
+      (unsigned long)(ipn ? isum / ipn : 0), (unsigned long)g_stats.imu_max_us.exchange(0),
+      (unsigned long)g_stats.imu_max_all_us.load());
   tick_prev = tick;
 }
 
@@ -123,8 +135,11 @@ static void net_task(void *) {
         Snapshot s = {};
         g_snap.read(s);  // newest control snapshot; on a (rare) collision the previous values are sent
         HeapSnap h = heap_snap();
+        ImuSample im = {};
+        imu_latest(im);  // newest sample only; a slow bus never delays the publish
         TelFields f = {DGA_ROBOT_ID, g_boot, ++seq, now, s.tick, s.t_ms, s.yaw_deg, s.sonar_cm, wifi_rssi(),
-                       h.int_free, h.int_largest, pub_prev};
+                       h.int_free, h.int_largest, pub_prev, imu_addr(), im.n, im.n ? now - im.t_ms : 0,
+                       im.ax, im.ay, im.az, im.gx, im.gy, im.gz};
         int len = build_payload(g_buf, sizeof(g_buf), DGA_PAYLOAD_BYTES, f);
         if (first_pub) heap_print("first_pub_before");
         pub_prev = mqtt_publish(DGA_TOPIC, g_buf, len);

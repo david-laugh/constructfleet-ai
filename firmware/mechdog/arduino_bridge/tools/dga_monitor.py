@@ -113,7 +113,8 @@ def main(argv=None) -> int:
         rec = {"pc_t": round(t, 3), "len": len(m.payload)}
         if d:
             rec.update(boot_id=d.get("boot_id"), seq=d.get("seq"), t_ms=d.get("t_ms"), pub_prev_us=d.get("pub_prev_us"),
-                       int_free=d.get("int_free"))
+                       int_free=d.get("int_free"), imu_n=d.get("imu_n"), imu_age_ms=d.get("imu_age_ms"),
+                       gz=d.get("gz"))
         f.write(json.dumps(rec) + "\n")
 
     def on_disconnect(cl, u, flags, rc, props=None):

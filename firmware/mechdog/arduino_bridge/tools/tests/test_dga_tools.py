@@ -43,14 +43,17 @@ def _payload_format() -> str:
 
 def test_payload_head_fits_configured_size_with_worst_case_fields():
     fmt = _payload_format().replace("%lu", "%d")
-    worst = ("mechdog-01", "0.1.0-a1", "ffffff", 4294967295, 4294967295, 4294967295, 4294967295, -99999.99, -9999.9,
-             -128, 4294967295, 4294967295, 4294967295)
+    # IMU values come from int16 / scale: |a| <= 2 g, |g| <= 512 dps (factory CTRL2/CTRL3 ranges)
+    worst = ("mechdog-01", "0.2.0-a2", "ffffff", 4294967295, 4294967295, 4294967295, 4294967295, -99999.99, -9999.9,
+             -128, 4294967295, 4294967295, 4294967295, 107, 4294967295, 4294967295, -2.0, -2.0, -2.0,
+             -512.0, -512.0, -512.0)
     head = fmt % worst
-    for size in {438, int(_define("DGA_PAYLOAD_BYTES"))}:
+    for size in {int(_define("DGA_PAYLOAD_BYTES"))}:
         assert len(head) + 2 <= size, f"head {len(head)} B leaves no room: payload would exceed {size} B"
         full = head + "x" * (size - len(head) - 2) + '"}'
         d = json.loads(full)
         assert len(full) == size and d["diag"] == 1 and d["synthetic"] is True and d["src"] == "arduino"
+        assert {"imu_addr", "imu_n", "imu_age_ms", "ax", "ay", "az", "gx", "gy", "gz"} <= d.keys()
 
 
 def test_mqtt_buffer_holds_configured_packet():
@@ -59,6 +62,16 @@ def test_mqtt_buffer_holds_configured_packet():
     pkt = 1 + 4 + 2 + len(topic.group(1)) + int(_define("DGA_PAYLOAD_BYTES"))
     assert int(_define("DGA_PAYLOAD_BYTES")) <= int(_define("DGA_PAYLOAD_MAX"))
     assert pkt <= int(_define("DGA_MQTT_BUFFER")), pkt
+
+
+def test_sensor_bus_matches_factory_firmware():
+    """Decoded from MechDog_260306 Hiwonder_IIC.py: IIC(1) = I2C(0, scl=23, sda=22, 100 kHz), QMI8658 0x6A / 0x6B."""
+    assert (_define("DGA_I2C_PORT"), _define("DGA_I2C_SDA"), _define("DGA_I2C_SCL")) == ("0", "22", "23")
+    assert (_define("DGA_I2C_HZ"), _define("DGA_IMU_ADDR"), _define("DGA_IMU_ADDR_ALT")) == ("100000", "0x6A", "0x6B")
+    src = re.sub(r"//.*", "", (SK / "dg_sensor.cpp").read_text(encoding="utf-8"))
+    # the only writes are the factory IMU config (CTRL2..CTRL7); no other register is written
+    assert "{{0x03, 0x03}, {0x04, 0x43}, {0x05, 0x00}, {0x06, 0x11}, {0x07, 0x00}, {0x08, 0x03}}" in src
+    assert src.count("wr(a, ") == 1 and "0x77" not in src  # ultrasonic not touched in A-2
 
 
 def test_control_task_never_blocks_on_shared_resources():
@@ -106,6 +119,18 @@ def test_summary_parses_status_events_and_heap():
     assert s["tick"]["max_interval_us"] == 20300 and s["tick"]["deadline_miss"] == 0
     assert s["heap_int"]["free_min"] == 178000 and s["heap_int"]["low_water"] == 160000
     assert [h["tag"] for h in s["heap_checkpoints"]] == ["boot"]
+    assert s["imu"] is None  # A1 log: no imu fields
+
+
+def test_summary_parses_imu_fields():
+    line = ("1763800009000 DGA t=9000 up=9 ws=2 rssi=-40 mq=1 tx=9 txe=0 skip=0 late=0 slow=0 to=0 obf=0 ob=0 pn=5 "
+            "pavg=1800 pmax=1900 pmaxall=1900 fs=0/0 wd=0 wf=0 wsp=0 wr=0 md=0 mc=1 me=0 errno=0 tk=50 tkmax=20100 "
+            "tklate=0 tkmaxall=20100 tkmiss=0 tkbig=0 int=170000/110000/169000 d8=170000/110000/169000 "
+            "imu=44/1 ipn=5 iavg=480 imax=520 imaxall=900")
+    ev = "1763800001000 DGA EV imu_init t=600 addr=0x6a config_ok=1"
+    s = dga_log.summarize([ev, line])
+    assert s["imu"] == {"init": [{"ev": "imu_init", "t": 600, "addr": "0x6a", "config_ok": 1}], "reads": 44,
+                        "errors": 1, "per_s_min": 5, "per_s_max": 5, "avg_us": 480, "max_us": 900}
 
 
 def test_cli_capture_and_summary_dispatch(tmp_path, monkeypatch):
