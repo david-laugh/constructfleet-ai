@@ -1,7 +1,9 @@
-# MechDog Arduino bridge — Phase A1 (Wi-Fi·MQTT 통신 PoC)
+# MechDog Arduino bridge — Phase A1 통신 PoC + A-1~A-3 센서 부하 시험
 
-> **상태: 코드 작성과 빌드(컴파일·링크) 확인까지만 했다. 실제 MechDog 업로드와 실물 시험은 아직 하지 않았다.**
-> 이 펌웨어는 **로봇을 움직이지 않는다.** 서보, IMU, 초음파, 배터리를 건드리지 않고, 명령 토픽도 구독하지 않는다.
+> **상태 (11-23):** 실물 MechDog에서 T3–T7(400 ms·438 B)과 A-1(200 ms·640 B), A-2(+IMU 5 Hz), A-3(+초음파 5 Hz)을
+> 했고 모두 통신 판정 기준을 통과했다. 결과: `docs/reports/member-04/2026-11-22-mechdog-arduino-bridge-a0-a1.md`.
+> 이 펌웨어는 **로봇을 움직이지 않는다.** 서보·배터리를 건드리지 않고 명령 토픽도 구독하지 않는다.
+> 현재 기본값(0.3.0-a3)은 IMU(QMI8658)와 초음파를 **읽기만** 한다(IMU 설정 레지스터 쓰기 제외, 아래 9장).
 
 기존 MicroPython 브리지(`../dogistics_bridge/dgmqtt.py`, `dgbridge.py`)는 수정하지 않는다. 이 폴더는 그와 별개인 Arduino(C++) 비교용 펌웨어다.
 목적은 "MicroPython에서 생긴 TCP 송신 정체(ETIMEDOUT)와 IDF heap 고갈이 Arduino(ESP-IDF 5.5)에서도 같은 조건에서 생기는가",
@@ -16,10 +18,11 @@ arduino_bridge/
 │   ├── config.h                  주기·크기·타임아웃 등 비밀이 아닌 설정 (조건 1개 = 빌드 1번)
 │   ├── secrets.example.h         → secrets.h로 복사해 Wi-Fi·브로커·토픽 입력 (secrets.h는 git 제외)
 │   ├── dg_control.*              가상 20 ms Control Tick (코어 1, 우선순위 10)
-│   ├── dg_net.*                  NET 태스크 (코어 0): Wi-Fi·MQTT 단계 실행, 400 ms 진단 텔레메트리, 1초 상태 줄, 시리얼 명령
+│   ├── dg_net.*                  NET 태스크 (코어 0): Wi-Fi·MQTT 단계 실행, 진단 텔레메트리(DGA_TEL_MS), 1초 상태 줄, 시리얼 명령
 │   ├── dg_wifi.*                 Wi-Fi 관리자 (non-blocking 상태 기계, 끊김 사유 코드, 3→30 s 백오프)
 │   ├── dg_mqtt.*                 MQTT 관리자 (esp-mqtt: 자체 태스크에서 연결·keepalive·재접속)
-│   └── dg_diag.*                 heap 측정, 카운터(atomic), 제어→네트워크 최신값 1칸(seqlock)
+│   ├── dg_diag.*                 heap 측정, 카운터(atomic), 제어→네트워크 최신값 1칸(seqlock)
+│   └── dg_sensor.*               센서 태스크 (A-2/A-3, 코어 1, 우선순위 5): I2C로 IMU·초음파를 DGA_IMU_MS마다 읽기
 └── tools/
     ├── dga_log.py                USB 시리얼 기록(capture) + 요약(summary)
     ├── dga_monitor.py            PC에서 브로커가 실제 전달한 메시지 수·유실·간격 측정 (구독만)
@@ -130,6 +133,8 @@ publish 방식은 `config.h`의 `DGA_PUB_MODE`로 고른다.
 | `tkmaxall` `tkmiss` `tkbig` | 부팅 후 최대 간격 / 5 ms 넘게 늦은 Tick 누적 / 40 ms 넘는 간격 누적 |
 | `int=a/b/c` | MALLOC_CAP_INTERNAL\|8BIT free / largest block / 부팅 후 최저 |
 | `d8=a/b/c` | MALLOC_CAP_8BIT: MicroPython `idf_heap_info(HEAP_DATA)`와 같은 종류. 단 MicroPython은 GC 영역을 미리 떼어 가므로 **절대값은 비교할 수 없고 변화량만 비교한다** |
+| `imu=a/b` `ipn` `iavg` `imax` `imaxall` | (A-2~) IMU 읽기 성공/실패 누적 / 직전 1초 읽기 수(정상 5) / 평균·최대 µs / 부팅 후 최대 µs |
+| `son=a/b` `spn` `savg` `smax` `smaxall` | (A-3) 초음파 읽기, 같은 형식 |
 
 `DGA HEAP <tag>` 체크포인트: `boot`, `wifi_before`, `wifi_up`, `mqtt_before`, `mqtt_up`, `first_pub_before/after`, `wifi_lost`, `mqtt_down`, `mqtt_stopped`
 
@@ -218,13 +223,38 @@ set PY=services\localization\.venv\Scripts\python.exe
 - 펌웨어를 바꿀 때마다 업로드가 필요하다. MicroPython으로 돌아갈 때는 2장의 전체 이미지 복구를 쓴다. 매번 오프셋 확인을 반복해야 하므로 조건 순서를 미리 정한다.
 - 한계: A1에는 실제 센서 I2C 호출이 없다. E1에서 바뀐 변수 중 하나(센서 I2C 부하)는 A2 전까지 같게 만들 수 없다.
 
-## 8. Phase A2–A4 이식 계획 (이번에는 구현하지 않음)
+## 8. Phase A2–A4 이식 계획 (A2 센서 읽기만 구현, A3·A4는 미구현)
 
 | 단계 | 넣을 위치 | 내용 |
 |---|---|---|
-| A2 Sensor | Control 태스크 안 | IMU(QMI8658인지 MPU6050인지 먼저 확인), 초음파 I2C, 배터리. `Snapshot`에 필드를 추가한다(최신값 1칸 유지) |
+| A2 Sensor | **별도 센서 태스크** (A-2/A-3에서 구현, 9장) | IMU·초음파는 구현하고 실물에서 확인했다. I2C는 대기하므로 Control 안이 아니라 낮은 우선순위 태스크에 두었다. 남은 것: 배터리 전압(핀 미확인), dgbridge의 초음파 보정·필터 |
 | A3 Command | esp-mqtt 이벤트(MQTT_EVENT_DATA) → 검증 → 1칸 mailbox → Control | 기존 토픽 `dogistics/robots/<id>/command`(QoS 1), session_id·boot_id·sequence·ttl(robot_t_ms)·command_id 중복을 `dgmqtt._on_msg`와 같은 규칙으로 처리. STOP·E-STOP은 atomic 플래그로 Control이 매 Tick 확인. `command_result`는 NET 태스크가 즉시 발행 |
 | A4 Controller | Control 태스크 | `dgbridge.loop_once()` 상태 기계를 그대로 이식: heading hold 60 ms, 초음파 정지·거리 예산·near lock·jump check, heartbeat 1.5 s, 명령 시간 제한, link-lost E-STOP 래치 |
 
 기존 PC 클라이언트(`services/localization/src/localization/robot/mqtt_link.py`)는 A3에서 운영 telemetry·status·command_result JSON 필드를 같게 맞추면 수정 없이 재사용할 수 있다(필드 목록: `dgmqtt._telemetry`, `_status`, `_result`).
 A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면 안 된다.
+
+## 9. A-1~A-3 시험 조건과 센서 (11-23)
+
+| 시험 | `config.h` | 결과 (보고서 절) |
+|---|---|---|
+| A-1 | `DGA_TEL_MS 200`, `DGA_PAYLOAD_BYTES 640`, `DGA_IMU_MS 0` | 통과 (5-6) |
+| A-2 | A-1 + `DGA_IMU_MS 200`, `DGA_SONAR_MS 0` | 통과, IMU 읽기 버그 2건 수정 (5-7·5-8) |
+| A-3 (현재 기본값) | A-2 + `DGA_SONAR_MS 200` | 통과 (5-9) |
+
+각 시험은 660 s다. `dga_log.py capture --cmd 120:"wifi drop" --cmd 300:"wifi drop"`과 `dga_monitor.py`를 함께 쓴다.
+
+**센서 버스** — Hiwonder 문서에 없어서 공장 MicroPython 이미지(`MechDog_260306_0x000.bin`)의 frozen `Hiwonder_IIC.py`를 해독했다.
+
+| 항목 | 값 |
+|---|---|
+| 버스 | `IIC(1)` = `machine.I2C(0, scl=23, sda=22, freq=100000)` → `DGA_I2C_*` |
+| IMU | QMI8658, 0x6A(응답 없으면 0x6B), WHO_AM_I(0x00) = 0x05 |
+| IMU 설정 | 공장 `Config_apply` 6개(0x03=0x03, 0x04=0x43, 0x05=0, 0x06=0x11, 0x07=0, 0x08=0x03) + CTRL1(0x02)에 0x40(ADDR_AI) 추가 |
+| IMU 데이터 | 0x35부터 12 B, little endian, ±2 g / ±512 dps로 환산 |
+| 초음파 | 0x77, 레지스터 1(상위)·0(하위)을 1 B씩 읽어 (상위×256+하위)/10 = cm (원시값, dgbridge 보정 미적용) |
+
+- **CTRL1에 쓰는 이유**: 전원을 켠 직후에는 주소 자동 증가가 꺼져 있다. 그 상태에서 블록으로 읽으면 같은 레지스터 값만 반복된다(A-2 run 1).
+- **MicroPython도 같은 문제가 있을 수 있다(미확인).** 공장 드라이버는 CTRL1을 쓰지 않는다.
+- **부팅 시 자가 점검**: `DGA EV imu_check`가 레지스터를 하나씩 읽은 값과 블록으로 읽은 값을 나란히 출력한다. 두 값이 같아야 한다.
+- **초음파 모듈에는 아무것도 쓰지 않는다**(RGB LED 미사용).
