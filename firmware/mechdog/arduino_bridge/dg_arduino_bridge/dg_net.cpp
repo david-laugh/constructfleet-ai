@@ -255,7 +255,8 @@ static void serial_poll() {
 
 static void net_task(void *) {
   uint32_t t0 = millis(), t_rep = t0, tel_due = t0 + DGA_TEL_MS, tick_prev = 0;
-  bool wifi_was = false, estop_was = false;
+  bool wifi_was = false, estop_was = false, mq_was = false, status_again = false;
+  uint32_t t_mq_up = 0, t_status = t0;
   Estop esr_was = Estop::NONE;
   wifi_begin();
   char cid[48], lwt[128];
@@ -283,9 +284,23 @@ static void net_task(void *) {
     if (up && (c.estop != estop_was || c.estop_reason != esr_was)) g_cmd.status_req.store(true);
     estop_was = c.estop;
     esr_was = c.estop_reason;
+    // Retained status again 10 s after every connect and then every 30 s: after a reset the PREVIOUS boot's Last
+    // Will ("offline", retained) is published by the broker only when that dead session's keepalive expires
+    // (1.5 x 5 s), i.e. after our "online" (seen on mechdog-01, 11-23) - the late re-publish puts "online" back.
+    if (up && !mq_was) {
+      t_mq_up = now;
+      status_again = true;
+    }
+    mq_was = up;
+    if (up && status_again && now - t_mq_up >= DGA_STATUS_REPEAT_MS) {
+      status_again = false;
+      g_cmd.status_req.store(true);
+    }
+    if (up && now - t_status >= DGA_STATUS_PERIOD_MS) g_cmd.status_req.store(true);
     if (up && g_cmd.status_req.exchange(false)) {
       int len = build_status(g_tel, sizeof(g_tel), c);
       if (len) mqtt_enqueue(T_STATUS, g_tel, len, 0, true);
+      t_status = now;
     }
     if ((int32_t)(now - tel_due) >= 0 || g_cmd.tel_req.exchange(false)) {
       if ((int32_t)(now - tel_due) >= DGA_TEL_MS) {

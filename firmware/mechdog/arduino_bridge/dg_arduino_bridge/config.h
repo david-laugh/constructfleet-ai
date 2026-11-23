@@ -33,6 +33,8 @@
 #define DGA_TOPIC_PREFIX "dogistics/robots"  // <prefix>/<robot_id>/{command,telemetry,status,command_result}
 #define DGA_TEL_MS 200                  // telemetry period (A-3 verified 5 Hz; dgmqtt default was 400)
 #define DGA_TEL_MAX 1024                // telemetry / status JSON buffer
+#define DGA_STATUS_REPEAT_MS 10000      // retained status again this long after each connect (old LWT race)
+#define DGA_STATUS_PERIOD_MS 30000      // and every this long
 #define DGA_SEEN_MAX 8                  // command_id dedup window (dgmqtt SEEN_MAX)
 #define DGA_TTL_DEFAULT_MS 1000         // ttl_ms when the command has none
 #define DGA_RESULT_QOS 1                // command_result QoS (dgmqtt used 0; 1 = the broker retries, PC dedups by id)
