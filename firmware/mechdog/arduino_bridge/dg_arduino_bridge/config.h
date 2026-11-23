@@ -4,7 +4,7 @@
 // copy secrets.example.h). Change a value, rebuild, upload: one condition per build keeps runs comparable.
 #pragma once
 
-#define DGA_VERSION "0.2.0-a2"  // A-2: + real IMU (QMI8658) read at DGA_IMU_MS. 0.1.0-a1 = A1 / A-1
+#define DGA_VERSION "0.2.1-a2"  // A-2: + real IMU (QMI8658) read at DGA_IMU_MS. 0.1.0-a1 = A1 / A-1
 
 // ---------------------------------------------------------------- telemetry (diagnostic, SYNTHETIC)
 // Same rate / size as the production MicroPython bridge (dgmqtt 0.2.2: TEL_MS 400, ~438 B). 200 / 640 reproduces

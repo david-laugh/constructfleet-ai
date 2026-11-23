@@ -69,9 +69,10 @@ def test_sensor_bus_matches_factory_firmware():
     assert (_define("DGA_I2C_PORT"), _define("DGA_I2C_SDA"), _define("DGA_I2C_SCL")) == ("0", "22", "23")
     assert (_define("DGA_I2C_HZ"), _define("DGA_IMU_ADDR"), _define("DGA_IMU_ADDR_ALT")) == ("100000", "0x6A", "0x6B")
     src = re.sub(r"//.*", "", (SK / "dg_sensor.cpp").read_text(encoding="utf-8"))
-    # the only writes are the factory IMU config (CTRL2..CTRL7); no other register is written
+    # writes: the factory IMU config (CTRL2..CTRL7) + CTRL1 |= ADDR_AI (A-2 fix); nothing else
     assert "{{0x03, 0x03}, {0x04, 0x43}, {0x05, 0x00}, {0x06, 0x11}, {0x07, 0x00}, {0x08, 0x03}}" in src
-    assert src.count("wr(a, ") == 1 and "0x77" not in src  # ultrasonic not touched in A-2
+    assert src.count("wr(a, ") == 2 and "wr(a, REG_CTRL1, (uint8_t)(c1 | CTRL1_ADDR_AI))" in src
+    assert "REG_CTRL1 = 0x02, CTRL1_ADDR_AI = 0x40" in src and "0x77" not in src  # ultrasonic not touched in A-2
 
 
 def test_control_task_never_blocks_on_shared_resources():
