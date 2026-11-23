@@ -16,6 +16,15 @@
 #   import dgdiag; dgdiag.run(ssid, pw, secs=600, mqtt=None | (host, port, user, pw), tel_ms=0 | 200, ...)
 # USB Ctrl-C ends it (MQTT socket closed, Wi-Fi left as it is).
 #
+# M3 (0.3.0, 2026-11-23): the MicroPython run of the Arduino A-3 conditions. Same E1 path, plus
+#   bridge_cfg = {"idle_imu_ms": 200, "idle_sonar_ms": 200} -> passed to dgbridge.start(**cfg) (CFG of this run
+#                only; dgbridge.py is unchanged). NOTE: the factory QMI8658 object runs its OWN reader thread at its
+#                own rate; read_gyro_data() / read_angle() return its values, so the IMU bus rate is not set here.
+#   drops = (120, 300) -> at these seconds since start w.disconnect() is called once each (as the Arduino
+#                `wifi drop` command); the normal rejoin logic below brings Wi-Fi back.
+#   topic = a diag topic on the separate test broker (anonymous); tel_exact = True -> every payload is exactly
+#                tel_bytes long and carries the current gz / roll-pitch / sonar values (as the A-3 640 B payload).
+#
 # Lines (t = robot ticks_ms):
 #   DG t= up=<s since start> st=<wlan.status()> conn=<0/1> rssi=<dBm|-> idf=<free>/<largest>/<low-water> (bytes,
 #      ESP-IDF data heap = what Wi-Fi/lwIP allocate from) gc=<MicroPython GC heap free> bat=<mV> mq=<-|0|1>
@@ -29,6 +38,8 @@
 #      <returned values outside the valid range: getDistance raw outside sonar_raw_min..max, 0 for the IMU> for
 #      getDistance / read_gyro_data / read_angle (0.2.1 added the last two fields), be=<dgbridge sonar_err>/<imu_err>/<loop_err> (cumulative)
 #      cm=<calibrated sonar cm or -> bm=<dgbridge mode> mv=<_NoDog.move calls>/<non-zero calls> (cumulative)
+#      (0.3.0) gz=<dgbridge gyro z, dps or -> ang=<read_angle() values, comma list or -> (IMU value check)
+#   EV cmd_wifi_drop n=<k> at=<s>: scheduled drop (M3)
 #   EV mqtt resp_stale / resp_ok: no PINGRESP for > RESP_STALE_MS while the session is up (logged only, no drop)
 #   EV t= <event ...>           Wi-Fi status change (polled every 100 ms), rejoin, MQTT up/down, errors
 # wlan.status() codes (MicroPython esp32): 1000 IDLE, 1001 CONNECTING, 1010 GOT_IP, 200 BEACON_TIMEOUT,
@@ -37,7 +48,7 @@
 import gc
 import time
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 LOOP_MS = 20               # same cycle as the dgbridge control loop
 WIFI_POLL_MS = 100
 PRINT_MS = 1000
@@ -203,11 +214,28 @@ def _client_cls():
     return _C
 
 
+def _fnum(v, fmt="%.2f"):
+    try:
+        return fmt % float(v)
+    except Exception:
+        return None
+
+
+def _angle(v):
+    try:
+        return ",".join("%.2f" % float(x) for x in v)
+    except Exception:
+        return None
+
+
 def run(ssid, pw, secs=600, mqtt=None, tel_ms=0, tel_bytes=640, rejoin=True, idf_log=None, robot_id="mechdog-01",
-        bridge=None):
+        bridge=None, bridge_cfg=None, drops=(), topic=None, tel_exact=False):
     """mqtt: None (Wi-Fi only) or (host, port, user, password). tel_ms: 0 = no telemetry, 200 = 5 Hz.
     bridge: None, or {"sonar": I2CSonar, "imu": QMI8658, "battery": callable} -> E1 (see the header).
-    idf_log: None or 'error' / 'warning' / 'info' -> ESP-IDF driver log on the USB UART (disconnect reasons)."""
+    idf_log: None or 'error' / 'warning' / 'info' -> ESP-IDF driver log on the USB UART (disconnect reasons).
+    bridge_cfg: dgbridge CFG overrides for this run (dgbridge.start(**cfg)). drops: seconds since start at which Wi-Fi
+    is dropped once (w.disconnect()). topic: publish topic (default dogistics/robots/<id>/telemetry).
+    tel_exact: payload exactly tel_bytes long, with the current sensor values (M3)."""
     global _running
     import network
     _running = True
@@ -228,17 +256,23 @@ def run(ssid, pw, secs=600, mqtt=None, tel_ms=0, tel_bytes=640, rejoin=True, idf
         sp = _Probe(bridge["sonar"], ("getDistance",), valid={"getDistance": (
             bd.CFG["sonar_raw_min"], bd.CFG["sonar_raw_max"])}) if bridge.get("sonar") is not None else None
         ip = _Probe(bridge["imu"], ("read_gyro_data", "read_angle")) if bridge.get("imu") is not None else None
-        bd.start(nd, sonar=sp, imu=ip, battery=bridge.get("battery"), spawn=False, log_file=None, trace_max=0)
-        print("EV t=%d bridge start v=%s loop_ms=%d sonar_ms=%d imu_ms=%d sonar=%d imu=%d mode=%s" % (
-            time.ticks_ms(), bd.VERSION, bd.CFG["loop_ms"], bd.CFG["sonar_ms"], bd.CFG["imu_ms"], sp is not None,
-            ip is not None, bd._S["mode"] if bd._S["pending"] is None else bd._S["pending"][0]))
+        bd.start(nd, sonar=sp, imu=ip, battery=bridge.get("battery"), spawn=False, log_file=None, trace_max=0,
+                 **(bridge_cfg or {}))
+        print("EV t=%d bridge start v=%s loop_ms=%d sonar_ms=%d imu_ms=%d idle_slow=%s idle_sonar_ms=%d "
+              "idle_imu_ms=%d sonar=%d imu=%d mode=%s" % (
+                  time.ticks_ms(), bd.VERSION, bd.CFG["loop_ms"], bd.CFG["sonar_ms"], bd.CFG["imu_ms"],
+                  bd.CFG.get("idle_slow"), bd.CFG.get("idle_sonar_ms", -1), bd.CFG.get("idle_imu_ms", -1),
+                  sp is not None, ip is not None, bd._S["mode"] if bd._S["pending"] is None else bd._S["pending"][0]))
     bl_max = bl_sum = bl_n = 0
     bp_max = 0
     bp_min = 1 << 30
     t_lb = None
-    print("DGDIAG START v=%s mode=%s tel_ms=%d tel_bytes=%d rejoin=%d idf_log=%s secs=%d bat=%d gc=%d idf=%d/%d/%d" % (
-        VERSION, ("wifi+mqtt" if mqtt else "wifi") + ("+bridge" if bd else ""), tel_ms, tel_bytes, rejoin, idf_log, secs, _bat(), gc.mem_free(),
-        f[0], f[1], f[2]))
+    drops = sorted(int(x) for x in drops)
+    di = 0  # next scheduled drop
+    print("DGDIAG START v=%s mode=%s tel_ms=%d tel_bytes=%d exact=%d rejoin=%d idf_log=%s secs=%d drops=%s bat=%d gc=%d "
+          "idf=%d/%d/%d" % (
+              VERSION, ("wifi+mqtt" if mqtt else "wifi") + ("+bridge" if bd else ""), tel_ms, tel_bytes, tel_exact,
+              rejoin, idf_log, secs, ",".join(str(x) for x in drops) or "-", _bat(), gc.mem_free(), f[0], f[1], f[2]))
     w = network.WLAN(network.STA_IF)
     w.active(True)
     try:
@@ -246,7 +280,7 @@ def run(ssid, pw, secs=600, mqtt=None, tel_ms=0, tel_bytes=640, rejoin=True, idf
     except Exception:
         pass
     C = _client_cls() if mqtt else None
-    topic = ("dogistics/robots/%s/telemetry" % robot_id).encode()
+    topic = (topic or ("dogistics/robots/%s/telemetry" % robot_id)).encode()
     pad = "x" * max(0, tel_bytes - 90)
     c = None
     st = {"rc": 0, "wd": 0, "md": 0, "mc": 0, "tx": 0, "txe": 0, "rx": 0, "pq": 0, "pr": 0}
@@ -323,6 +357,14 @@ def run(ssid, pw, secs=600, mqtt=None, tel_ms=0, tel_bytes=640, rejoin=True, idf
                 bl_n += 1
                 if d > bl_max:
                     bl_max = d
+            # --- scheduled Wi-Fi drop (M3, as the Arduino `wifi drop` command)
+            if di < len(drops) and time.ticks_diff(now, t0) >= drops[di] * 1000:
+                di += 1
+                _ev("cmd_wifi_drop n=%d at=%d st=%d" % (di, drops[di - 1], w.status()))
+                try:
+                    w.disconnect()
+                except Exception as e:  # noqa
+                    _ev("cmd_wifi_drop err %r" % e)
             # --- Wi-Fi state (100 ms)
             if time.ticks_diff(now, t_wpoll) >= WIFI_POLL_MS:
                 t_wpoll = now
@@ -407,7 +449,18 @@ def run(ssid, pw, secs=600, mqtt=None, tel_ms=0, tel_bytes=640, rejoin=True, idf
                         if tel_ms and time.ticks_diff(now, t_tel) >= tel_ms:
                             t_tel = now
                             seq += 1
-                            msg = '{"robot_id":"%s","diag":1,"seq":%d,"t_ms":%d,"pad":"%s"}' % (robot_id, seq, now, pad)
+                            if tel_exact:
+                                gz = cm = ang = None
+                                if bd is not None:
+                                    gz = _fnum(bd._S.get("gz"))
+                                    ang = _angle(bd._S.get("angle"))
+                                    cm = _fnum(bd._S["sonar_cm"], "%.1f") if bd._sonar_ok(now) else None
+                                head = ('{"robot_id":"%s","diag":1,"seq":%d,"t_ms":%d,"gz":%s,"angle":[%s],'
+                                        '"sonar_cm":%s,"pad":"' % (robot_id, seq, now, gz or "null", ang or "",
+                                                                   cm or "null"))
+                                msg = head + "x" * max(0, tel_bytes - len(head) - 2) + '"}'
+                            else:
+                                msg = '{"robot_id":"%s","diag":1,"seq":%d,"t_ms":%d,"pad":"%s"}' % (robot_id, seq, now, pad)
                             if t_pub is not None and time.ticks_diff(now, t_pub) > pim:
                                 pim = time.ticks_diff(now, t_pub)
                             t_pub = now
@@ -450,11 +503,12 @@ def run(ssid, pw, secs=600, mqtt=None, tel_ms=0, tel_bytes=640, rejoin=True, idf
                 if bd is not None:
                     S = bd._S
                     cm = S["sonar_cm"] if bd._sonar_ok(now) else None
-                    tel += " bl=%d bla=%d bp=%d/%d so=%s gy=%s an=%s be=%d/%d/%d cm=%s bm=%s mv=%d/%d" % (
+                    tel += " bl=%d bla=%d bp=%d/%d so=%s gy=%s an=%s be=%d/%d/%d cm=%s bm=%s mv=%d/%d gz=%s ang=%s" % (
                         bl_max, bl_sum // max(1, bl_n), bp_max, bp_min if bl_n > 1 else 0,
                         sp.take("getDistance") if sp else "-", ip.take("read_gyro_data") if ip else "-",
                         ip.take("read_angle") if ip else "-", S["sonar_err"], S["imu_err"], S["loop_err"],
-                        "-" if cm is None else "%.1f" % cm, S["mode"], nd.n, nd.nz)
+                        "-" if cm is None else "%.1f" % cm, S["mode"], nd.n, nd.nz,
+                        _fnum(S.get("gz")) or "-", _angle(S.get("angle")) or "-")
                     bl_max = bl_sum = bl_n = bp_max = 0
                     bp_min = 1 << 30
                 print("DG t=%d up=%d st=%d conn=%d rssi=%s idf=%d/%d/%d gc=%d bat=%d mq=%s lmax=%d lavg=%d n=%d "

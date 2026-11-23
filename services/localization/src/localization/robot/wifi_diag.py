@@ -12,6 +12,9 @@ runs, counts the telemetry the broker delivers (1 Hz).
     python -m localization.robot.wifi_diag run --exp C1 --servo on       C1: + MQTT (PINGREQ only, no telemetry)
     python -m localization.robot.wifi_diag run --exp C2 --servo on       C2: + 5 Hz telemetry (640 B, as dgmqtt)
     python -m localization.robot.wifi_diag run --exp D --robot-id mechdog-02 --port COMx   D: A on another robot
+    python -m localization.robot.wifi_diag run --exp M3 --test-broker <PC IP>:1885 --secs 660
+        M3: Arduino A-3 conditions on MicroPython (E1 path, 5 Hz x 640 B, idle sensors 200 ms, Wi-Fi drop at
+            120 s / 300 s, separate anonymous TEST broker only - never the team broker; servo OFF at boot)
     python -m localization.robot.wifi_diag summarize <file.log>          re-compute the summary of a recorded run
 
 Output: data/outputs/wifi_diag/<time>_<exp>_<robot>.log (raw lines with PC time), .jsonl (parsed), .summary.json.
@@ -53,8 +56,14 @@ EXPERIMENTS = {
     "C2": ("arg", True, 200),
     "D": (None, False, 0),
     "E1": ("arg", True, 200),  # C2 + production dgbridge.loop_once() with the real sonar / IMU (no motion)
+    "M3": (False, True, 200),  # Arduino A-3 conditions on MicroPython (see M3_* below)
 }
-BRIDGE_EXPS = {"E1"}
+BRIDGE_EXPS = {"E1", "M3"}
+# M3 (2026-11-23): same conditions as the Arduino A-3 run (firmware/mechdog/arduino_bridge README 9).
+# dgbridge CFG for this run only (dgbridge.start(**cfg); dgbridge.py unchanged): idle sensor reads every 200 ms.
+M3_BRIDGE_CFG = {"idle_imu_ms": 200, "idle_sonar_ms": 200}
+M3_DROPS = (120, 300)
+M3_TOPIC = "dogistics/diag/micropython/{robot_id}/telemetry"  # test broker only (anonymous, no ACL)
 # E1: dgbridge gets the boot objects from dg_main.py; `mechdog` is never passed (dgdiag gives it a _NoDog)
 BRIDGE_ARG = "{'sonar': i2csonar, 'imu': _dg_imu, 'battery': Hiwonder.Battery_power}"
 
@@ -151,14 +160,20 @@ def _pinger(rec: Recorder, ip_box: dict, stop: threading.Event) -> None:
         stop.wait(max(0.0, 1.0 - (time.monotonic() - t)))
 
 
-def _mqtt_rx(rec: Recorder, robot_id: str, stop: threading.Event) -> None:
+def _mqtt_rx(rec: Recorder, robot_id: str, stop: threading.Event, test_broker: tuple | None = None,
+             topic: str | None = None) -> None:
+    """test_broker: (host, port) of the separate anonymous test broker; None = team broker with the pc account."""
     import paho.mqtt.client as mqtt
 
-    from localization.robot.mqtt_link import broker_addr, load_mqtt_secrets
+    if test_broker:
+        (host, port), sec = test_broker, None
+    else:
+        from localization.robot.mqtt_link import broker_addr, load_mqtt_secrets
 
-    host, port = broker_addr()
-    sec = load_mqtt_secrets()["pc"]
-    box = {"n": 0, "last": None, "gap": 0.0, "seq": None, "lost": 0}
+        host, port = broker_addr()
+        sec = load_mqtt_secrets()["pc"]
+    topic = topic or f"dogistics/robots/{robot_id}/telemetry"
+    box = {"n": 0, "last": None, "gap": 0.0, "seq": None, "lost": 0, "dup": 0}
     lk = threading.Lock()
 
     def on_msg(c, u, m):
@@ -176,12 +191,16 @@ def _mqtt_rx(rec: Recorder, robot_id: str, stop: threading.Event) -> None:
             box["last"] = now
             if box["seq"] is not None and d["seq"] > box["seq"] + 1:
                 box["lost"] += d["seq"] - box["seq"] - 1
-            box["seq"] = d["seq"]
+            if box["seq"] is not None and d["seq"] <= box["seq"]:
+                box["dup"] += 1  # repeated or out-of-order seq
+            else:
+                box["seq"] = d["seq"]
 
     c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"dogistics-pc-diag-{int(time.time()) % 100000}")
-    c.username_pw_set(sec["user"], sec["password"])
+    if sec:
+        c.username_pw_set(sec["user"], sec["password"])
     c.on_message = on_msg
-    c.on_connect = lambda c, u, f, rc, p=None: c.subscribe(f"dogistics/robots/{robot_id}/telemetry", 0)
+    c.on_connect = lambda c, u, f, rc, p=None: c.subscribe(topic, 0)
     c.connect(host, port, keepalive=10)
     c.loop_start()
     try:
@@ -189,15 +208,53 @@ def _mqtt_rx(rec: Recorder, robot_id: str, stop: threading.Event) -> None:
             with lk:
                 age = None if box["last"] is None else time.monotonic() - box["last"]
                 rec.line("RX", f"n={box['n']} gap_max_s={box['gap']:.2f} age_s={'-' if age is None else f'{age:.2f}'} "
-                               f"seq={box['seq']} lost={box['lost']}")
+                               f"seq={box['seq']} lost={box['lost']} dup={box['dup']}")
                 box["n"], box["gap"] = 0, 0.0
     finally:
         c.loop_stop()
         c.disconnect()
 
 
+def parse_test_broker(v: str | None) -> tuple[str, int] | None:
+    """'HOST[:PORT]' -> (host, port); port defaults to 1885 (arduino_bridge/tools/mosquitto.test.conf)."""
+    if not v:
+        return None
+    host, _, port = v.partition(":")
+    if not host:
+        raise ValueError(f"bad --test-broker {v!r}")
+    return host, int(port or 1885)
+
+
+def m3_guard(exp: str, test_broker, team_port: int = 1883) -> list[str]:
+    """M3 must publish to the separate test broker only (never the team broker)."""
+    if exp != "M3":
+        return []
+    if not test_broker:
+        return ["M3 needs --test-broker HOST[:PORT] (separate anonymous test broker); the team broker is not used"]
+    if test_broker[1] == team_port:
+        return [f"--test-broker port {test_broker[1]} is the team broker port: use the test broker (1885)"]
+    return []
+
+
+def robot_call(cred: dict, args, exp: str, tel_ms: int, mq: str) -> str:
+    """The one line sent to the robot raw REPL (credentials only here, never logged)."""
+    extra = ""
+    if exp == "M3":
+        extra = (f", bridge_cfg={M3_BRIDGE_CFG!r}, drops={tuple(args.drops)!r}, "
+                 f"topic={M3_TOPIC.format(robot_id=args.robot_id)!r}, tel_exact=True")
+    return ("import dgdiag\n"
+            f"dgdiag.run({cred['ssid']!r}, {cred['password']!r}, secs={int(args.secs)}, mqtt={mq}, "
+            f"tel_ms={tel_ms}, tel_bytes={int(args.tel_bytes)}, rejoin={not args.no_rejoin}, "
+            f"idf_log={args.idf_log!r}, robot_id={args.robot_id!r}, "
+            f"bridge={BRIDGE_ARG if exp in BRIDGE_EXPS else None}{extra})\n")
+
+
 def run(args) -> dict:
     exp = args.exp
+    test_broker = parse_test_broker(getattr(args, "test_broker", None))
+    guard = m3_guard(exp, test_broker)
+    if guard:  # checked before the serial port is opened
+        return {"aborted": guard}
     want_servo, use_mqtt, tel_ms = EXPERIMENTS[exp]
     if want_servo == "arg":
         want_servo = {"on": True, "off": False}[args.servo]
@@ -237,7 +294,9 @@ def run(args) -> dict:
         up = b._upload_one(DIAG_SRC, "dgdiag")  # writes /dgdiag.mpy only if the bytecode changed
         cred = json.loads(WIFI_CRED_FILE.read_text(encoding="utf-8"))
         mq = "None"
-        if use_mqtt:
+        if use_mqtt and test_broker:
+            mq = f"({test_broker[0]!r}, {test_broker[1]}, None, None)"  # anonymous test broker
+        elif use_mqtt:
             from localization.robot.mqtt_link import broker_addr, load_mqtt_secrets
 
             host, port = broker_addr(args.host)
@@ -252,18 +311,21 @@ def run(args) -> dict:
         meta = {"exp": exp, "robot_id": args.robot_id, "port": args.port, "secs": args.secs, "servo_expected": want_servo,
                 "mqtt": use_mqtt, "tel_ms": tel_ms, "tel_bytes": args.tel_bytes, "rejoin": not args.no_rejoin,
                 "idf_log": args.idf_log, "note": args.note, "upload": up, "preflight": pf,
+                "test_broker": test_broker and f"{test_broker[0]}:{test_broker[1]}",
+                "bridge_cfg": M3_BRIDGE_CFG if exp == "M3" else None,
+                "drops": list(args.drops) if exp == "M3" else [],
+                "topic": M3_TOPIC.format(robot_id=args.robot_id) if exp == "M3" else None,
                 "forced_despite": problems if args.force else [], "bridge_check": bridge_chk}
         rec.line("META", json.dumps(meta, ensure_ascii=False))
-        code = ("import dgdiag\n"
-                f"dgdiag.run({cred['ssid']!r}, {cred['password']!r}, secs={int(args.secs)}, mqtt={mq}, "
-                f"tel_ms={tel_ms}, tel_bytes={int(args.tel_bytes)}, rejoin={not args.no_rejoin}, "
-                f"idf_log={args.idf_log!r}, robot_id={args.robot_id!r}, "
-                f"bridge={BRIDGE_ARG if exp in BRIDGE_EXPS else None})\n")
+        code = robot_call(cred, args, exp, tel_ms, mq)
         stop = threading.Event()
         ip_box: dict = {}
         threads = [threading.Thread(target=_pinger, args=(rec, ip_box, stop), daemon=True)]
         if use_mqtt:
-            threads.append(threading.Thread(target=_mqtt_rx, args=(rec, args.robot_id, stop), daemon=True))
+            threads.append(threading.Thread(
+                target=_mqtt_rx, args=(rec, args.robot_id, stop, test_broker,
+                                       M3_TOPIC.format(robot_id=args.robot_id) if exp == "M3" else None),
+                daemon=True))
         s = b.repl.s
         s.reset_input_buffer()
         s.write(b"\r\x01")
@@ -473,7 +535,7 @@ def _telemetry_stats(dg: list, rx: list, last: dict) -> dict:
     if rx:
         n_rx = sum(r.get("n", 0) for r in rx if isinstance(r.get("n"), int))
         out["pc_rx"] = {"received": n_rx, "per_s": _stat([r.get("n") for r in rx[2:-1]]),
-                        "lost_seq": rx[-1].get("lost"),
+                        "lost_seq": rx[-1].get("lost"), "dup_seq": rx[-1].get("dup"),
                         "gap_max_s": max((r.get("gap_max_s", 0) for r in rx if isinstance(r.get("gap_max_s"), float)),
                                          default=None),
                         "delivery_pct": round(100 * n_rx / last["tx"], 2) if last.get("tx") else None}
@@ -507,6 +569,11 @@ def _bridge_stats(dg: list, ev: list, last: dict) -> dict:
         "modes": sorted({r.get("bm") for r in rows if r.get("bm")}),
         "sonar_cm": _stat([r.get("cm") for r in rows]),
         "bridge_events": [f"{r['t_rel']:.1f}s {r['text']}" for r in ev if "bridge" in r["text"] or "BUG" in r["text"]],
+        # 0.3.0: IMU values seen by dgbridge (a still robot: gz near 0; roll / pitch steady)
+        "imu_gz_dps": _stat([r.get("gz") for r in rows]),
+        "imu_angle_first_last": [next((r["ang"] for r in rows if isinstance(r.get("ang"), str) and r["ang"] != "-"), None),
+                                 next((r["ang"] for r in reversed(rows)
+                                       if isinstance(r.get("ang"), str) and r["ang"] != "-"), None)],
     }
     for key, nm in (("so", "getDistance"), ("gy", "read_gyro_data"), ("an", "read_angle")):
         # dgdiag 0.2.1: calls/exc/max/slow/mean/invalid; 0.2.0: the first four
@@ -526,6 +593,19 @@ def _bridge_stats(dg: list, ev: list, last: dict) -> dict:
             "first_exception_t_rel": next((t for t, x in v if x[1]), None),
             "first_slow_t_rel": next((t for t, x in v if x[3]), None),
         }
+    return out
+
+
+def _drop_recovery(ev: list) -> list[dict]:
+    """M3: per scheduled drop, seconds (PC clock) until Wi-Fi up and until MQTT up again."""
+    out = []
+    for i, d in enumerate(r for r in ev if "cmd_wifi_drop n=" in r["text"]):
+        after = [r for r in ev if r["t_rel"] > d["t_rel"]]
+        w = next((r for r in after if "wifi up ip=" in r["text"]), None)
+        m = next((r for r in after if re.search(r"\bmqtt up ", r["text"])), None)
+        out.append({"n": i + 1, "t_rel": d["t_rel"],
+                    "wifi_up_s": w and round(w["t_rel"] - d["t_rel"], 2),
+                    "mqtt_up_s": m and round(m["t_rel"] - d["t_rel"], 2)})
     return out
 
 
@@ -553,7 +633,8 @@ def summarize(path: Path) -> dict:
         "first_wifi_drop": first_drop and {"pc_time": first_drop["pc_time"], "t_rel": first_drop["t_rel"],
                                            "text": first_drop["text"]},
         "wifi_events": [f"{r['t_rel']:.1f}s {r['text']}" for r in ev if " wifi " in r["text"] or "rejoin" in r["text"]
-                        or "mqtt" in r["text"]][:60],
+                        or "mqtt" in r["text"] or "cmd_wifi_drop" in r["text"]][:60],
+        "drop_recovery": _drop_recovery(ev),
         "connected_fraction": round(len(conn) / len(dg), 3) if dg else None,
         "rssi_dbm_connected": _stat([r.get("rssi") for r in conn]),
         "idf_free": _stat([r.get("idf_free") for r in dg]),
@@ -566,7 +647,8 @@ def summarize(path: Path) -> dict:
                  "rtt_ms": _stat([p.get("rtt_ms") for p in pings])} if pings else None,
         "mqtt_rx": {"per_s": _stat([r.get("n") for r in rx]), "gap_max_s": max((r.get("gap_max_s", 0) for r in rx),
                                                                                default=None),
-                    "lost_seq": rx[-1].get("lost") if rx else None} if rx else None,
+                    "lost_seq": rx[-1].get("lost") if rx else None,
+                    "dup_seq": rx[-1].get("dup") if rx else None} if rx else None,
         "idf_driver_lines": sum(1 for r in rows if r["src"] == "IDF"),
         "record_gaps": [r["text"] for r in rows if r["src"] == "GAP"],
         "record_interval_s": _stat([round(b["t_rel"] - a["t_rel"], 3) for a, b in zip(dg, dg[1:])]),
@@ -610,6 +692,10 @@ def main(argv=None) -> int:
     r.add_argument("--host", default=None)
     r.add_argument("--note", default="")
     r.add_argument("--force", action="store_true", help="run despite failed preflight checks (recorded in META)")
+    r.add_argument("--test-broker", default=None,
+                   help="HOST[:PORT] of the separate anonymous test broker (required by M3; port default 1885)")
+    r.add_argument("--drops", type=lambda v: [int(x) for x in v.split(",") if x], default=list(M3_DROPS),
+                   help="M3: seconds since start of the scheduled Wi-Fi drops (default 120,300)")
     s = sub.add_parser("summarize")
     s.add_argument("log", type=Path)
     a = ap.parse_args(argv)
