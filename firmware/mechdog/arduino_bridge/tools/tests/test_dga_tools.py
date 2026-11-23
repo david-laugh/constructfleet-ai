@@ -27,8 +27,8 @@ def _define(name: str) -> str:
 
 # ---------------------------------------------------------------- sketch: static checks
 def test_defaults_match_production_micropython_bridge():
-    assert _define("DGA_TEL_MS") == "400"          # dgmqtt 0.2.2 TEL_MS
-    assert _define("DGA_PAYLOAD_BYTES") == "438"   # measured production telemetry size
+    # A1 baseline = dgmqtt 0.2.2 (400 ms, measured 438 B); A-1 (11-23) = C2/E1 dgdiag load (200 ms, 640 B)
+    assert (_define("DGA_TEL_MS"), _define("DGA_PAYLOAD_BYTES")) in {("400", "438"), ("200", "640")}
     assert _define("DGA_TICK_MS") == "20"          # dgbridge CFG loop_ms
     assert _define("DGA_MQTT_KEEPALIVE_S") == "5"  # dgmqtt KEEPALIVE_S
     assert _define("DGA_PUB_MODE") == "DGA_PUB_SYNC"
@@ -41,15 +41,24 @@ def _payload_format() -> str:
     return "".join(bytes(s, "utf-8").decode("unicode_escape") for s in re.findall(r'"((?:[^"\\]|\\.)*)"', fmt_part))
 
 
-def test_payload_head_fits_438_bytes_with_worst_case_fields():
+def test_payload_head_fits_configured_size_with_worst_case_fields():
     fmt = _payload_format().replace("%lu", "%d")
     worst = ("mechdog-01", "0.1.0-a1", "ffffff", 4294967295, 4294967295, 4294967295, 4294967295, -99999.99, -9999.9,
              -128, 4294967295, 4294967295, 4294967295)
     head = fmt % worst
-    assert len(head) + 2 <= 438, f"head {len(head)} B leaves no room: payload would exceed 438 B"
-    full = head + "x" * (438 - len(head) - 2) + '"}'
-    d = json.loads(full)
-    assert len(full) == 438 and d["diag"] == 1 and d["synthetic"] is True and d["src"] == "arduino"
+    for size in {438, int(_define("DGA_PAYLOAD_BYTES"))}:
+        assert len(head) + 2 <= size, f"head {len(head)} B leaves no room: payload would exceed {size} B"
+        full = head + "x" * (size - len(head) - 2) + '"}'
+        d = json.loads(full)
+        assert len(full) == size and d["diag"] == 1 and d["synthetic"] is True and d["src"] == "arduino"
+
+
+def test_mqtt_buffer_holds_configured_packet():
+    """PUBLISH QoS 0 = 1 fixed header + up to 4 remaining-length bytes + 2 topic-length bytes + topic + payload."""
+    topic = re.search(r'^#define DGA_TOPIC "([^"]+)"', (SK / "secrets.example.h").read_text(encoding="utf-8"), re.M)
+    pkt = 1 + 4 + 2 + len(topic.group(1)) + int(_define("DGA_PAYLOAD_BYTES"))
+    assert int(_define("DGA_PAYLOAD_BYTES")) <= int(_define("DGA_PAYLOAD_MAX"))
+    assert pkt <= int(_define("DGA_MQTT_BUFFER")), pkt
 
 
 def test_control_task_never_blocks_on_shared_resources():

@@ -9,8 +9,8 @@
 // ---------------------------------------------------------------- telemetry (diagnostic, SYNTHETIC)
 // Same rate / size as the production MicroPython bridge (dgmqtt 0.2.2: TEL_MS 400, ~438 B). 200 / 640 reproduces
 // the 11-12 C2 / 11-13 E1 dgdiag condition, ~100 is the "small telemetry" candidate of the 11-22 report.
-#define DGA_TEL_MS 400
-#define DGA_PAYLOAD_BYTES 438     // exact JSON length; padded with a "pad" field. 120 .. DGA_PAYLOAD_MAX
+#define DGA_TEL_MS 200           // A-1 (11-23): 200 ms / 640 B. A1 baseline T3-T7 was 400 / 438
+#define DGA_PAYLOAD_BYTES 640     // exact JSON length; padded with a "pad" field. 120 .. DGA_PAYLOAD_MAX
 #define DGA_PAYLOAD_MAX 1024
 
 // Publish mode
