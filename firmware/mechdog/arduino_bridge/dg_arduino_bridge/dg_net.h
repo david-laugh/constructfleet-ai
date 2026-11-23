@@ -1,24 +1,21 @@
-// NET task: Wi-Fi + MQTT management, synthetic telemetry every DGA_TEL_MS, 1 s USB status line, serial commands.
+// NET task (core 0): Wi-Fi + MQTT management, operational telemetry every DGA_TEL_MS, retained status,
+// command_result publishing (from the result queue), the 1 s USB status line and the serial commands.
+// Message formats follow dgmqtt 0.2.2 (field names, order, null handling) - see README "A4 MQTT contract".
 #pragma once
 
 #include <Arduino.h>
 
-void net_start(const char *boot_id);
+#include "dg_cmd.h"
+#include "dg_control.h"
 
-// Pure helper (no I/O): writes the synthetic telemetry JSON padded to exactly `target` bytes when possible.
-// Returns the length written (< cap). Exposed for host-side review / tests.
-struct TelFields {
-  const char *robot_id;
-  const char *boot_id;
-  uint32_t seq, t_ms, tick, tick_t_ms;
-  float yaw_deg, sonar_cm;
+void net_start(const char *boot_id, int reset_reason);
+
+// Pure JSON builders (no I/O), exposed for the selftest. Return the length written (0 = did not fit).
+struct NetInfo {
+  const char *robot_id, *boot_id, *fw, *gait;
+  uint32_t seq, t_ms;
   int rssi;
-  uint32_t int_free, int_largest, pub_prev_us;
-  // A-2: newest REAL IMU sample (imu_n = 0: no sample yet, values 0)
-  int imu_addr;
-  uint32_t imu_n, imu_age_ms;
-  float ax, ay, az, gx, gy, gz;
-  // A-3: sonar_n / sonar_age_ms describe sonar_cm (REAL when sonar_n > 0)
-  uint32_t sonar_n, sonar_age_ms;
+  uint32_t heap_free, idf_free, idf_largest, idf_min_free, loop_max_ms, wifi_drops, mqtt_drops;
 };
-int build_payload(char *buf, int cap, int target, const TelFields &f);
+int build_telemetry(char *buf, int cap, const NetInfo &n, const CtrlSnap &c);
+int build_result(char *buf, int cap, const char *robot_id, const char *boot_id, uint32_t t_ms, const NetResult &r);

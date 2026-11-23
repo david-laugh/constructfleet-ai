@@ -1,97 +1,206 @@
 #include "dg_net.h"
 
+#include <stdarg.h>
+
 #include "config.h"
 #include "dg_diag.h"
+#include "dg_gait.h"
 #include "dg_mqtt.h"
+#include "dg_selftest.h"
 #include "dg_sensor.h"
 #include "dg_wifi.h"
 #include "secrets.h"
 
 static char g_boot[8];
-static char g_buf[DGA_PAYLOAD_MAX + 1];  // static: no per-message allocation
+static int g_reset = 0;
+static char g_tel[DGA_TEL_MAX + 1];  // static buffers: no per-message allocation
+static char g_res[512];
 static char g_line[64];
 static uint8_t g_line_n = 0;
+static char T_TEL[96], T_STATUS[96], T_RES[96], T_CMD[96];
 
-int build_payload(char *buf, int cap, int target, const TelFields &f) {
-  int n = snprintf(buf, cap,
-                   "{\"robot_id\":\"%s\",\"diag\":1,\"synthetic\":true,\"src\":\"arduino\",\"fw\":\"%s\","
-                   "\"boot_id\":\"%s\",\"seq\":%lu,\"t_ms\":%lu,\"tick\":%lu,\"tick_t_ms\":%lu,\"yaw_deg\":%.2f,"
-                   "\"sonar_cm\":%.1f,\"rssi\":%d,\"int_free\":%lu,\"int_largest\":%lu,\"pub_prev_us\":%lu,"
-                   "\"imu_addr\":%d,\"imu_n\":%lu,\"imu_age_ms\":%lu,\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
-                   "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,\"sonar_n\":%lu,\"sonar_age_ms\":%lu,\"pad\":\"",
-                   f.robot_id, DGA_VERSION, f.boot_id, (unsigned long)f.seq, (unsigned long)f.t_ms,
-                   (unsigned long)f.tick, (unsigned long)f.tick_t_ms, (double)f.yaw_deg, (double)f.sonar_cm, f.rssi,
-                   (unsigned long)f.int_free, (unsigned long)f.int_largest, (unsigned long)f.pub_prev_us, f.imu_addr,
-                   (unsigned long)f.imu_n, (unsigned long)f.imu_age_ms, (double)f.ax, (double)f.ay, (double)f.az,
-                   (double)f.gx, (double)f.gy, (double)f.gz, (unsigned long)f.sonar_n,
-                   (unsigned long)f.sonar_age_ms);
-  if (n < 0 || n + 2 >= cap) return 0;
-  int pad = target - n - 2;
-  if (pad < 0) pad = 0;
-  if (n + pad + 2 >= cap) pad = cap - n - 3;
-  memset(buf + n, 'x', pad);
-  n += pad;
-  buf[n++] = '"';
-  buf[n++] = '}';
-  buf[n] = 0;
-  return n;
+// ------------------------------------------------------------------ JSON helpers
+struct Buf {
+  char *p;
+  int cap, n;
+  bool ok;
+  void add(const char *fmt, ...) {
+    if (!ok) return;
+    va_list a;
+    va_start(a, fmt);
+    int k = vsnprintf(p + n, cap - n, fmt, a);
+    va_end(a);
+    if (k < 0 || n + k >= cap) ok = false;
+    else n += k;
+  }
+  void str(const char *s) {  // JSON string or null (inputs are sanitised: no quotes / backslashes)
+    if (s && *s) add("\"%s\"", s);
+    else add("null");
+  }
+  void f2(bool has, float v) {
+    if (has) add("%.2f", (double)v);
+    else add("null");
+  }
+};
+
+int build_telemetry(char *buf, int cap, const NetInfo &n, const CtrlSnap &c) {  // dgmqtt._telemetry field order
+  Buf b{buf, cap, 0, true};
+  bool moving = c.mode != Mode::IDLE && c.mode != Mode::CHECK;
+  b.add("{\"robot_id\":\"%s\",\"seq\":%lu,\"t_ms\":%lu,\"boot_id\":\"%s\",\"state\":\"%s\",\"action\":", n.robot_id,
+        (unsigned long)n.seq, (unsigned long)n.t_ms, n.boot_id, mode_name(c.mode));
+  b.str(moving ? c.action : nullptr);
+  b.add(",\"ready\":%d,\"estop\":%d,\"estop_reason\":", (int)c.ready, (int)c.estop);
+  b.str(estop_name(c.estop_reason));
+  b.add(",\"near_lock\":%d,\"link_ok\":%d,\"sonar_cm\":", (int)c.near_lock, (int)c.link_ok);
+  b.f2(c.sonar_ok, c.sonar_cm);
+  b.add(",\"sonar_raw\":");
+  b.f2(c.raw_ok, c.sonar_raw);
+  b.add(",\"sonar_valid\":%d,\"yaw_deg\":%.2f,\"gyro_z_dps\":", (int)c.sonar_ok, (double)c.yaw_deg);
+  b.f2(c.imu_present, c.gyro_z_dps);
+  b.add(",\"roll_deg\":");
+  b.f2(c.angle_ok, c.roll_deg);
+  b.add(",\"pitch_deg\":");
+  b.f2(c.angle_ok, c.pitch_deg);
+  // battery_mv: the measuring pin of this board is UNCONFIRMED -> null (never a made-up value)
+  b.add(",\"battery_mv\":null,\"heap_free\":%lu,\"idf_free\":%lu,\"idf_largest\":%lu,\"idf_min_free\":%lu,"
+        "\"loop_max_ms\":%lu,\"loops\":%lu,\"rssi\":%d,\"wifi_drops\":%lu,\"mqtt_drops\":%lu,"
+        "\"src\":\"arduino\",\"fw\":\"%s\",\"gait\":\"%s\",\"imu\":%d}",
+        (unsigned long)n.heap_free, (unsigned long)n.idf_free, (unsigned long)n.idf_largest,
+        (unsigned long)n.idf_min_free, (unsigned long)n.loop_max_ms, (unsigned long)c.loops, n.rssi,
+        (unsigned long)n.wifi_drops, (unsigned long)n.mqtt_drops, n.fw, n.gait, (int)c.imu_present);
+  return b.ok ? b.n : 0;
 }
 
-static void report(uint32_t now, uint32_t t0, uint32_t &tick_prev) {
+int build_result(char *buf, int cap, const char *robot_id, const char *boot_id, uint32_t t_ms, const NetResult &o) {
+  const CoreResult &r = o.r;  // dgmqtt._result / _final
+  Buf b{buf, cap, 0, true};
+  b.add("{\"robot_id\":\"%s\",\"command_id\":", robot_id);
+  b.str(r.cid);
+  b.add(",\"sequence\":");
+  if (r.seq >= 0) b.add("%ld", (long)r.seq);
+  else b.add("null");
+  b.add(",\"status\":");
+  b.str(r.status);
+  const char *reason = r.reason;
+  if (r.kind == Kind::CALIB && !r.final_ && r.status && !strcmp(r.status, "accepted")) reason = "CALIBRATE";
+  b.add(",\"reason\":");
+  b.str(reason);
+  b.add(",\"boot_id\":\"%s\",\"t_ms\":%lu", boot_id, (unsigned long)t_ms);
+  if (r.final_ && r.kind == Kind::CALIB) {
+    b.add(",\"action\":\"CALIBRATE\",\"bias\":%.4f,\"calib_n\":%lu", (double)r.bias, (unsigned long)r.calib_n);
+  } else if (r.final_) {
+    b.add(",\"action\":");
+    b.str(r.action);
+    b.add(",\"run_ms\":%lu,\"plan_ms\":%lu,\"yaw_deg\":%.2f,\"sonar_cm_before\":", (unsigned long)r.run_ms,
+          (unsigned long)r.plan_ms, (double)r.yaw_deg);
+    b.f2(r.cm0_ok, r.cm0);
+    b.add(",\"sonar_cm_after\":");
+    b.f2(r.cm1_ok, r.cm1);
+    b.add(",\"budget_ms\":");
+    if (r.budget_ms >= 0) b.add("%ld", (long)r.budget_ms);
+    else b.add("null");
+  } else if (o.with_action) {
+    b.add(",\"action\":");
+    b.str(r.action);
+  }
+  b.add("}");
+  return b.ok ? b.n : 0;
+}
+
+static int build_status(char *buf, int cap, const CtrlSnap &c) {  // dgmqtt._status (retained)
+  HeapSnap h = heap_snap();
+  char sess[24];
+  cmd_session(sess, sizeof(sess));
+  Buf b{buf, cap, 0, true};
+  b.add("{\"robot_id\":\"%s\",\"connection\":\"online\",\"node\":\"%s\",\"bridge\":\"%s\",\"src\":\"arduino\","
+        "\"gait\":\"%s\",\"boot_id\":\"%s\",\"session_id\":",
+        DGA_ROBOT_ID, DGA_VERSION, DGA_VERSION, gait_name(), g_boot);
+  b.str(sess);
+  b.add(",\"ip\":");
+  b.str(wifi_ip());
+  b.add(",\"reset_cause\":%d,\"uptime_ms\":%lu,\"estop\":%d,\"estop_reason\":", g_reset, (unsigned long)millis(),
+        (int)c.estop);
+  b.str(estop_name(c.estop_reason));
+  b.add(",\"near_lock\":%d,\"mode\":\"%s\",\"ready\":%d,\"heap_free\":%lu,\"heap_alloc\":null,\"idf_free\":%lu,"
+        "\"idf_largest\":%lu,\"idf_min_free\":%lu,\"wifi_drops\":%lu,\"mqtt_drops\":%lu,\"mqtt_connects\":%lu,"
+        "\"bad\":%lu,\"dup\":%lu,\"stale\":%lu,\"errors\":\"%lu/%lu/0\",\"last_error\":null,\"reconnect_fails\":%lu,"
+        "\"results_dropped\":%lu}",
+        (int)c.near_lock, mode_name(c.mode), (int)c.ready, (unsigned long)h.int_free, (unsigned long)h.d8_free,
+        (unsigned long)h.d8_largest, (unsigned long)h.d8_min, (unsigned long)g_stats.wifi_drops.load(),
+        (unsigned long)g_stats.mqtt_drops.load(), (unsigned long)g_stats.mqtt_conn.load(),
+        (unsigned long)g_cmd.bad.load(), (unsigned long)g_cmd.dup.load(), (unsigned long)g_cmd.stale.load(),
+        (unsigned long)c.son_err, (unsigned long)c.imu_err, (unsigned long)g_stats.mqtt_err.load(),
+        (unsigned long)cmd_results_dropped());
+  return b.ok ? b.n : 0;
+}
+
+// ------------------------------------------------------------------ periodic work
+static uint32_t g_tel_seq = 0;
+
+static void send_telemetry(uint32_t now, const CtrlSnap &c) {
+  HeapSnap h = heap_snap();
+  NetInfo ni{DGA_ROBOT_ID, g_boot, DGA_VERSION, gait_name(), ++g_tel_seq, now, wifi_rssi(), h.int_free, h.d8_free,
+             h.d8_largest, h.d8_min, g_stats.tick_max_int_us.load() / 1000, g_stats.wifi_drops.load(),
+             g_stats.mqtt_drops.load()};
+  int len = build_telemetry(g_tel, sizeof(g_tel), ni, c);
+  if (len) mqtt_publish(T_TEL, g_tel, len);
+}
+
+static void report(uint32_t now, uint32_t t0, uint32_t &tick_prev, const CtrlSnap &c) {
   HeapSnap h = heap_snap();
   uint32_t tick = g_stats.tick_n.load();
   uint32_t pn = g_stats.pub_n.exchange(0), ps = g_stats.pub_sum_us.exchange(0);
-  // esp_mqtt_client_get_outbox_size() takes the client lock, which the esp-mqtt task holds during a TCP connect
-  // attempt (up to network timeout). Seen on hardware 11-23: NET task stalled ~0.5 s at every failed connect.
-  // Only query while connected; ob=-1 means "not measured".
-  int ob = mqtt_up() ? mqtt_outbox() : -1;
-  static uint32_t imu_prev = 0;  // A-2: good IMU reads since the last report
-  uint32_t imu_n = g_stats.imu_n.load(), ipn = imu_n - imu_prev, isum = g_stats.imu_sum_us.exchange(0);
-  imu_prev = imu_n;
-  static uint32_t son_prev = 0;  // A-3: good sonar reads since the last report
-  uint32_t son_n = g_stats.son_n.load(), spn = son_n - son_prev, ssum = g_stats.son_sum_us.exchange(0);
-  son_prev = son_n;
+  GaitStats gs = gait_stats();
   Serial.printf(
-      "DGA t=%lu up=%lu ws=%d rssi=%d mq=%d tx=%lu txe=%lu skip=%lu late=%lu slow=%lu to=%lu obf=%lu ob=%d "
-      "pn=%lu pavg=%lu pmax=%lu pmaxall=%lu fs=%lu/%lu wd=%lu wf=%lu wsp=%lu wr=%ld md=%lu mc=%lu me=%lu errno=%ld "
-      "tk=%lu tkmax=%lu tklate=%lu tkmaxall=%lu tkmiss=%lu tkbig=%lu int=%lu/%lu/%lu d8=%lu/%lu/%lu "
-      "imu=%lu/%lu ipn=%lu iavg=%lu imax=%lu imaxall=%lu son=%lu/%lu spn=%lu savg=%lu smax=%lu smaxall=%lu\n",
+      "DGA t=%lu up=%lu ws=%d rssi=%d mq=%d tx=%lu txe=%lu pn=%lu pavg=%lu pmax=%lu pmaxall=%lu wd=%lu wf=%lu "
+      "md=%lu mc=%lu me=%lu tk=%lu tkmax=%lu tklate=%lu tkmaxall=%lu tkmiss=%lu tkbig=%lu int=%lu/%lu/%lu "
+      "imu=%lu/%lu son=%lu/%lu st=%s act=%s rdy=%d es=%d esr=%s nl=%d lk=%d cm=%.1f raw=%.1f yaw=%.2f bias=%.3f "
+      "gait=%s/%lu/%lu/%lu/%d/%d rx=%lu bad=%lu dup=%lu stale=%lu rdrop=%lu obf=%lu\n",
       (unsigned long)now, (unsigned long)((now - t0) / 1000), (int)wifi_state(), wifi_rssi(), (int)mqtt_up(),
-      (unsigned long)g_stats.tx.load(), (unsigned long)g_stats.txe.load(), (unsigned long)g_stats.tx_skip.load(),
-      (unsigned long)g_stats.tel_late.load(), (unsigned long)g_stats.tx_slow.load(), (unsigned long)g_stats.tx_to.load(),
-      (unsigned long)g_stats.ob_full.load(), ob,(unsigned long)pn, (unsigned long)(pn ? ps / pn : 0),
-      (unsigned long)g_stats.pub_max_us.exchange(0), (unsigned long)g_stats.pub_max_all_us.load(),
-      (unsigned long)g_stats.fail_streak.load(), (unsigned long)g_stats.fail_streak_max.load(),
-      (unsigned long)g_stats.wifi_drops.load(), (unsigned long)g_stats.wifi_fail.load(),
-      (unsigned long)g_stats.wifi_spurious.load(),
-      (long)g_stats.wifi_last_reason.load(), (unsigned long)g_stats.mqtt_drops.load(),
+      (unsigned long)g_stats.tx.load(), (unsigned long)g_stats.txe.load(), (unsigned long)pn,
+      (unsigned long)(pn ? ps / pn : 0), (unsigned long)g_stats.pub_max_us.exchange(0),
+      (unsigned long)g_stats.pub_max_all_us.load(), (unsigned long)g_stats.wifi_drops.load(),
+      (unsigned long)g_stats.wifi_fail.load(), (unsigned long)g_stats.mqtt_drops.load(),
       (unsigned long)g_stats.mqtt_conn.load(), (unsigned long)g_stats.mqtt_err.load(),
-      (long)g_stats.mqtt_last_errno.load(), (unsigned long)(tick - tick_prev),
-      (unsigned long)g_stats.tick_max_int_us.exchange(0), (unsigned long)g_stats.tick_max_late_us.exchange(0),
-      (unsigned long)g_stats.tick_max_int_all_us.load(), (unsigned long)g_stats.tick_miss.load(),
-      (unsigned long)g_stats.tick_big.load(), (unsigned long)h.int_free, (unsigned long)h.int_largest,
-      (unsigned long)h.int_min, (unsigned long)h.d8_free, (unsigned long)h.d8_largest, (unsigned long)h.d8_min,
-      (unsigned long)imu_n, (unsigned long)g_stats.imu_err.load(), (unsigned long)ipn,
-      (unsigned long)(ipn ? isum / ipn : 0), (unsigned long)g_stats.imu_max_us.exchange(0),
-      (unsigned long)g_stats.imu_max_all_us.load(), (unsigned long)son_n, (unsigned long)g_stats.son_err.load(),
-      (unsigned long)spn, (unsigned long)(spn ? ssum / spn : 0), (unsigned long)g_stats.son_max_us.exchange(0),
-      (unsigned long)g_stats.son_max_all_us.load());
+      (unsigned long)(tick - tick_prev), (unsigned long)g_stats.tick_max_int_us.exchange(0),
+      (unsigned long)g_stats.tick_max_late_us.exchange(0), (unsigned long)g_stats.tick_max_int_all_us.load(),
+      (unsigned long)g_stats.tick_miss.load(), (unsigned long)g_stats.tick_big.load(), (unsigned long)h.int_free,
+      (unsigned long)h.int_largest, (unsigned long)h.int_min, (unsigned long)g_stats.imu_n.load(),
+      (unsigned long)g_stats.imu_err.load(), (unsigned long)g_stats.son_n.load(), (unsigned long)g_stats.son_err.load(),
+      mode_name(c.mode), c.action[0] ? c.action : "-", (int)c.ready, (int)c.estop,
+      estop_name(c.estop_reason) ? estop_name(c.estop_reason) : "-", (int)c.near_lock, (int)c.link_ok,
+      c.sonar_ok ? (double)c.sonar_cm : -1.0, c.raw_ok ? (double)c.sonar_raw : -1.0, (double)c.yaw_deg,
+      (double)c.bias, gait_name(), (unsigned long)gs.applied, (unsigned long)gs.max_call_us,
+      (unsigned long)gs.max_lag_us, gs.step, gs.turn, (unsigned long)g_cmd.rx.load(), (unsigned long)g_cmd.bad.load(),
+      (unsigned long)g_cmd.dup.load(), (unsigned long)g_cmd.stale.load(), (unsigned long)cmd_results_dropped(),
+      (unsigned long)g_stats.ob_full.load());
   tick_prev = tick;
 }
 
 static void serial_cmd(const char *s) {
-  if (!strcmp(s, "wifi drop")) {
+  if (!strncmp(s, "session ", 8)) {
+    bool ok = cmd_set_session(s + 8);
+    char cur[24];
+    cmd_session(cur, sizeof(cur));
+    Serial.printf("DGA EV session t=%lu set=%d session=%s\n", (unsigned long)millis(), (int)ok, cur[0] ? cur : "-");
+    g_cmd.status_req.store(true);
+  } else if (!strcmp(s, "session")) {
+    char cur[24];
+    cmd_session(cur, sizeof(cur));
+    Serial.printf("DGA EV session t=%lu session=%s boot_id=%s\n", (unsigned long)millis(), cur[0] ? cur : "-", g_boot);
+  } else if (!strcmp(s, "stop") || !strcmp(s, "estop")) {  // local operator stop over USB (same path as MQTT)
+    g_cmd.stop_inflight.store(true);
+    gait_stop_now();
+    (s[0] == 'e' ? g_cmd.estop_req : g_cmd.stop_req).fetch_add(1);
+    Serial.printf("DGA EV cmd_%s t=%lu\n", s, (unsigned long)millis());
+  } else if (!strcmp(s, "selftest")) {
+    selftest_run();
+  } else if (!strcmp(s, "wifi drop")) {
     wifi_force_drop();
   } else if (!strcmp(s, "mqtt stop")) {
     mqtt_force_stop();
   } else if (!strcmp(s, "mqtt start")) {
     mqtt_force_start();
-  } else if (!strncmp(s, "block ", 6)) {  // stall the NET task on purpose: the control tick must not notice
-    uint32_t ms = (uint32_t)atol(s + 6);
-    if (ms > 60000) ms = 60000;
-    Serial.printf("DGA EV cmd_block t=%lu ms=%lu\n", (unsigned long)millis(), (unsigned long)ms);
-    vTaskDelay(pdMS_TO_TICKS(ms));  // like a publish() waiting on a stalled socket (a wait, not a CPU spin)
-    Serial.printf("DGA EV cmd_block_end t=%lu\n", (unsigned long)millis());
   } else if (!strcmp(s, "heap")) {
     heap_print("cmd");
   } else if (!strcmp(s, "reboot")) {
@@ -99,7 +208,8 @@ static void serial_cmd(const char *s) {
     Serial.flush();
     esp_restart();
   } else if (*s) {
-    Serial.printf("DGA EV cmd_unknown '%s' (wifi drop | mqtt stop | mqtt start | block <ms> | heap | reboot)\n", s);
+    Serial.printf("DGA EV cmd_unknown '%s' (session [hex] | stop | estop | selftest | wifi drop | mqtt stop | "
+                  "mqtt start | heap | reboot)\n", s);
   }
 }
 
@@ -118,57 +228,63 @@ static void serial_poll() {
 }
 
 static void net_task(void *) {
-  uint32_t t0 = millis(), t_rep = t0, tel_due = t0 + DGA_TEL_MS, seq = 0, tick_prev = 0, pub_prev = 0;
-  bool first_pub = true;
+  uint32_t t0 = millis(), t_rep = t0, tel_due = t0 + DGA_TEL_MS, tick_prev = 0;
+  bool wifi_was = false, estop_was = false;
+  Estop esr_was = Estop::NONE;
   wifi_begin();
-  char cid[48];
-  snprintf(cid, sizeof(cid), "%s-ard-%s", DGA_ROBOT_ID, g_boot);
-  mqtt_begin(cid);
+  char cid[48], lwt[128];
+  snprintf(cid, sizeof(cid), "%s-%s", DGA_ROBOT_ID, g_boot);
+  snprintf(lwt, sizeof(lwt), "{\"robot_id\":\"%s\",\"connection\":\"offline\",\"boot_id\":\"%s\"}", DGA_ROBOT_ID,
+           g_boot);
+  mqtt_begin(cid, T_STATUS, lwt, T_CMD);
   for (;;) {
     uint32_t now = millis();
     serial_poll();
     wifi_step(now);
-    mqtt_step(now, wifi_up());
-    if ((int32_t)(now - tel_due) >= 0) {
-      // Fixed-rate schedule; when a step was late by a whole period the missed slots are dropped, not replayed.
+    bool wu = wifi_up();
+    if (wifi_was && !wu) g_cmd.link_lost.fetch_add(1);  // dgmqtt: Wi-Fi lost -> _drop (stop + latch)
+    wifi_was = wu;
+    mqtt_step(now, wu);
+    CtrlSnap c{};
+    control_snap(c);
+    bool up = mqtt_up();
+    // results first (they are what the PC is waiting for)
+    NetResult r;
+    while (cmd_pop_result(r)) {
+      int len = build_result(g_res, sizeof(g_res), DGA_ROBOT_ID, g_boot, now, r);
+      if (len) mqtt_enqueue(T_RES, g_res, len, DGA_RESULT_QOS, false);
+    }
+    if (up && (c.estop != estop_was || c.estop_reason != esr_was)) g_cmd.status_req.store(true);
+    estop_was = c.estop;
+    esr_was = c.estop_reason;
+    if (up && g_cmd.status_req.exchange(false)) {
+      int len = build_status(g_tel, sizeof(g_tel), c);
+      if (len) mqtt_enqueue(T_STATUS, g_tel, len, 0, true);
+    }
+    if ((int32_t)(now - tel_due) >= 0 || g_cmd.tel_req.exchange(false)) {
       if ((int32_t)(now - tel_due) >= DGA_TEL_MS) {
         g_stats.tel_late.fetch_add(1);
         tel_due = now + DGA_TEL_MS;
-      } else {
+      } else if ((int32_t)(now - tel_due) >= 0) {
         tel_due += DGA_TEL_MS;
       }
-      if (mqtt_up()) {
-        Snapshot s = {};
-        g_snap.read(s);  // newest control snapshot; on a (rare) collision the previous values are sent
-        HeapSnap h = heap_snap();
-        SensorSample im = {};
-        sensor_latest(im);  // newest sample only; a slow bus never delays the publish
-        float sonar = DGA_SONAR_MS > 0 ? im.sonar_cm : s.sonar_cm;  // A-3: real sonar; A1/A-1/A-2: synthetic
-        TelFields f = {DGA_ROBOT_ID, g_boot, ++seq, now, s.tick, s.t_ms, s.yaw_deg, sonar, wifi_rssi(),
-                       h.int_free, h.int_largest, pub_prev, imu_addr(), im.n, im.n ? now - im.t_ms : 0,
-                       im.ax, im.ay, im.az, im.gx, im.gy, im.gz, im.son_n, im.son_n ? now - im.son_t_ms : 0};
-        int len = build_payload(g_buf, sizeof(g_buf), DGA_PAYLOAD_BYTES, f);
-        if (first_pub) heap_print("first_pub_before");
-        pub_prev = mqtt_publish(DGA_TOPIC, g_buf, len);
-        if (first_pub) {
-          Serial.printf("DGA EV first_pub t=%lu us=%lu len=%d\n", (unsigned long)millis(), (unsigned long)pub_prev,
-                        len);
-          heap_print("first_pub_after");
-          first_pub = false;
-        }
-      } else {
-        g_stats.tx_skip.fetch_add(1);  // not connected: nothing is queued, the next slot sends fresh data
-      }
+      if (up) send_telemetry(now, c);
+      else g_stats.tx_skip.fetch_add(1);
     }
     if (now - t_rep >= DGA_REPORT_MS) {
       t_rep = now;
-      report(now, t0, tick_prev);
+      report(now, t0, tick_prev, c);
     }
     vTaskDelay(pdMS_TO_TICKS(DGA_NET_STEP_MS));
   }
 }
 
-void net_start(const char *boot_id) {
+void net_start(const char *boot_id, int reset_reason) {
   strlcpy(g_boot, boot_id, sizeof(g_boot));
+  g_reset = reset_reason;
+  snprintf(T_TEL, sizeof(T_TEL), "%s/%s/telemetry", DGA_TOPIC_PREFIX, DGA_ROBOT_ID);
+  snprintf(T_STATUS, sizeof(T_STATUS), "%s/%s/status", DGA_TOPIC_PREFIX, DGA_ROBOT_ID);
+  snprintf(T_RES, sizeof(T_RES), "%s/%s/command_result", DGA_TOPIC_PREFIX, DGA_ROBOT_ID);
+  snprintf(T_CMD, sizeof(T_CMD), "%s/%s/command", DGA_TOPIC_PREFIX, DGA_ROBOT_ID);
   xTaskCreatePinnedToCore(net_task, "dga_net", DGA_NET_STACK, nullptr, DGA_NET_PRIO, nullptr, DGA_NET_CORE);
 }

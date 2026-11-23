@@ -25,45 +25,96 @@ def _define(name: str) -> str:
     return m.group(1)
 
 
-# ---------------------------------------------------------------- sketch: static checks
+# ---------------------------------------------------------------- sketch: static checks (0.4.0-a4)
+REPO = TOOLS.parents[3]
+DGBRIDGE = REPO / "firmware" / "mechdog" / "dogistics_bridge" / "dgbridge.py"
+DGMQTT = REPO / "firmware" / "mechdog" / "dogistics_bridge" / "dgmqtt.py"
+MQTT_LINK = REPO / "services" / "localization" / "src" / "localization" / "robot" / "mqtt_link.py"
+
+
+def _dgbridge_cfg() -> dict:
+    import ast
+
+    tree = ast.parse(DGBRIDGE.read_text(encoding="utf-8"))
+    node = next(n.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "CFG")
+    return {k.value: ast.literal_eval(v) for k, v in zip(node.keys, node.values)}
+
+
+def _core_defaults() -> dict:
+    src = (SK / "dg_core.h").read_text(encoding="utf-8")
+    body = src[src.index("struct CoreCfg"):src.index("};", src.index("struct CoreCfg"))]
+    out = {}
+    for typ, name, val in re.findall(r"^\s*(uint32_t|float|int|bool) (\w+) = ([^;]+);", body, re.M):
+        val = val.strip().rstrip("f")
+        out[name] = {"true": True, "false": False}.get(val, None)
+        if out[name] is None:
+            out[name] = float(val) if typ == "float" else int(val)
+    return out
+
+
 def test_defaults_match_production_micropython_bridge():
-    # A1 baseline = dgmqtt 0.2.2 (400 ms, measured 438 B); A-1 (11-23) = C2/E1 dgdiag load (200 ms, 640 B)
-    assert (_define("DGA_TEL_MS"), _define("DGA_PAYLOAD_BYTES")) in {("400", "438"), ("200", "640")}
+    assert _define("DGA_VERSION") == '"0.4.0-a4"'
     assert _define("DGA_TICK_MS") == "20"          # dgbridge CFG loop_ms
     assert _define("DGA_MQTT_KEEPALIVE_S") == "5"  # dgmqtt KEEPALIVE_S
-    assert _define("DGA_PUB_MODE") == "DGA_PUB_SYNC"
+    assert _define("DGA_SEEN_MAX") == "8" and _define("DGA_TTL_DEFAULT_MS") == "1000"  # dgmqtt SEEN_MAX, ttl default
+    assert _define("DGA_TEL_MS") == "200"          # A-3 verified 5 Hz (< the PC's 1 s freshness limit)
+    assert _define("DGA_TOPIC_PREFIX") == '"dogistics/robots"'
+    assert _define("DGA_GAIT") == "DGA_GAIT_DRY"   # the committed default never drives a servo
 
 
-def _payload_format() -> str:
-    src = (SK / "dg_net.cpp").read_text(encoding="utf-8")
-    body = src[src.index("int build_payload"):]
-    fmt_part = body[body.index("snprintf(buf, cap,") + len("snprintf(buf, cap,"):body.index("f.robot_id")]
-    return "".join(bytes(s, "utf-8").decode("unicode_escape") for s in re.findall(r'"((?:[^"\\]|\\.)*)"', fmt_part))
+def test_core_config_equals_dgbridge_cfg():
+    """Every RobotCore default is the dgbridge.py CFG value of the same name (the port must not drift)."""
+    cfg, core = _dgbridge_cfg(), _core_defaults()
+    only_core = {"fresh_sonar_ms"}  # A4 addition (dgbridge read the sonar synchronously), README "A4 differences"
+    for k, v in core.items():
+        if k in only_core:
+            continue
+        assert k in cfg, f"{k} is not a dgbridge CFG key"
+        assert v == cfg[k], f"{k}: core {v} != dgbridge {cfg[k]}"
+    for k in ("hb_timeout_ms", "max_move_ms", "max_turn_ms", "max_back_ms", "max_turn_deg", "step_min_mm",
+              "step_max_mm", "stop_cm", "margin_cm", "v_max_cm_s", "near_cm", "jump_cm", "sonar_a", "sonar_b",
+              "sonar_raw_min", "sonar_raw_max", "sonar_stale_ms", "settle_ms", "hold_kp", "hold_max", "ctrl_ms"):
+        assert k in core, f"safety parameter {k} not ported"
+    # sensor rates while a command runs = dgbridge active rates
+    assert int(_define("DGA_GYRO_ACTIVE_MS")) == cfg["loop_ms"]
+    assert int(_define("DGA_SONAR_ACTIVE_MS")) == cfg["sonar_ms"]
+    assert int(_define("DGA_ACCEL_MS")) == cfg["imu_ms"]
+    assert int(_define("DGA_CALIB_MS")) == 1500  # dgbridge.start(calib_ms=1500)
 
 
-def test_payload_head_fits_configured_size_with_worst_case_fields():
-    fmt = _payload_format().replace("%lu", "%d")
-    # IMU values come from int16 / scale: |a| <= 2 g, |g| <= 512 dps (factory CTRL2/CTRL3 ranges)
-    # sonar_cm real range 0..6553.5; the old -9999.9 bound is kept as the worst case
-    worst = ("mechdog-01", "0.3.0-a3", "ffffff", 4294967295, 4294967295, 4294967295, 4294967295, -99999.99, -9999.9,
-             -128, 4294967295, 4294967295, 4294967295, 107, 4294967295, 4294967295, -2.0, -2.0, -2.0,
-             -512.0, -512.0, -512.0, 4294967295, 4294967295)
-    head = fmt % worst
-    for size in {int(_define("DGA_PAYLOAD_BYTES"))}:
-        assert len(head) + 2 <= size, f"head {len(head)} B leaves no room: payload would exceed {size} B"
-        full = head + "x" * (size - len(head) - 2) + '"}'
-        d = json.loads(full)
-        assert len(full) == size and d["diag"] == 1 and d["synthetic"] is True and d["src"] == "arduino"
-        assert {"imu_addr", "imu_n", "imu_age_ms", "ax", "ay", "az", "gx", "gy", "gz", "sonar_n",
-                "sonar_age_ms"} <= d.keys()
+def test_command_names_match_dgmqtt_and_pc_client():
+    src = (SK / "dg_cmdcheck.cpp").read_text(encoding="utf-8")
+    fw = set(re.findall(r'\{"([A-Z_]+)", Act::', src))
+    py = DGMQTT.read_text(encoding="utf-8")
+    handled = set(re.findall(r'a == "([A-Z_]+)"', py)) | {"TURN_LEFT", "TURN_RIGHT"}
+    assert handled <= fw, handled - fw
+    sent = set(re.findall(r'"(FORWARD|BACKWARD|TURN_LEFT|TURN_RIGHT|STOP|EMERGENCY_STOP|CLEAR_ESTOP|CALIBRATE|'
+                          r'STATUS|TELEMETRY|PING|HEARTBEAT)"', MQTT_LINK.read_text(encoding="utf-8")))
+    assert sent and sent <= fw, sent - fw
 
 
-def test_mqtt_buffer_holds_configured_packet():
-    """PUBLISH QoS 0 = 1 fixed header + up to 4 remaining-length bytes + 2 topic-length bytes + topic + payload."""
-    topic = re.search(r'^#define DGA_TOPIC "([^"]+)"', (SK / "secrets.example.h").read_text(encoding="utf-8"), re.M)
-    pkt = 1 + 4 + 2 + len(topic.group(1)) + int(_define("DGA_PAYLOAD_BYTES"))
-    assert int(_define("DGA_PAYLOAD_BYTES")) <= int(_define("DGA_PAYLOAD_MAX"))
-    assert pkt <= int(_define("DGA_MQTT_BUFFER")), pkt
+def test_telemetry_has_every_field_the_pc_reads():
+    """MechDogMqttLink.get_status() reads these with [] (KeyError if missing); boot_id / t_ms are echoed."""
+    net = (SK / "dg_net.cpp").read_text(encoding="utf-8")
+    body = net[net.index("int build_telemetry"):net.index("int build_result")]
+    for k in ("state", "estop", "near_lock", "link_ok", "yaw_deg", "sonar_raw", "sonar_valid", "sonar_cm",
+              "battery_mv", "t_ms", "boot_id", "ready", "action", "estop_reason", "gyro_z_dps", "roll_deg",
+              "pitch_deg", "heap_free", "rssi", "seq", "loop_max_ms", "mqtt_drops", "gait"):
+        assert f'\\"{k}\\":' in body, k
+    res = net[net.index("int build_result"):net.index("static int build_status")]
+    for k in ("command_id", "sequence", "status", "reason", "boot_id", "t_ms", "action", "run_ms", "plan_ms",
+              "yaw_deg", "sonar_cm_before", "sonar_cm_after", "budget_ms"):
+        assert f'\\"{k}\\":' in res, k
+    st = net[net.index("static int build_status"):]
+    for k in ("connection", "node", "bridge", "boot_id", "session_id", "estop", "mode"):
+        assert f'\\"{k}\\":' in st, k
+    assert "battery_mv\\\":null" in body  # pin unconfirmed: never a made-up value
+
+
+def test_mqtt_buffer_holds_largest_message():
+    """PUBLISH = 1 fixed header + up to 4 remaining-length bytes + 2 topic-length bytes + topic + payload."""
+    topic = len("dogistics/robots/") + len("mechdog-01") + len("/command_result")
+    assert 1 + 4 + 2 + topic + int(_define("DGA_TEL_MAX")) <= int(_define("DGA_MQTT_BUFFER"))
 
 
 def test_sensor_bus_matches_factory_firmware():
@@ -71,22 +122,37 @@ def test_sensor_bus_matches_factory_firmware():
     assert (_define("DGA_I2C_PORT"), _define("DGA_I2C_SDA"), _define("DGA_I2C_SCL")) == ("0", "22", "23")
     assert (_define("DGA_I2C_HZ"), _define("DGA_IMU_ADDR"), _define("DGA_IMU_ADDR_ALT")) == ("100000", "0x6A", "0x6B")
     src = re.sub(r"//.*", "", (SK / "dg_sensor.cpp").read_text(encoding="utf-8"))
-    # writes: the factory IMU config (CTRL2..CTRL7) + CTRL1 |= ADDR_AI (A-2 fix); nothing else
     assert "{{0x03, 0x03}, {0x04, 0x43}, {0x05, 0x00}, {0x06, 0x11}, {0x07, 0x00}, {0x08, 0x03}}" in src
     assert src.count("wr(a, ") == 2 and "wr(a, REG_CTRL1, (uint8_t)(c1 | CTRL1_ADDR_AI))" in src
-    assert "REG_CTRL1 = 0x02, CTRL1_ADDR_AI = 0x40" in src
-    # A-3 sonar: factory getDistance() order, read only (no wr() to the sonar address)
-    assert (_define("DGA_SONAR_ADDR"), _define("DGA_SONAR_MS")) == ("0x77", _define("DGA_IMU_MS"))
+    assert "REG_CTRL1 = 0x02, CTRL1_ADDR_AI = 0x40" in src and "REG_GYRO = 0x3B" in src
+    assert _define("DGA_SONAR_ADDR") == "0x77"
     assert "rd(DGA_SONAR_ADDR, SONAR_REG_HI, &hi, 1) && rd(DGA_SONAR_ADDR, SONAR_REG_LO, &lo, 1)" in src
     assert "SONAR_REG_HI = 0x01, SONAR_REG_LO = 0x00" in src and "wr(DGA_SONAR_ADDR" not in src
+    # raw value only: the dgbridge calibration (raw - b) / a is applied once, in dg_core
+    assert "sonar_true" not in src and "0.9438" not in src
 
 
 def test_control_task_never_blocks_on_shared_resources():
-    """The control tick may only touch atomics and the seqlock snapshot: no Serial, mutex, queue, malloc, network."""
-    src = (SK / "dg_control.cpp").read_text(encoding="utf-8")
-    code = re.sub(r"//.*", "", src)
-    for banned in ("Serial", "xSemaphore", "xQueue", "Mutex", "malloc", "new ", "printf", "mqtt", "WiFi", "delay("):
+    """The control tick may only touch atomics, the seqlocks and non-blocking queue calls (0 wait, in dg_cmd)."""
+    code = re.sub(r"//.*", "", (SK / "dg_control.cpp").read_text(encoding="utf-8"))
+    for banned in ("Serial", "xSemaphore", "xQueue", "Mutex", "malloc", "new ", "printf", "mqtt_", "WiFi", "delay("):
         assert banned not in code, banned
+    cmd = (SK / "dg_cmd.cpp").read_text(encoding="utf-8")
+    assert "xQueueReceive(q_req, &m, 0)" in cmd and "xQueueSend(q_res, &r, 0)" in cmd  # never wait
+    core = (SK / "dg_core.cpp").read_text(encoding="utf-8") + (SK / "dg_core.h").read_text(encoding="utf-8")
+    for banned in ("Arduino.h", "Serial", "millis", "delay", "malloc", "new ", "xQueue", "vTask"):
+        assert banned not in re.sub(r"//.*", "", core), banned  # pure logic: time and I/O are injected
+
+
+def test_gait_backend_is_isolated_and_dry_by_default():
+    gait = (SK / "dg_gait.cpp").read_text(encoding="utf-8")
+    assert '#error "DGA_GAIT_HIWONDER needs' in gait  # never builds a half backend without the library
+    assert "mechdog.move(step, turn)" in gait         # only the wiki-confirmed call
+    ctrl = (SK / "dg_control.cpp").read_text(encoding="utf-8")
+    assert "gait_move(step, turn)" in ctrl and "stop_inflight" in ctrl
+    cmd = (SK / "dg_cmd.cpp").read_text(encoding="utf-8")
+    i = cmd.index("if (c.act == Act::STOP || c.act == Act::ESTOP)")
+    assert cmd.index("gait_stop_now()", i) < cmd.index("g_check.check(", i)  # STOP before any validation
 
 
 def test_no_credentials_in_tracked_sources():
