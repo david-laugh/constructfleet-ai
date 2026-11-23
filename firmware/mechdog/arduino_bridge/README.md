@@ -1,48 +1,50 @@
-# MechDog Arduino bridge — Phase A1 통신 PoC + A-1~A-3 센서 부하 시험
+# MechDog Arduino bridge — 0.4.0-a4 운영 브리지 (A1~A-3 통신 PoC 이후)
 
-> **상태 (11-23):** 실물 MechDog에서 T3–T7(400 ms·438 B)과 A-1(200 ms·640 B), A-2(+IMU 5 Hz), A-3(+초음파 5 Hz)을
-> 했고 모두 통신 판정 기준을 통과했다. 결과: `docs/reports/member-04/2026-11-22-mechdog-arduino-bridge-a0-a1.md`.
-> 이 펌웨어는 **로봇을 움직이지 않는다.** 서보·배터리를 건드리지 않고 명령 토픽도 구독하지 않는다.
-> 현재 기본값(0.3.0-a3)은 IMU(QMI8658)와 초음파를 **읽기만** 한다(IMU 설정 레지스터 쓰기 제외, 아래 9장).
+> **상태 (11-23):**
+> - A-1~A-3(통신·센서 부하)은 실물에서 통과했다. 결과는 `docs/reports/member-04/2026-11-22-mechdog-arduino-bridge-a0-a1.md`에 있다. 그 상태는 로컬 태그 `arduino-bridge-a3-0.3.0`이다.
+> - **0.4.0-a4**는 MicroPython `dgmqtt 0.2.2 + dgbridge 0.4.0`의 명령 계약과 안전 상태 기계를 C++로 옮긴 운영 브리지다(10장).
+> - 빌드·정적 테스트·로직 테스트까지 했다. **실물 업로드·보행은 아직 하지 않았다.**
+> - 기본 보행 백엔드는 `DGA_GAIT_DRY`로, **서보 신호를 내보내지 않는다**.
+> - Hiwonder 보행 라이브러리 백엔드는 라이브러리를 받기 전까지 **미검증**이다(10-3).
 
-기존 MicroPython 브리지(`../dogistics_bridge/dgmqtt.py`, `dgbridge.py`)는 수정하지 않는다. 이 폴더는 그와 별개인 Arduino(C++) 비교용 펌웨어다.
-목적은 "MicroPython에서 생긴 TCP 송신 정체(ETIMEDOUT)와 IDF heap 고갈이 Arduino(ESP-IDF 5.5)에서도 같은 조건에서 생기는가",
-그리고 "MQTT가 막혀도 20 ms 제어 주기가 유지되는 구조를 만들 수 있는가"를 확인하는 것이다.
+기존 MicroPython 브리지(`../dogistics_bridge/dgmqtt.py`, `dgbridge.py`)는 수정하지 않는다. 이 폴더는 그와 별개인 Arduino(C++) 펌웨어다.
+11-23 결정에 따라 운영 펌웨어는 Arduino로 옮긴다. MicroPython M3에서는 5 Hz 송신과 20 ms 주기를 유지하지 못했다(보고서 5-10절).
 
-## 1. 구성
+## 1. 구성 (0.4.0-a4)
 
 ```text
 arduino_bridge/
 ├── dg_arduino_bridge/            ← Arduino IDE에서 여는 스케치 폴더
-│   ├── dg_arduino_bridge.ino     setup(): 부팅 정보 출력, 두 태스크 시작
-│   ├── config.h                  주기·크기·타임아웃 등 비밀이 아닌 설정 (조건 1개 = 빌드 1번)
-│   ├── secrets.example.h         → secrets.h로 복사해 Wi-Fi·브로커·토픽 입력 (secrets.h는 git 제외)
-│   ├── dg_control.*              가상 20 ms Control Tick (코어 1, 우선순위 10)
-│   ├── dg_net.*                  NET 태스크 (코어 0): Wi-Fi·MQTT 단계 실행, 진단 텔레메트리(DGA_TEL_MS), 1초 상태 줄, 시리얼 명령
-│   ├── dg_wifi.*                 Wi-Fi 관리자 (non-blocking 상태 기계, 끊김 사유 코드, 3→30 s 백오프)
-│   ├── dg_mqtt.*                 MQTT 관리자 (esp-mqtt: 자체 태스크에서 연결·keepalive·재접속)
-│   ├── dg_diag.*                 heap 측정, 카운터(atomic), 제어→네트워크 최신값 1칸(seqlock)
-│   └── dg_sensor.*               센서 태스크 (A-2/A-3, 코어 1, 우선순위 5): I2C로 IMU·초음파를 DGA_IMU_MS마다 읽기
-└── tools/
-    ├── dga_log.py                USB 시리얼 기록(capture) + 요약(summary)
-    ├── dga_monitor.py            PC에서 브로커가 실제 전달한 메시지 수·유실·간격 측정 (구독만)
-    ├── mosquitto.test.conf       팀 브로커와 분리된 시험용 브로커 (포트 1885, 익명)
-    └── tests/test_dga_tools.py   PC 테스트 (도구, payload 크기, 제어 태스크 규칙, 비밀정보)
+│   ├── dg_arduino_bridge.ino     setup(): 부팅 줄, 태스크 시작
+│   ├── config.h                  비밀이 아닌 설정 (보행 백엔드, 토픽, 센서 주기, 태스크)
+│   ├── secrets.example.h         → secrets.h (Wi-Fi·브로커·robot_id, git 제외)
+│   ├── dg_core.*                 RobotCore: dgbridge 상태 기계 1:1 이식 (순수 C++, 시간·센서·보행 주입)
+│   ├── dg_control.*              20 ms 제어 태스크: RobotCore 소유, STOP/E-STOP 우선 처리
+│   ├── dg_cmdcheck.*             dgmqtt 명령 검증 순서 (순수 로직)
+│   ├── dg_cmd.*                  명령 수신(esp-mqtt 태스크): cJSON 파싱, STOP 즉시 경로, 요청·결과 큐, 세션(NVS)
+│   ├── dg_gait.*                 보행 백엔드 태스크: DRY(기본, 서보 없음) / HIWONDER(라이브러리 필요, 미검증)
+│   ├── dg_sensor.*               QMI8658 + 초음파: 동작 중 자이로 50 Hz·초음파 10 Hz, 대기 5 Hz, yaw 적분
+│   ├── dg_net.*                  NET 태스크: Wi-Fi·MQTT, telemetry 5 Hz, retained status, command_result, 시리얼 명령
+│   ├── dg_selftest.*             보드 위 논리 시험 (시리얼 `selftest`, 별도 RobotCore, 서보 없음)
+│   ├── dg_wifi.*, dg_mqtt.*, dg_diag.*   Wi-Fi 관리자, esp-mqtt(LWT·구독), heap·카운터
+└── tools/                        dga_log.py(시리얼 기록·요약), dga_monitor.py, mosquitto.test.conf, tests/
 ```
 
 ### 실행 구조와 블로킹 방지
 
 | 실행 영역 | 코어·우선순위 | 하는 일 | 하지 않는 일 |
 |---|---|---|---|
-| Control Tick | 코어 1, prio 10 (앱 최고) | `vTaskDelayUntil` 20 ms, 간격·지연·누락 기록, 최신 스냅샷 기록 | 잠금, 대기, Serial 출력, 메모리 할당, 네트워크 |
-| NET 태스크 | 코어 0, prio 3 | Wi-Fi 상태 기계, MQTT 시작, 400 ms마다 publish, 1초 상태 줄, 시리얼 명령 | 제어 판단 |
-| esp-mqtt 태스크 | (IDF 기본) | TCP 연결, CONNECT, keepalive, 자동 재접속(3 s) | — |
-| Wi-Fi 드라이버 | 코어 0 (IDF 기본) | 무선 | — |
+| CONTROL | 코어 1, prio 10 | 20 ms마다: E-STOP·링크 손실·STOP 플래그 → heartbeat → 요청 큐(0 대기) → `RobotCore.tick` → 센서 주기·bias 설정 → 스냅샷 | 잠금 대기, Serial, 할당, 네트워크, 보행 라이브러리 호출 |
+| GAIT | 코어 1, prio 7 | 원하는 `move(step, turn)`가 바뀌면 백엔드 호출, 호출 시간·지연 측정 | 판단 (값만 적용) |
+| SENSOR | 코어 1, prio 5 | I2C 읽기, yaw 적분 `(gz − bias)·dt`, 보정용 누적합 | 판단 |
+| esp-mqtt | IDF 기본 | 연결·keepalive·재접속, 명령 파싱·검증, STOP 즉시 경로 | 제어 상태 변경 (플래그·큐만) |
+| NET | 코어 0, prio 3 | Wi-Fi, telemetry, status, command_result 발행, 1초 상태 줄, 시리얼 명령 | 제어 판단 |
 
-- 제어 → 네트워크 전달은 **최신값 1칸**(seqlock)이다. 큐가 없어서 오래된 값이 쌓이거나 나중에 몰아서 나가지 않고, 메모리도 늘지 않는다.
-  쓰는 쪽(제어)은 기다리지 않는다. 읽는 쪽(NET)이 쓰기 중에 걸리면 최대 4번 다시 읽고, 그래도 안 되면 이전 값을 보낸다.
-- 공유 카운터는 `std::atomic`만 쓴다. 제어 태스크가 잡는 mutex는 없다.
-  PC 테스트 `test_control_task_never_blocks_on_shared_resources`가 `dg_control.cpp`에 Serial, mutex, queue, malloc, 네트워크 호출이 없는지 검사한다.
+- **STOP / EMERGENCY_STOP 경로:** esp-mqtt 태스크가 세션 검사보다 먼저 처리한다.
+  1. `stop_inflight` 플래그를 켜고 `gait_stop_now()`를 호출한다. 보행 태스크가 5 ms 안에 `move(0,0)`을 적용한다.
+  2. 다음 20 ms Tick에서 제어 태스크가 `RobotCore.stop/estop`을 실행한다. 그 Tick 중에 heading hold가 오래된 값을 보내도 `stop_inflight` 때문에 `(0,0)`으로 바뀐다.
+- 제어 태스크는 보행 라이브러리를 직접 부르지 않는다. 라이브러리 호출이 블로킹이어도 20 ms Tick과 안전 판단은 계속 돈다. 다만 **정지가 실제로 얼마나 늦게 적용되는지는 라이브러리 호출 시간에 달려 있다.** 1초 상태 줄의 `gait=<backend>/<호출수>/<최대 호출 us>/<최대 지연 us>/step/turn`으로 실물에서 측정해야 한다.
+
 - 텔레메트리 일정은 고정 주기다. 한 주기 이상 늦으면 빠진 슬롯을 다시 보내지 않고 버린다(`late` 카운터). MQTT가 끊긴 동안은 보내지 않는다(`skip`).
 - 재시도에는 상한이 있다. Wi-Fi는 3 s → 6 → 12 → 24 → 30 s 백오프, MQTT는 esp-mqtt가 3 s마다 시도한다(시도 1회의 네트워크 동작 상한은 2 s).
 - **보장하지 않는 것**: 코어 0의 Wi-Fi·NET 태스크가 막혀도 코어 1의 Tick은 돌아야 한다. 그러나 플래시 쓰기(NVS 등)는 두 코어의 캐시를 잠깐 끈다.
@@ -223,7 +225,7 @@ set PY=services\localization\.venv\Scripts\python.exe
 - 펌웨어를 바꿀 때마다 업로드가 필요하다. MicroPython으로 돌아갈 때는 2장의 전체 이미지 복구를 쓴다. 매번 오프셋 확인을 반복해야 하므로 조건 순서를 미리 정한다.
 - 한계: A1에는 실제 센서 I2C 호출이 없다. E1에서 바뀐 변수 중 하나(센서 I2C 부하)는 A2 전까지 같게 만들 수 없다.
 
-## 8. Phase A2–A4 이식 계획 (A2 센서 읽기만 구현, A3·A4는 미구현)
+## 8. Phase A2–A4 이식 계획 (11-22 계획 — A3·A4는 0.4.0-a4에서 구현, 10장)
 
 | 단계 | 넣을 위치 | 내용 |
 |---|---|---|
@@ -258,3 +260,136 @@ A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면
 - **MicroPython도 같은 문제가 있을 수 있다(미확인).** 공장 드라이버는 CTRL1을 쓰지 않는다.
 - **부팅 시 자가 점검**: `DGA EV imu_check`가 레지스터를 하나씩 읽은 값과 블록으로 읽은 값을 나란히 출력한다. 두 값이 같아야 한다.
 - **초음파 모듈에는 아무것도 쓰지 않는다**(RGB LED 미사용).
+
+## 10. 0.4.0-a4 운영 브리지 (11-23)
+
+### 10-1. MicroPython에서 옮긴 기능 체크리스트
+
+판정:
+- 구현 = 코드와 빌드, 테스트까지 했다.
+- 검증 필요 = 코드는 있지만 실물에서 확인하지 않았다.
+- 미구현 = 코드가 없다.
+
+| 기능 (MicroPython 기준) | Arduino 0.4.0-a4 | 판정 | 확인 방법 |
+|---|---|---|---|
+| 토픽·QoS·client id·clean session·LWT (dgmqtt) | `dg_net`, `dg_mqtt` | 구현, 검증 필요 | 정적 테스트, P0 |
+| 명령 검증 순서 (STOP 우선, session/boot, HEARTBEAT, dedup 8, TTL, sequence) | `dg_cmdcheck`, `dg_cmd` | 구현, 검증 필요 | selftest 13 케이스, P2 |
+| command_result (accepted/rejected/completed/stopped, 최종 결과 필드) | `build_result` | 구현, 검증 필요 | selftest JSON, P2 |
+| telemetry 필드 (PC `get_status`가 읽는 키 전부) | `build_telemetry` | 구현, 검증 필요 | 정적 테스트, P0 |
+| retained status (connect·STATUS·e-stop 변경 시) | `build_status` | 구현, 검증 필요 | P0 |
+| FORWARD 정지선·거리 예산·near lock·jump check | `RobotCore` | 구현, 검증 필요 | selftest, P4 |
+| heading hold (60 ms, kp 2.0, ±15) | `RobotCore` | 구현, 검증 필요 | selftest, P4 |
+| TURN (±30 명령, 목표−2° 도달, 9 s 제한) | `RobotCore` | 구현, 검증 필요 | selftest, P5 |
+| BACKWARD (≤ 1000 ms, 센서 없음) | `RobotCore` | 구현, 검증 필요 | selftest |
+| 자이로 bias 보정 (부팅 1.5 s, CALIBRATE) | `RobotCore` + `dg_sensor` | 구현, 검증 필요 | selftest, P0 |
+| heartbeat 1.5 s → 이동 중 정지 (`link_timeout`) | `RobotCore` | 구현, 검증 필요 | selftest, P1 |
+| STOP / E-STOP / CLEAR_ESTOP, `link_lost` 래치 | `dg_cmd`, `dg_control` | 구현, 검증 필요 | selftest, P1 |
+| `loop_error` 래치 (제어 루프 예외) | — | 해당 없음 | C++ 코드에 예외가 없음. 제어 태스크 정지는 감시하지 않음(미구현: watchdog) |
+| 센서 주기 (이동 중 자이로 매 주기·초음파 100 ms) | `dg_sensor` | 구현, 검증 필요 | P4에서 상태 줄 `imu=`/`son=` 증가율 |
+| roll/pitch (`read_angle`) | 가속도 `atan2` | 구현 (공장 공식과 다를 수 있음) | P0 |
+| 배터리 전압 | `battery_mv: null` | **미구현** | 측정 핀 미확인. 임의 값을 보내지 않음 |
+| 이벤트 로그 파일 (`dglog.txt`) | — | **미구현** | USB 시리얼 기록으로 대체 |
+| 실제 보행 (`MechDog.move`) | `dg_gait` HIWONDER | **검증 필요 (라이브러리 없음)** | 10-3 |
+| 서보 오프셋 복원 | — | **미구현** | 10-4, 공식 `offset_setting.ino` 필요 |
+
+### 10-2. 의도한 차이 (dgbridge 대비)
+
+1. **FORWARD 판정 시점.** dgbridge는 요청 시점에 초음파를 동기로 읽었다. 0.4.0-a4는 요청 뒤 새 샘플(최대 `fresh_sonar_ms` 300 ms)로 판정한다. 그래서 accepted/rejected 응답이 최대 약 100~300 ms 늦다. PC ack 대기는 2.5 s다. 샘플이 오지 않으면 `sonar_invalid`로 거부한다.
+2. **command_result QoS 1.** dgmqtt는 QoS 0이었다. 오프라인일 때 결과는 esp-mqtt outbox(최대 8 KB)에 남았다가 재접속 뒤 다시 보내진다. PC는 command_id로 구분한다.
+3. **대기 중 센서 주기.** 대기 중에는 5 Hz로 읽는다(A-3에서 검증한 값). dgbridge idle2는 2.5 / 3 Hz였다.
+4. **CALIBRATE 최종 결과.** dgmqtt는 accepted만 보냈다. 0.4.0-a4는 보정이 끝나면 `completed`(bias, calib_n)를 한 번 더 보낸다. 기존 PC 코드는 이 메시지를 무시한다.
+5. **세션 전달 방식.** dgmqtt는 실행할 때 USB로 세션을 받았다. 0.4.0-a4는 USB 시리얼 `session <hex>`로 받아 NVS에 저장한다. `python -m localization.robot.arduino_setup session`이 이 일을 한다.
+6. **추가 필드.** telemetry와 status에 `src:"arduino"`, `fw`, `gait`를 추가했다. PC는 `gait:"dry"`이면 이동을 거부한다(`nav.follow` 사전 점검).
+
+### 10-3. 보행 백엔드 — 미검증 항목
+
+**공식 라이브러리.** Hiwonder wiki §5에 있는 `MechDog_Arduino.zip`이다(Google Drive 배포, 소스 비공개).
+- wiki 예제로 확인한 것: `#include "HW_MechDog.h"`, `MechDog mechdog; mechdog.MechDog_init(); mechdog.move(step, turn)`.
+- 인자 의미는 MicroPython과 같다: step mm(+ 전진), turn °(+ 좌).
+- 이 저장소와 이 PC에는 라이브러리가 **없다**.
+
+**라이브러리 헤더·소스에서 확인해야 할 것** (`DGA_GAIT_HIWONDER` 빌드 전):
+1. 서보 구동 방식(PWM 핀 / 버스 서보 / 보조 MCU). 추측해서 구현하지 않는다.
+2. `move()`가 블로킹인지, 내부 태스크가 있는지.
+3. `MechDog_init()`이 I2C(SDA22/SCL23)나 IMU(MPU6050 드라이버)를 초기화해서 우리 `Wire` 사용과 충돌하는지.
+4. 오프셋 저장 위치(NVS / EEPROM)와 읽기·쓰기 함수.
+
+**절차:**
+1. zip을 새 폴더에 풀어 위 항목을 읽는다.
+2. 충돌이 없으면 `config.h`의 `DGA_GAIT`를 `DGA_GAIT_HIWONDER`로 바꾼다.
+3. 컴파일한다.
+4. 거치대에서 P3·P4를 진행한다.
+
+라이브러리가 없으면 빌드가 `#error`로 멈추도록 해 두었다.
+
+### 10-4. 서보 오프셋 복원 (보행 전에 반드시)
+
+- **현재 상태.** 11-23에 MicroPython 공장 이미지를 다시 쓴 뒤 오프셋이 전부 0이었다. 그 뒤 Arduino를 업로드했다. wiki에 따르면 Arduino 업로드는 저장된 오프셋을 지운다.
+- **백업값.** `services/localization/src/localization/robot/wifi_diag.py`의 `OFFSETS_BACKUP`에 있다(11-11 측정).
+  - `mechdog-01`: `[9, -59, 20, -14, 5, 58, 2, -45, -2]`, angle offset `-2`
+- **공식 절차 (wiki §5.1.2):**
+  1. 라이브러리 예제 `offset_setting.ino`의 `MechDog_offset` 9원소 배열에 백업값을 넣는다.
+  2. 한 번 업로드한다.
+  3. 시리얼 출력에서 값을 읽어 백업과 같은지 확인한다.
+  4. 그다음 0.4.0-a4(HIWONDER)를 업로드한다.
+- angle offset −2의 Arduino 쪽 대응 항목은 **미확인**이다.
+- 이 절차는 라이브러리를 받기 전에는 할 수 없다. **확인 전에는 P3 이후로 진행하지 않는다.**
+
+### 10-5. 실물 시험 순서 (사용자가 직접 업로드·실행)
+
+| 단계 | 펌웨어 | 내용 | 완료 기준 |
+|---|---|---|---|
+| P0 | 0.4.0-a4 DRY | 부팅, `selftest`, 세션 설정, telemetry·status 수신 | `DGA ST done fail=0`, `robot --mqtt status` 정상, `gait:"dry"` |
+| P1 | DRY | STOP / E-STOP / CLEAR_ESTOP, heartbeat 끊김, Wi-Fi drop → `link_lost` 래치 | 상태 줄 `es=1 esr=...`, CLEAR 전 이동 명령 거부 |
+| P2 | DRY | 명령 계약: 중복·stale·old_sequence·session·범위 오류 → rejected 사유 | 결과 사유가 dgmqtt와 같음 |
+| P3 | HIWONDER | 오프셋 복원·검증, 기본 자세 유지 (거치대) | 10-4 확인, 자세 정상 |
+| P4 | HIWONDER | 짧은 전진 (step 50, 500→1100 ms)과 STOP 지연 | 실제 거리 측정, `gait` 최대 지연 |
+| P5 | HIWONDER | 좌·우 15°/30° 회전 | 실제 회전각, 회전 중심 이동 |
+| P6 | HIWONDER | motioncal M0~M2 | 실측 CSV |
+| P7 | — | 실제 Pose: 현재는 **수동 실측 입력만** 가능 (`ManualPoseSource`) | 입력 형식, 좌표계 확인 |
+| P8~P10 | HIWONDER | `nav.follow` 단일·복수 waypoint, 장애물 | 실측 위치로 도착 판정 |
+
+외부 위치 추정(카메라·마커·SLAM)이 없으므로 P8~P10은 **운영자가 매 동작 뒤 위치를 재서 입력하는 방식**으로만 한다. 자동 자율주행으로 실행하지 않는다.
+
+#### 명령 (PC, `services/localization`에서 `PYTHONPATH=src`)
+
+```bat
+:: 0. 시험 브로커 (팀 브로커와 분리, 익명 1885)
+docker start dga-test-broker
+:: 1. secrets.h 생성 (비밀값은 출력하지 않음). 시험 브로커:
+python -m localization.robot.arduino_setup secrets-h --test-broker --host <PC IP> --port 1885
+::    Arduino IDE: dg_arduino_bridge.ino 열기 → ESP32 Dev Module, core 2.0.17 → Upload (사용자)
+:: 2. 세션 설정 (포트를 열면 보드가 리셋되므로 2초간 로봇을 움직이지 않는다)
+python -m localization.robot.arduino_setup session --port COM9 --host <PC IP> --broker-port 1885
+:: 3. 시리얼 모니터 115200, Newline: selftest → "DGA ST done pass=31 fail=0" 확인 후 모니터를 닫는다
+:: 4. 상태 확인 (이동 없음)
+python -m localization.robot --mqtt status
+python -m localization.robot --mqtt sonar
+python -m localization.robot --mqtt stop
+python -m localization.robot --mqtt estop
+python -m localization.robot --mqtt clear
+:: 5. (HIWONDER + 오프셋 확인 뒤) 짧은 전진 - motioncal 안전 절차
+python -m localization.motioncal m0 --csv <csv> --tape-cm <cm> --check-stop
+python -m localization.motioncal run M1 --csv <csv> --confirm-motion
+:: 6. 경로 추종 리허설(모의) → 실물(수동 실측 위치)
+python -m localization.nav.follow --blueprint <map.json> --goal 60,120 --sim --start 60,30,90
+python -m localization.nav.follow --blueprint <map.json> --goal 60,120 --pose-source manual --confirm-motion
+```
+
+#### 정지와 복구
+
+| 상황 | 조치 |
+|---|---|
+| 즉시 정지 | PC Ctrl-C(STOP 전송), `robot --mqtt estop`, 또는 USB 시리얼에 `estop` 입력 |
+| 통신 끊김 | 로봇은 heartbeat 1.5 s 뒤 스스로 멈춘다. Wi-Fi/MQTT가 끊기면 `link_lost`로 래치된다. 로봇을 확인한 뒤 `robot --mqtt clear` |
+| `estop_latched` 거부 | 원인을 확인한 뒤 CLEAR_ESTOP. 이동 중이면 거부되므로 idle 상태에서 보낸다 |
+| `not_calibrated` | 부팅 직후 1.5 s 안에 움직였음. 로봇을 정지시키고 `robot --mqtt calib` |
+| `session` 거부 | `arduino_setup session`을 다시 실행한다(보드 리셋됨) |
+| 서보 이상 | 전원 스위치를 끈다. 오프셋을 다시 확인하기 전까지 HIWONDER 빌드로 이동하지 않는다 |
+
+통신이 다시 연결돼도 이전 이동 명령은 다시 실행되지 않는다. 그 이유는 다음과 같다.
+- clean session이라 오프라인 동안 명령이 쌓이지 않는다.
+- retained 명령은 거부한다.
+- 부팅이 바뀌면 boot_id가 달라진다.
+- TTL과 sequence 검사로 늦게 도착한 명령을 거부한다.
+- `link_lost` 래치가 걸린다.
