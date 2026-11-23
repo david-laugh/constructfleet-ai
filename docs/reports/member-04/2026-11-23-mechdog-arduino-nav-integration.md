@@ -181,3 +181,56 @@
 - `services/localization` 전체 실행: **413 passed**, 경고 1건(기존 경고), 217.7 s.
   - 이번 작업 전에는 382개였다. 늘어난 31개는 `test_nav_executor.py` 20개와 `test_arduino_setup.py` 11개다.
 - Arduino 도구 테스트: 15 passed.
+
+## 7. 실물 P0~P2 (11-23, 0.4.0-a4 DRY 빌드, 서보 신호 없음)
+
+사용자가 IDE에서 업로드했다. 시험 브로커 172.30.1.89:1885(익명)를 썼고, 로봇은 엎드린 자세였다. 로그 위치는 `firmware/mechdog/arduino_bridge/logs/`(git 제외)다.
+
+### P0 — 부팅, 세션, selftest, PC 연결
+
+- **세션 설정**: `arduino_setup session` → robot NVS에 `16e96fc8a835`를 저장했다. 재부팅 뒤에도 `DGA EV session loaded=...`로 유지됐다.
+- **selftest** (`P0_a4_selftest.log`): **31/31 PASS**, 123 ms.
+  - 시험이 도는 동안에도 20 ms Tick 최대값은 20.005 ms였다.
+- **상태 줄**:
+  - Tick 50/s, 최대 20.0~20.1 ms, 누락 0
+  - telemetry 5 Hz, publish 약 1.8 ms, 실패 0
+  - IMU·초음파 대기 5 Hz, 오류 0
+  - `rdy=1`, bias −0.02~−0.08 dps
+  - 첫 Wi-Fi 시도 1회 실패 뒤 연결(`wf=1`, A-3 때와 같음)
+- **PC `robot --mqtt status`**: telemetry 필드를 그대로 읽었다(ready, mode, yaw, 초음파, boot_id). PING 왕복은 172 ms였다.
+- **발견 1 — 이전 부팅의 LWT가 online status를 덮어씀**
+  - 리셋 뒤 브로커의 retained status가 이전 boot_id의 `offline`으로 남아 있었다.
+  - 원인: 죽은 세션의 LWT는 keepalive가 만료된 뒤(약 7.5 s) 발행되므로, 새 부팅의 online보다 늦게 도착한다.
+  - 수정(04e48f3): 연결 10 s 뒤 한 번 더, 이후 30 s마다 status를 다시 보낸다. **업로드 전이라 실물 미확인.**
+- **발견 2 — near lock이 걸려 있었음**
+  - 초음파가 49 cm와 22.6 cm를 번갈아 읽어 near lock이 1이었다. 전방 반사가 섞인 것으로 보인다.
+  - 그래서 FORWARD가 `sonar_suspect`로 거부됐다. 의도한 안전 동작이다.
+
+### P1·P2 — 명령 계약 (`tools/dga_contract.py`, DRY에서만 실행됨)
+
+- **17/17 PASS** (`P1P2_contract.json`). 처음 실행했을 때 18번째 항목은 시험 설계 오류였다(아래).
+
+| 항목 | 결과 |
+|---|---|
+| EMERGENCY_STOP | completed. telemetry `estop=1, operator` |
+| 래치 중 TURN | rejected `estop_latched` |
+| CLEAR_ESTOP, STOP | completed. estop 0으로 돌아감 |
+| 같은 command_id 두 번 | 한 번만 응답(pong) |
+| 다른 session / boot | rejected `session` |
+| robot_t_ms 5 s 지남 | rejected `stale` |
+| TURN 120° / BACKWARD 1500 ms / step 5 mm / 알 수 없는 action | `angle_out_of_range` / `ms_out_of_range` / `step_out_of_range` / `unknown_action` |
+| FORWARD (near lock 상태) | rejected `sonar_suspect` |
+| TURN 실행 중 STOP | accepted → state=turn → stopped `stop` (DRY: 서보 없음) |
+| 같은 sequence 재사용 | rejected `old_sequence` |
+| retained 명령 | 재접속할 때 받은 retained PING은 실행되지 않았다(결과 없음, `bad` +1) |
+
+**retained 명령 시험 방법**
+- 처음 시험에서는 이미 구독 중인 로봇에 retained PING을 보냈더니 실행됐다. 이것은 펌웨어 문제가 아니다.
+- MQTT는 이미 구독 중인 클라이언트에게 retain 표시 없이 전달하고, retain 표시는 (재)구독할 때만 붙인다.
+- 그래서 다음 순서로 다시 시험했다.
+  1. retained 명령을 브로커에 남긴다.
+  2. 시리얼 `reboot` → 새 부팅 `a1934c`로 재접속한다.
+  3. 브로커가 보낸 retained 명령이 무시되는지 본다.
+  4. 확인한 뒤 브로커의 retained 메시지를 지웠다.
+
+**미시험**: Wi-Fi 끊김 → `link_lost` 래치, heartbeat 끊김으로 이동 중 정지(selftest에서는 PASS), 오프라인 중 결과가 재접속 뒤 다시 보내지는지.
