@@ -104,7 +104,7 @@ def main(argv=None) -> int:
         c.username_pw_set(a.user, os.environ.get("DGA_MQTT_PASSWORD", ""))
 
     def on_connect(cl, u, flags, rc, props=None):
-        print(f"connected rc={rc}; subscribing {a.topic}", flush=True)
+        print(f"{time.strftime('%H:%M:%S')} connected rc={rc}; subscribing {a.topic}", flush=True)
         cl.subscribe(a.topic, qos=0)
 
     def on_message(cl, u, m):
@@ -116,7 +116,13 @@ def main(argv=None) -> int:
                        int_free=d.get("int_free"))
         f.write(json.dumps(rec) + "\n")
 
-    c.on_connect, c.on_message = on_connect, on_message
+    def on_disconnect(cl, u, flags, rc, props=None):
+        print(f"{time.strftime('%H:%M:%S')} monitor disconnected rc={rc} (retrying every 1-2 s)", flush=True)
+
+    c.on_connect, c.on_message, c.on_disconnect = on_connect, on_message, on_disconnect
+    # T5 stops the broker: retry fast so the monitor's own reconnect delay (paho default backs off to 120 s) does not
+    # show up as a robot-side gap. on_connect re-subscribes.
+    c.reconnect_delay_set(min_delay=1, max_delay=2)
     c.connect(a.host, a.port, keepalive=10)
     c.loop_start()
     t_end = time.monotonic() + a.secs
