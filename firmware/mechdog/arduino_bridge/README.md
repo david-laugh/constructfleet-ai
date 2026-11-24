@@ -231,7 +231,7 @@ set PY=services\localization\.venv\Scripts\python.exe
 |---|---|---|
 | A2 Sensor | **별도 센서 태스크** (A-2/A-3에서 구현, 9장) | IMU·초음파는 구현하고 실물에서 확인했다. I2C는 대기하므로 Control 안이 아니라 낮은 우선순위 태스크에 두었다. 남은 것: 배터리 전압(핀 미확인), dgbridge의 초음파 보정·필터 |
 | A3 Command | esp-mqtt 이벤트(MQTT_EVENT_DATA) → 검증 → 1칸 mailbox → Control | 기존 토픽 `dogistics/robots/<id>/command`(QoS 1), session_id·boot_id·sequence·ttl(robot_t_ms)·command_id 중복을 `dgmqtt._on_msg`와 같은 규칙으로 처리. STOP·E-STOP은 atomic 플래그로 Control이 매 Tick 확인. `command_result`는 NET 태스크가 즉시 발행 |
-| A4 Controller | Control 태스크 | `dgbridge.loop_once()` 상태 기계를 그대로 이식: heading hold 60 ms, 초음파 정지·거리 예산·near lock·jump check, heartbeat 1.5 s, 명령 시간 제한, link-lost E-STOP 래치 |
+| A4 Controller | Control 태스크 | `dgbridge.loop_once()` 상태 기계를 그대로 이식: heading hold 60 ms, 초음파 정지·거리 예산, heartbeat 1.5 s (near lock·jump check는 0.4.1/0.4.2에서 삭제, 아래 표), 명령 시간 제한, link-lost E-STOP 래치 |
 
 기존 PC 클라이언트(`services/localization/src/localization/robot/mqtt_link.py`)는 A3에서 운영 telemetry·status·command_result JSON 필드를 같게 맞추면 수정 없이 재사용할 수 있다(필드 목록: `dgmqtt._telemetry`, `_status`, `_result`).
 A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면 안 된다.
@@ -277,7 +277,8 @@ A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면
 | command_result (accepted/rejected/completed/stopped, 최종 결과 필드) | `build_result` | 구현, 검증 필요 | selftest JSON, P2 |
 | telemetry 필드 (PC `get_status`가 읽는 키 전부) | `build_telemetry` | 구현, 검증 필요 | 정적 테스트, P0 |
 | retained status (connect·STATUS·e-stop 변경 시) | `build_status` | 구현, 검증 필요 | P0 |
-| FORWARD 정지선·거리 예산·near lock·jump check | `RobotCore` | 구현, 검증 필요 | selftest, P4 |
+| FORWARD 정지선·거리 예산 | `RobotCore` | 구현, 실물 전진에서 동작 | selftest, P4, 11-24 경로 추종 |
+| near lock·jump check (`sonar_suspect`) | — | **삭제** (0.4.1-a4 near lock, 0.4.2-a4 jump check). 걷는 중 바닥 반사(50~65 cm)로 빈 바닥에서 전진이 멈추고, 손으로 옮긴 뒤 잠금이 남았다. 사용자 결정 11-24. 남은 정지 조건: 15 cm 정지선, 초음파 무응답·오래된 값, 거리 예산, heartbeat, STOP/E-STOP | 보고서 §10 |
 | heading hold (60 ms, kp 2.0, ±15) | `RobotCore` | 구현, 검증 필요 | selftest, P4 |
 | TURN (±30 명령, 목표−2° 도달, 9 s 제한) | `RobotCore` | 구현, 검증 필요 | selftest, P5 |
 | BACKWARD (≤ 1000 ms, 센서 없음) | `RobotCore` | 구현, 검증 필요 | selftest |

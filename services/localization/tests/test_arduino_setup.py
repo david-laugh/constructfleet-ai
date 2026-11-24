@@ -62,7 +62,7 @@ def test_secrets_h_path_is_git_ignored():
 
 
 def test_firmware_version_read_from_config():
-    assert ar.firmware_version() == "0.4.0-a4"
+    assert ar.firmware_version() == "0.4.2-a4"
 
 
 def test_follow_cli_refuses_real_motion_without_confirm(capsys, tmp_path):

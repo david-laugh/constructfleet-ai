@@ -53,7 +53,7 @@ def _core_defaults() -> dict:
 
 
 def test_defaults_match_production_micropython_bridge():
-    assert _define("DGA_VERSION") == '"0.4.0-a4"'
+    assert _define("DGA_VERSION") == '"0.4.2-a4"'
     assert _define("DGA_TICK_MS") == "20"          # dgbridge CFG loop_ms
     assert _define("DGA_MQTT_KEEPALIVE_S") == "5"  # dgmqtt KEEPALIVE_S
     assert _define("DGA_SEEN_MAX") == "8" and _define("DGA_TTL_DEFAULT_MS") == "1000"  # dgmqtt SEEN_MAX, ttl default
@@ -65,14 +65,14 @@ def test_defaults_match_production_micropython_bridge():
 def test_core_config_equals_dgbridge_cfg():
     """Every RobotCore default is the dgbridge.py CFG value of the same name (the port must not drift)."""
     cfg, core = _dgbridge_cfg(), _core_defaults()
-    only_core = {"fresh_sonar_ms"}  # A4 addition (dgbridge read the sonar synchronously), README "A4 differences"
+    only_core = {"fresh_sonar_ms"}  # A4 addition (sonar read async), README; near lock / jump check removed 11-24
     for k, v in core.items():
         if k in only_core:
             continue
         assert k in cfg, f"{k} is not a dgbridge CFG key"
         assert v == cfg[k], f"{k}: core {v} != dgbridge {cfg[k]}"
     for k in ("hb_timeout_ms", "max_move_ms", "max_turn_ms", "max_back_ms", "max_turn_deg", "step_min_mm",
-              "step_max_mm", "stop_cm", "margin_cm", "v_max_cm_s", "near_cm", "jump_cm", "sonar_a", "sonar_b",
+              "step_max_mm", "stop_cm", "margin_cm", "v_max_cm_s", "sonar_a", "sonar_b",
               "sonar_raw_min", "sonar_raw_max", "sonar_stale_ms", "settle_ms", "hold_kp", "hold_max", "ctrl_ms"):
         assert k in core, f"safety parameter {k} not ported"
     # sensor rates while a command runs = dgbridge active rates

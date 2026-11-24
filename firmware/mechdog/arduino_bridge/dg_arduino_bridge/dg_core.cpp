@@ -64,7 +64,6 @@ void RobotCore::sonar_sample(uint32_t t, float raw) {
     sonar_cm_ = cm;
     sonar_valid_ = true;
     sonar_t_ = t;
-    if (cm < cfg_.near_cm) near_ = true;
     if (mode_ == Mode::FORWARD) {
       if (wbuf_n_ == 3) {
         wbuf_[0] = wbuf_[1];
@@ -104,7 +103,6 @@ int32_t RobotCore::budget_ms(float cm) const {  // dgbridge._budget_ms (int() tr
 const char *RobotCore::forward_block(uint32_t now) const {  // dgbridge._forward_block
   if (!sonar_ok_at(now)) return "sonar_invalid";
   if (sonar_cm_ - cfg_.margin_cm < cfg_.stop_cm) return "obstacle";
-  if (near_ && sonar_cm_ >= cfg_.near_cm) return "sonar_suspect";
   return nullptr;
 }
 
@@ -326,7 +324,8 @@ void RobotCore::tick(uint32_t now, const CoreSensors &s) {
   }
   if (mode_ == Mode::FORWARD) {
     const char *why = forward_block(now);
-    if (!why && wmed_ > wmin_ + cfg_.jump_cm) why = "sonar_suspect";  // distance grew while walking: false echo
+    // 11-24: the dgbridge "distance grew while walking" check (sonar_suspect) is REMOVED - the floor echo of a walking
+    // robot (50..65 cm) stopped forwards on an empty floor. The 15 cm stop line works on every reading.
     if (why) {
       finish(now, why);
       return;
@@ -353,7 +352,6 @@ void RobotCore::tick(uint32_t now, const CoreSensors &s) {
   } else if (mode_ == Mode::TURN) {
     float done = (yaw_ - y0_) * (target_ > 0 ? 1.0f : -1.0f);
     if (done >= fabsf(target_) - cfg_.turn_lead_deg) {
-      if (fabsf(target_) >= cfg_.near_clear_deg) near_ = false;  // facing elsewhere; next readings set it again
       finish(now, "target");
     } else if (reached(now, t_end_)) {
       finish(now, "timeout");

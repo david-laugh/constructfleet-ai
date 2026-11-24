@@ -210,10 +210,10 @@ void core_cases() {
     m.core.estop(m.now, Estop::LINK_LOST);
     check("estop_reason_kept", m.core.estop_reason() == Estop::OPERATOR);
   }
-  {  // 11. turn ends at target - lead, near lock cleared for >= 60 deg
+  {  // 11. turn ends at target - lead; a close reading never latches (near lock removed 11-24)
     Sim m;
     m.calibrate();
-    m.cm = 20;  // near lock set
+    m.cm = 20;  // close reading: no latch any more
     m.run(200);
     m.cm = -1;
     m.yaw_rate = 1.0f;
@@ -261,18 +261,18 @@ void core_cases() {
     snprintf(d, sizeof d, "step=%d turn=%d", m.rec.step, m.rec.turn);
     check("heading_hold", m.rec.step == 50 && m.rec.turn == -10, d);
   }
-  {  // 15. distance grows while walking (false echo) -> stopped "sonar_suspect"
+  {  // 15. distance grows while walking: no "sonar_suspect" any more (check removed 11-24), the walk completes
     Sim m;
     m.calibrate();
-    m.cm = 60;
+    m.cm = 40;
     m.run(200);
-    m.core.request(m.now, m.req(Kind::FORWARD, 50, 3000, 0, "c15", 18), m.s);
+    m.core.request(m.now, m.req(Kind::FORWARD, 50, 1000, 0, "c15", 18), m.s);
     m.run(300);
-    m.cm = 75;
-    m.run(1200);  // 2 samples at 75 -> median 75 > 60 + 10, then the 600 ms settle
-    const CoreResult *f = m.find("stopped");
+    m.cm = 140;
+    m.run(1500);
+    const CoreResult *f = m.find("completed");
     detail(d, sizeof d, f);
-    check("jump_check", is(f, "stopped", "sonar_suspect"), d);
+    check("jump_ignored", is(f, "completed", "done") && !m.find("stopped"), d);
   }
   {  // 16. a second request while one is pending / running -> busy
     Sim m;

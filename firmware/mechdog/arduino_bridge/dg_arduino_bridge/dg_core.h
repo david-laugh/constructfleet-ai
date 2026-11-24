@@ -33,9 +33,8 @@ struct CoreCfg {  // dgbridge.CFG defaults
   float stop_cm = 15.0f;
   float margin_cm = 1.5f;
   float v_max_cm_s = 15.0f;
-  float near_cm = 30.0f;
-  float near_clear_deg = 60.0f;
-  float jump_cm = 10.0f;
+  // 11-24: dgbridge near lock (near_cm 30 / near_clear_deg 60) and jump check (jump_cm 10, "sonar_suspect" while
+  // walking) REMOVED - they stopped / refused forwards on suspicion only; telemetry near_lock stays 0.
   uint32_t fresh_sonar_ms = 300;  // A4: forward is judged on a sonar sample newer than the request (dgbridge read it
                                   // synchronously); no such sample within this time -> rejected "sonar_invalid"
 };
