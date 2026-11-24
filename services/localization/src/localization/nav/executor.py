@@ -66,6 +66,8 @@ class FollowerConfig:
     turn_mismatch_fail_deg: float = 60.0  # measured heading change vs commanded turn
     required_clearance_m: float = 0.01    # = FootprintConfig.required_clearance_m (swept forward check)
     pose_body_overlap_fail: bool = True   # measured body overlapping an obstacle -> stop, fail
+    turn_overlap_ok_m: float = 0.0        # 0 = a turn whose body sweep touches anything is refused. > 0 (operator
+                                          # approved, unknown start x): sweeps overlapping by less are allowed
 
 
 @dataclass
@@ -267,7 +269,7 @@ class PathFollower:
             err = math.degrees(wrap(math.atan2(tgt[1] - p.y_m, tgt[0] - p.x_m) - p.yaw_rad))
             if abs(err) > cfg.heading_tol_deg:
                 deg = max(cfg.min_turn_deg, min(cfg.max_turn_deg, abs(err)))
-                if turn_clearance(self.exact, self.body, p.x_m, p.y_m) <= 0.0:
+                if turn_clearance(self.exact, self.body, p.x_m, p.y_m) <= min(0.0, -cfg.turn_overlap_ok_m):
                     return end("failed", "turn_in_place_unsafe_here", p)
                 cmd = {"kind": "turn", "deg": deg if err > 0 else -deg, "waypoint": list(tgt),
                        "bearing_err_deg": round(err, 1)}
