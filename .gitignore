@@ -44,3 +44,6 @@ Thumbs.db
 
 # --- Local Claude Code settings ---
 .claude/settings.local.json
+
+# --- Local build output (firmware compile checks) ---
+/build/
