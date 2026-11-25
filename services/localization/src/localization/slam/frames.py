@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
@@ -202,9 +203,23 @@ class LiveFeed:
     """Wraps the existing read-only MJPEG source. Keeps only the newest frame: when the engine is slower than
     the camera, older frames are dropped and counted (never queued, so latency stays bounded)."""
 
-    def __init__(self, backend: str, robot_id: str, url: str):
+    def __init__(self, backend: str, robot_id: str, url: str, max_fps: float | None = None, triggered: bool = False):
         from localization.camera.mjpeg import make_live_source
 
+        # 11-26: optional rate cap for the engine input (operator: ~5 frames/s like the sonar). The newest frame is
+        # taken once per period; the frames in between are not sent (received - yielded).
+        self.min_period_s = 1.0 / max_fps if max_fps and max_fps > 0 else 0.0
+        self.yielded = 0
+        # 11-26 triggered mode: one frame per trigger() (the robot's sonar telemetry, 5 Hz): the newest camera frame
+        # at that moment goes to the engine and the pair (frame, trigger tag) is kept in `pairs`. Camera and robot
+        # are separate devices: "same timing" = paired at PC receive time, skew = frame receive - trigger [ms].
+        self.triggered = triggered
+        self._pending = None  # (mono_ns, tag) of the newest unserved trigger
+        self._newest = None
+        self._sent_ref = None
+        self.missed_triggers = 0
+        self.pairs: deque = deque(maxlen=5000)  # (seq, frame_ref, skew_ms, tag)
+        self._last_yield: float | None = None
         self._cv = threading.Condition()
         self._latest = None
         self.received = 0
@@ -218,6 +233,7 @@ class LiveFeed:
             if self._latest is not None:
                 self.dropped += 1
             self._latest = frame
+            self._newest = frame
             self.received += 1
             self._cv.notify_all()
 
@@ -229,18 +245,60 @@ class LiveFeed:
         with self._cv:
             self._cv.notify_all()
 
+    def trigger(self, tag=None) -> None:
+        with self._cv:
+            self._pending = (mono_ns(), tag)
+            self._cv.notify_all()
+
+    def _next_triggered(self, stop: threading.Event):
+        """Wait for a trigger, then return (frame, trigger_ns, tag) with a camera frame not sent before."""
+        with self._cv:
+            while not stop.is_set() and self._pending is None:
+                self._cv.wait(0.5)
+            if self._pending is None:
+                return None
+            t_ns, tag = self._pending
+            self._pending = None
+            deadline = time.monotonic() + 0.25  # the camera (~10 fps) delivers a new frame within ~0.1 s
+            while self._newest is None or self._newest.frame_id == self._sent_ref:
+                left = deadline - time.monotonic()
+                if left <= 0 or stop.is_set():
+                    self.missed_triggers += 1
+                    return False
+                self._cv.wait(left)
+            frame = self._newest
+            self._sent_ref = frame.frame_id
+            self._latest = None
+            return frame, t_ns, tag
+
     def receive_fps(self) -> float | None:
         return self.source.meter.rate()
 
     def frames(self, stop: threading.Event) -> Iterator[SlamFrame]:
         seq = 0
         while not stop.is_set():
-            with self._cv:
-                if self._latest is None:
-                    self._cv.wait(0.5)
-                if self._latest is None:
+            pair = None
+            if self.triggered:
+                got = self._next_triggered(stop)
+                if got is None:
+                    break
+                if got is False:
                     continue
-                frame, self._latest = self._latest, None
+                frame, t_ns, tag = got
+                pair = (round((frame.recv_mono_ns - t_ns) / 1e6, 1), tag)
+            elif self.min_period_s and self._last_yield is not None:
+                wait = self.min_period_s - (time.monotonic() - self._last_yield)
+                if wait > 0 and stop.wait(wait):
+                    break
+            if pair is None:
+                with self._cv:
+                    if self._latest is None:
+                        self._cv.wait(0.5)
+                    if self._latest is None:
+                        continue
+                    frame, self._latest = self._latest, None
+            self._last_yield = time.monotonic()
+            self.yielded += 1
             jpeg = frame.jpeg
             if jpeg is None:
                 import cv2
@@ -251,6 +309,8 @@ class LiveFeed:
                 jpeg = buf.tobytes()
             self._t0 = frame.recv_mono_ns if self._t0 is None else self._t0
             seq += 1
+            if pair is not None:
+                self.pairs.append((seq, frame.frame_id, pair[0], pair[1]))
             yield SlamFrame(seq=seq, timestamp_s=self.fix((frame.recv_mono_ns - self._t0) / 1e9), image_bytes=jpeg,
                             source_ref=frame.frame_id, recv_mono_ns=frame.recv_mono_ns)
 

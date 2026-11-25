@@ -49,3 +49,59 @@ def test_sonar_fix_skips_oblique_heading_and_large_error():
 
 def test_turn_overlap_default_is_strict():
     assert FollowerConfig().turn_overlap_ok_m == 0.0
+
+
+# ---- 11-25: SLAM pose plumbing (no engine, no robot)
+from types import SimpleNamespace
+
+from localization.nav.open_loop import DeadReckoningPose, Live
+from localization.nav.slam_pose import fit_points
+
+
+def test_fit_points_recovers_scale_rotation_and_leave_one_out():
+    th, s, t = math.radians(30), 0.25, (0.4, 0.9)
+    map_xy = [(0.10, 1.74), (0.90, 1.74), (0.90, 0.10), (0.10, 0.10)]
+    c, si = math.cos(th), math.sin(th)
+    slam_xy = []
+    for mx, my in map_xy:  # invert p_map = s R p_slam + t
+        dx, dy = (mx - t[0]) / s, (my - t[1]) / s
+        slam_xy.append((c * dx + si * dy, -si * dx + c * dy))
+    fit = fit_points(slam_xy, map_xy)
+    assert fit["sim"].scale == pytest.approx(s)
+    assert fit["sim"].theta == pytest.approx(th)
+    assert max(fit["residual_m"]) < 1e-9 and len(fit["loo_m"]) == 4 and max(fit["loo_m"]) < 1e-9
+
+
+class _Loc:
+    def __init__(self, est):
+        self.est = est
+
+    def get(self, rid):
+        return self.est
+
+
+def _est(status, x=None, y=None, yaw=None, stamp=None):
+    return SimpleNamespace(status=SimpleNamespace(value=status), x=x, y=y, yaw=yaw, stamp=stamp, reason="r")
+
+
+def _motion():
+    return SimpleNamespace(status="completed", reason="done", run_ms=2200, yaw_deg=0.0, sonar_cm_before=None,
+                           sonar_cm_after=None)
+
+
+def test_localized_slam_pose_replaces_dead_reckoning(monkeypatch):
+    import time as _t
+    monkeypatch.setattr(_t, "sleep", lambda s: None)
+    nav = SimpleNamespace(loc=_Loc(_est("localized", 0.61, 0.52, 1.0, stamp=_t.time() + 5)))
+    p = DeadReckoningPose("r", (0.5, 0.3, math.radians(90)), Live(), nav=nav, slam_wait_s=0.0)
+    p.update("forward", _motion())
+    assert p.est == (0.61, 0.52, 1.0) and p.trace[-1]["pose_src"] == "slam" and p.src == "slam_localized"
+
+
+def test_lost_slam_keeps_dead_reckoning(monkeypatch):
+    import time as _t
+    monkeypatch.setattr(_t, "sleep", lambda s: None)
+    nav = SimpleNamespace(loc=_Loc(_est("lost")))
+    p = DeadReckoningPose("r", (0.5, 0.3, math.radians(90)), Live(), nav=nav, slam_wait_s=0.0)
+    p.update("forward", _motion())
+    assert p.est[1] == pytest.approx(0.3 + 0.187) and p.trace[-1]["pose_src"] == "dead_reckoning"

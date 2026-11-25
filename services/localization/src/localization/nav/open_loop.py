@@ -20,6 +20,11 @@ reckoning OUT of the normal pose sources on purpose; this tool is the explicit, 
     python -m localization.nav.open_loop <blueprint> --start none [--targets ...]      (watch only, no command)
 
 Live view: http://127.0.0.1:8097 (this PC only): map, plan, estimated trail, sonar beam + 20 s sonar history.
+
+SLAM pose (2026-11-25, plan steps d/e): with --slam-map <prior map> --slam-align <nav/slam_pose.py align output>, a
+localisation-only stella_vslam run on that map feeds LocalizationManager. After every motion the pose is taken from
+SLAM when it is LOCALIZED (newer than the motion end); otherwise the dead-reckoned estimate (+ sonar fix) is kept.
+`--start slam` waits for the first LOCALIZED pose instead of an operator pose. The trace records the source per step.
 """
 from __future__ import annotations
 
@@ -121,8 +126,25 @@ class Live:
             return json.dumps(s, default=str).encode()
 
 
-def serve(live: Live, port: int = 8097) -> ThreadingHTTPServer:
+def serve(live: Live, port: int = 8097, on_goal=None) -> ThreadingHTTPServer:
+    """on_goal(x_m, y_m) -> str: when given, a click on the map POSTs /goal (nav/twin.py). Bound to 127.0.0.1."""
+
     class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            msg, code = "no goal handler", 404
+            # custom header: a cross-site page cannot send it without a CORS preflight, which is never answered
+            if on_goal is not None and self.path.startswith("/goal") and self.headers.get("X-Twin-Goal") == "1":
+                try:
+                    d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                    msg, code = on_goal(float(d["x"]), float(d["y"])), 200
+                except (ValueError, KeyError) as e:
+                    msg, code = f"bad goal: {e}", 400
+            body = json.dumps({"result": msg}).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             if self.path.startswith("/state.json"):
                 body, ctype = live.snapshot(), "application/json"
@@ -137,6 +159,7 @@ def serve(live: Live, port: int = 8097) -> ThreadingHTTPServer:
         def log_message(self, *a):
             pass
 
+    H.do_OPTIONS = lambda self: (self.send_response(405), self.end_headers())  # no CORS
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)  # this PC only
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
@@ -165,6 +188,9 @@ class DeadReckoningPose:
     trace: list = field(default_factory=list)
     fixes: list = field(default_factory=list)
     cur: object = None
+    nav: object = None                  # NavigationFoundation fed by a SlamFeed (None = no SLAM)
+    slam_wait_s: float = 2.0
+    src: str = SRC
     hold_until_motion = True
 
     def __post_init__(self):
@@ -175,7 +201,19 @@ class DeadReckoningPose:
     def _stamp(self):
         from localization.nav.pose_source import PoseSample
         x, y, yaw = self.est
-        self.cur = PoseSample(self.rid, x, y, yaw, time.time(), SRC, True, 0.03, math.radians(3))
+        self.cur = PoseSample(self.rid, x, y, yaw, time.time(), self.src, True, 0.03, math.radians(3))
+
+    def slam_pose(self, after: float, wait_s: float):
+        """First LOCALIZED SLAM map pose stamped after `after`, waiting up to wait_s; (None, status) otherwise."""
+        t_end = time.time() + wait_s
+        while True:
+            e = self.nav.loc.get(self.rid)
+            st = getattr(e.status, "value", str(e.status))
+            if st == "localized" and e.x is not None and e.stamp is not None and e.stamp > after:
+                return (e.x, e.y, e.yaw), st
+            if time.time() >= t_end:
+                return None, f"{st}: {e.reason or ''}"
+            time.sleep(0.1)
 
     def latest(self, rid):
         return self.cur
@@ -190,8 +228,20 @@ class DeadReckoningPose:
         return self.cur
 
     def update(self, kind: str, r) -> None:
+        t_end = time.time()
         self.est = dead_reckon(self.est, kind, r.status, r.run_ms, r.yaw_deg, self.v_mps)
-        if self.link is not None and self.box:
+        used = "dead_reckoning"
+        if self.nav is not None:
+            sp, why = self.slam_pose(t_end + 0.2, self.slam_wait_s)  # a frame taken after the robot settled
+            if sp is not None:
+                dx, dy = (sp[0] - self.est[0]) * 100, (sp[1] - self.est[1]) * 100
+                self.live.log(f"  slam pose ({sp[0] * 100:.1f}, {sp[1] * 100:.1f}) {math.degrees(sp[2]):.1f} deg "
+                              f"(dead reckoning was off by {dx:+.1f}, {dy:+.1f} cm)")
+                self.est, used = sp, "slam"
+            else:
+                self.live.log(f"  no slam pose ({why}): dead reckoning kept")
+        self.src = "slam_localized" if used == "slam" else SRC
+        if used != "slam" and self.link is not None and self.box:
             time.sleep(0.45)  # a fresh standing sonar reading
             t = self.link.tel or {}
             ok = t.get("sonar_valid", 1)
@@ -199,8 +249,11 @@ class DeadReckoningPose:
             if info:
                 self.fixes.append(info)
                 self.live.log(f"  sonar fix {info}")
+                if info.get("applied"):
+                    used = "dead_reckoning+sonar"
         x, y, yaw = self.est
-        self.trace.append({"kind": kind, "status": r.status, "reason": r.reason, "run_ms": r.run_ms,
+        self.live.set(pose_src=used)
+        self.trace.append({"kind": kind, "status": r.status, "reason": r.reason, "run_ms": r.run_ms, "pose_src": used,
                            "gyro_deg": r.yaw_deg, "sonar_before": r.sonar_cm_before, "sonar_after": r.sonar_cm_after,
                            "x": round(x * 100, 1), "y": round(y * 100, 1), "yaw_deg": round(math.degrees(yaw), 1)})
         self.live.pose(self.est)
@@ -272,7 +325,20 @@ def main(argv=None) -> int:
     ap.add_argument("--host", default=None)
     ap.add_argument("--port", type=int, default=8097)
     ap.add_argument("--hold", type=float, default=900.0, help="keep the view up this long at the end (no command)")
+    ap.add_argument("--slam-map", default=None, help="prior map in data/slam_maps: use the SLAM pose when localized")
+    ap.add_argument("--slam-align", default=None, help="alignment JSON from `nav.slam_pose align`")
+    ap.add_argument("--slam-wait", type=float, default=2.0, help="seconds to wait for a SLAM pose after a motion")
+    ap.add_argument("--cam-x-m", type=float, default=0.0, help="camera ahead of the body centre [m] (as in align)")
+    ap.add_argument("--camera-url", default=None)
+    ap.add_argument("--slam-fps", type=float, default=5.0, help="frames/s to SLAM when --no-sonar-sync")
+    ap.add_argument("--no-sonar-sync", action="store_true", help="do not send a camera frame per sonar telemetry")
     a = ap.parse_args(argv)
+    if (a.slam_map is None) != (a.slam_align is None):
+        print("--slam-map and --slam-align go together")
+        return 2
+    if a.start == "slam" and not a.slam_map:
+        print("--start slam needs --slam-map/--slam-align")
+        return 2
     if a.goal and not a.confirm_motion:
         print("refused: real motion needs --confirm-motion (user approval)")
         return 2
@@ -294,6 +360,15 @@ def main(argv=None) -> int:
     live.log(f"live view http://127.0.0.1:{a.port}")
     link = MechDogMqttLink(host=a.host)
     stop = threading.Event()
+    feed = None
+    if a.slam_map:
+        from localization.nav.slam_pose import SlamFeed
+
+        feed = SlamFeed(nav, link.robot_id, a.slam_map, a.camera_url, cam_x_m=a.cam_x_m, max_fps=a.slam_fps,
+                        link=None if a.no_sonar_sync else link)
+        nav.loc.import_alignment(link.robot_id, json.loads(Path(a.slam_align).read_text(encoding="utf-8")))
+        feed.start()
+        live.log(f"slam: localisation only on {feed.map_id}")
     try:
         try:
             link.wait_telemetry(5.0)
@@ -307,14 +382,34 @@ def main(argv=None) -> int:
             live.log(f"view stays up for {a.hold:.0f} s (no commands)")
             time.sleep(a.hold)
             return 0
-        sx, sy, syaw = (float(v) for v in a.start.split(","))
-        pose = DeadReckoningPose(link.robot_id, (sx / 100, sy / 100, math.radians(syaw)), live, a.v)
+        if a.start == "slam":
+            live.set(status="waiting for slam", phase="start pose from SLAM (relocalisation)")
+            probe = DeadReckoningPose(link.robot_id, (0.0, 0.0, 0.0), live, a.v, nav=nav)
+            sp, why = probe.slam_pose(0.0, 60.0)
+            if sp is None:
+                live.log(f"no SLAM start pose in 60 s ({why}); nothing moved")
+                print(json.dumps({"status": "no_slam_start_pose", "reason": why}), flush=True)
+                return 3
+            sx, sy, syaw = sp[0] * 100, sp[1] * 100, math.degrees(sp[2])
+            live.log(f"slam start pose ({sx:.1f}, {sy:.1f}) {syaw:.1f} deg")
+        else:
+            sx, sy, syaw = (float(v) for v in a.start.split(","))
+        pose = DeadReckoningPose(link.robot_id, (sx / 100, sy / 100, math.radians(syaw)), live, a.v, nav=nav if feed else None,
+                                 slam_wait_s=a.slam_wait)
         live.pose(pose.est)
         if a.sonar_fix:
             pose.link, pose.box = link, (raw["width_m"], raw["height_m"])
         if not a.goal:
             live.set(status="watch", phase="watch only (no command)")
-            time.sleep(a.hold)
+            t_hold = time.time() + a.hold
+            while time.time() < t_hold:  # with SLAM: the view follows the SLAM pose (robot carried / standing)
+                if feed is not None:
+                    sp, why = pose.slam_pose(time.time() - 1.0, 0.0)
+                    live.set(pose_src="slam" if sp else f"no slam ({why})")
+                    if sp is not None:
+                        pose.est = sp
+                        live.pose(sp)
+                time.sleep(0.5)
             return 0
         cfg = FollowerConfig(max_steps=20, turn_overlap_ok_m=a.turn_overlap_m)
         if a.turn_overlap_m > 0:
@@ -355,7 +450,8 @@ def main(argv=None) -> int:
             time.sleep(1.5)
         last = results[-1]["result"]["status"] if results else "aborted"
         live.set(status=f"{last} (estimate)", phase="finished - measure the final pose")
-        out = {"created": t0, "mode": "robot_open_loop", "pose_source": SRC, "blueprint": a.blueprint,
+        out = {"created": t0, "mode": "robot_open_loop",
+               "pose_source": f"slam:{feed.map_id}+{SRC}" if feed else SRC, "slam_align": a.slam_align, "blueprint": a.blueprint,
                "goals_m": goals, "start_cm_deg": [sx, sy, syaw], "v_mps": a.v, "sonar_fix": a.sonar_fix,
                "turn_overlap_m": a.turn_overlap_m, "results": results, "dr_trace": pose.trace,
                "sonar_fixes": pose.fixes, "sonar_tel": live.s["sonar"],
@@ -370,6 +466,8 @@ def main(argv=None) -> int:
         return 0 if last == "arrived" else 1
     finally:
         stop.set()
+        if feed is not None:
+            feed.stop()
         try:
             if a.goal:
                 link.stop()

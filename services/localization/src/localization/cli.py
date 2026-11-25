@@ -413,7 +413,9 @@ def cmd_slam_run(args) -> int:
         return 2
     run = SlamRun(s, engine_address(), RunOptions(source=args.source, speed=args.speed, max_frames=args.max_frames,
                                                   hfov_deg=args.hfov_deg, loop_detector=not args.no_loop_detector,
-                                                  annotated_every=0, config_overrides=_parse_sets(args.set)))
+                                                  annotated_every=0, config_overrides=_parse_sets(args.set),
+                                                  map_in=args.map_in, map_out=args.map_out,
+                                                  mapping=not args.localize_only, max_fps=args.max_fps))
     run.start()
     last = 0.0
     try:
@@ -686,6 +688,10 @@ def main(argv=None) -> int:
     sp.add_argument("--set", action="append", metavar="Section.key=value", help="stella_vslam config override (repeatable)")
     sp.add_argument("--engine", help="host:port of dogistics_slam_server (default LOC_SLAM_ENGINE or 127.0.0.1:7100)")
     sp.add_argument("--url")
+    sp.add_argument("--map-in", help="prior map file in data/slam_maps to load (relocalisation)")
+    sp.add_argument("--map-out", help="save the final map to data/slam_maps/<name> (live: Ctrl+C ends and saves)")
+    sp.add_argument("--localize-only", action="store_true", help="with --map-in: do not extend the loaded map")
+    sp.add_argument("--max-fps", type=float, help="live: send at most this many frames/s to the engine")
     sp.set_defaults(fn=cmd_slam_run)
 
     sp = sub.add_parser("slam-derive-tum", help="MechDog-like (downscaled, subsampled, JPEG) copy of a TUM sequence")
