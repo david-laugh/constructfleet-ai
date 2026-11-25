@@ -9,7 +9,8 @@ Act act_parse(const char *a) {
   } T[] = {{"STOP", Act::STOP},           {"EMERGENCY_STOP", Act::ESTOP}, {"HEARTBEAT", Act::HEARTBEAT},
            {"FORWARD", Act::FORWARD},     {"BACKWARD", Act::BACKWARD},    {"TURN_LEFT", Act::TURN_LEFT},
            {"TURN_RIGHT", Act::TURN_RIGHT}, {"CLEAR_ESTOP", Act::CLEAR_ESTOP}, {"CALIBRATE", Act::CALIBRATE},
-           {"STATUS", Act::STATUS},       {"TELEMETRY", Act::TELEMETRY},  {"PING", Act::PING}};
+           {"STATUS", Act::STATUS},       {"TELEMETRY", Act::TELEMETRY},  {"PING", Act::PING},
+           {"GAIT_ON", Act::GAIT_ON}};
   for (auto &t : T)
     if (!strcmp(a, t.n)) return t.a;
   return Act::UNKNOWN;

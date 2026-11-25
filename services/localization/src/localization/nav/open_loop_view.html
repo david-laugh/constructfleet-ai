@@ -38,7 +38,7 @@ function draw(s){
   const W=s.map.w, H=s.map.h, pad=14;
   const cw=mc.getBoundingClientRect().width, k=(cw-2*pad)/W, ch=H*k+2*pad;
   const [g]=fit(mc,ch); g.clearRect(0,0,cw,ch);
-  const X=x=>pad+x*k, Y=y=>ch-pad-y*k;
+  const X=x=>pad+x*k, Y=y=>ch-pad-y*k; window._inv={pad,k,ch,W,H,click:!!s.clickable};
   g.strokeStyle=css('--line'); g.lineWidth=1;
   for(let v=0;v<=W+1e-9;v+=0.1){g.beginPath();g.moveTo(X(v),Y(0));g.lineTo(X(v),Y(H));g.stroke()}
   for(let v=0;v<=H+1e-9;v+=0.1){g.beginPath();g.moveTo(X(0),Y(v));g.lineTo(X(W),Y(v));g.stroke()}
@@ -54,6 +54,9 @@ function draw(s){
     g.fillStyle=css('--trail');for(const q of s.trail){g.beginPath();g.arc(X(q[0]),Y(q[1]),2.5,0,7);g.fill()}}
   for(const t of (s.targets||[])){const tx=X(t[1]),ty=Y(t[2]);g.fillStyle='#dc2626';g.beginPath();g.moveTo(tx,ty);g.arc(tx,ty-14,9,Math.PI*0.75,Math.PI*0.25);g.closePath();g.fill();
     g.fillStyle='#fff';g.font='bold 11px system-ui';g.textAlign='center';g.fillText(t[0],tx,ty-10);g.textAlign='left';g.fillStyle='#dc2626';g.font='12px system-ui';g.fillText(`(${Math.round(t[1]*100)}, ${Math.round(t[2]*100)})`,tx+12,ty-4)}
+  g.fillStyle=css('--obs');for(const w of (s.walls||[])){g.beginPath();g.arc(X(w[0]),Y(w[1]),2.2,0,7);g.fill()}
+  g.fillStyle=css('--mut');for(const q of (s.kf||[])){g.beginPath();g.arc(X(q[0]),Y(q[1]),1.6,0,7);g.fill()}
+  if(s.clickable){g.fillStyle=css('--plan');g.font='bold 12px system-ui';g.fillText('지도를 클릭하면 그 위치로 이동합니다',X(0)+4,Y(H)+14)}
   for(const m of (s.measured||[])){g.fillStyle='#a855f7';g.beginPath();g.arc(X(m[0]),Y(m[1]),5,0,7);g.fill()}
   const p=s.pose; if(p){const a=p[2];
     if(s.tel&&s.tel.sonar_cm!=null){const r=(s.tel.sonar_cm/100), nx=p[0]+0.12*Math.cos(a), ny=p[1]+0.12*Math.sin(a);
@@ -71,7 +74,7 @@ function draw(s){
   for(const q of xs) if(q[2]){h.fillStyle=css('--plan')+'22';h.fillRect(SX(q[0])-3,10,6,sh-24)}
   // table
   const t=s.tel||{}, f=v=>v==null?'-':v;
-  const rows=[['단계',s.phase],['현재 명령',s.cmd||'-'],['추정 위치',p?`x ${(p[0]*100).toFixed(1)}  y ${(p[1]*100).toFixed(1)} cm  ${(p[2]*180/Math.PI).toFixed(1)}°`:'-'],
+  const rows=[['단계',s.phase],['현재 명령',s.cmd||'-'],['위치 출처',s.pose_src||'자이로·시간 추정'],['추정 위치',p?`x ${(p[0]*100).toFixed(1)}  y ${(p[1]*100).toFixed(1)} cm  ${(p[2]*180/Math.PI).toFixed(1)}°`:'-'],
     ['목표',s.goal?`(${s.goal[0]*100}, ${s.goal[1]*100})`:'-'],['초음파',`${f(t.sonar_cm)} cm`],['로봇 상태',`${f(t.state)} / 보행 ${f(t.gait_state)} / E-STOP ${f(t.estop)}`],
     ['자이로 yaw',`${f(t.yaw_deg)}°`],['펌웨어',`${f(t.fw)} (${f(t.boot_id)})`],['텔레메트리',s.tel_age==null?'-':`${s.tel_age.toFixed(1)} s 전`]];
   document.getElementById('tbl').innerHTML=rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
@@ -79,6 +82,7 @@ function draw(s){
   document.getElementById('mapname').textContent=s.map.name;
   document.getElementById('log').textContent=s.log.slice(-40).join('\n');
 }
+mc.addEventListener('click',async ev=>{const v=window._inv;if(!v||!v.click)return;const r=mc.getBoundingClientRect();const x=(ev.clientX-r.left-v.pad)/v.k, y=(v.ch-v.pad-(ev.clientY-r.top))/v.k;if(x<0||y<0||x>v.W||y>v.H)return;try{const q=await fetch('/goal',{method:'POST',headers:{'Content-Type':'application/json','X-Twin-Goal':'1'},body:JSON.stringify({x,y})});const j=await q.json();document.getElementById('status').textContent=j.result}catch(e){}});
 async function tick(){try{const r=await fetch('/state.json',{cache:'no-store'});draw(await r.json())}catch(e){document.getElementById('status').textContent='연결 끊김'}setTimeout(tick,300)}
 tick();
 </script></body></html>

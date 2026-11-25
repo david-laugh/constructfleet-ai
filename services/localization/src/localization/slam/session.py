@@ -42,6 +42,8 @@ class RunOptions:
     map_in: str | None = None  # file name in data/slam_maps (engine: /maps/<name>) to load -> relocalisation mode
     map_out: str | None = None  # file name in data/slam_maps to save the final map to
     mapping: bool = True  # False: localisation only (the loaded map is not extended)
+    max_fps: float | None = None  # live: cap the engine input rate (newest frame once per period)
+    triggered: bool = False  # live: one frame per LiveFeed.trigger() (robot sonar telemetry), overrides max_fps
     start_frame: int = 1  # recordings: skip frames before this seq (frame numbers and timestamps are kept)
 
 
@@ -272,7 +274,8 @@ class SlamRun:
                                      nominal_fps=None, total_frames=None, image_size=(320, 240),
                                      notes=["read-only MJPEG; newest frame only, older frames dropped when busy"])
             intr = self._mechdog_intrinsics((320, 240), 8.0)
-            self.live = frames.LiveFeed(self.settings.camera_backend, self.settings.robot_id, self.settings.camera_url)
+            self.live = frames.LiveFeed(self.settings.camera_backend, self.settings.robot_id, self.settings.camera_url,
+                                        max_fps=self.opts.max_fps, triggered=self.opts.triggered)
             it = None
         else:
             raise ValueError(f"unknown source {spec!r}")
@@ -399,6 +402,10 @@ class SlamRun:
                 "processing_fps": self.proc_rate.rate(),
                 "camera_receive_fps": self.live.receive_fps() if self.live else None,
                 "live_dropped_frames": self.live.dropped if self.live else None,
+                "live_received_frames": self.live.received if self.live else None,
+                "live_max_fps": self.opts.max_fps,
+                "live_triggered": self.opts.triggered,
+                "live_missed_triggers": self.live.missed_triggers if self.live else None,
                 "engine_ms_median": float(np.median(eng)) if eng else None,
                 "map_version": self.map_version,
                 "map_epoch": self.map_epoch,

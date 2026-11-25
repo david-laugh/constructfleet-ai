@@ -53,7 +53,7 @@ def _core_defaults() -> dict:
 
 
 def test_defaults_match_production_micropython_bridge():
-    assert _define("DGA_VERSION") == '"0.4.2-a4"'
+    assert _define("DGA_VERSION") == '"0.4.3-a4"'
     assert _define("DGA_TICK_MS") == "20"          # dgbridge CFG loop_ms
     assert _define("DGA_MQTT_KEEPALIVE_S") == "5"  # dgmqtt KEEPALIVE_S
     assert _define("DGA_SEEN_MAX") == "8" and _define("DGA_TTL_DEFAULT_MS") == "1000"  # dgmqtt SEEN_MAX, ttl default
@@ -89,7 +89,7 @@ def test_command_names_match_dgmqtt_and_pc_client():
     handled = set(re.findall(r'a == "([A-Z_]+)"', py)) | {"TURN_LEFT", "TURN_RIGHT"}
     assert handled <= fw, handled - fw
     sent = set(re.findall(r'"(FORWARD|BACKWARD|TURN_LEFT|TURN_RIGHT|STOP|EMERGENCY_STOP|CLEAR_ESTOP|CALIBRATE|'
-                          r'STATUS|TELEMETRY|PING|HEARTBEAT)"', MQTT_LINK.read_text(encoding="utf-8")))
+                          r'STATUS|TELEMETRY|PING|HEARTBEAT|GAIT_ON)"', MQTT_LINK.read_text(encoding="utf-8")))
     assert sent and sent <= fw, sent - fw
 
 

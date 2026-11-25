@@ -114,6 +114,7 @@ class MechDogMqttLink(_BridgeAPI):
         self._lock = threading.Condition()
         self.tel: dict | None = None
         self.tel_rx = 0.0
+        self.tel_listeners: list = []  # f(pc_monotonic, telemetry dict), called on the MQTT thread; must be quick
         self.tel_log: deque = deque(maxlen=3000)  # (pc_t, seq, t_ms)
         self.status_msg: dict | None = None
         self.availability: str | None = None
@@ -153,6 +154,12 @@ class MechDogMqttLink(_BridgeAPI):
             d = json.loads(m.payload)
         except Exception:
             return
+        if m.topic.endswith("/telemetry"):
+            for f in list(getattr(self, "tel_listeners", ())):
+                try:
+                    f(now, d)
+                except Exception:  # noqa: BLE001 - a consumer bug must not break the link
+                    pass
         with self._lock:
             if m.topic.endswith("/telemetry"):
                 self.tel, self.tel_rx = d, now
@@ -343,6 +350,23 @@ class MechDogMqttLink(_BridgeAPI):
                 return self.status_msg
             time.sleep(0.05)
         return None
+
+    def gait_on(self, timeout_s: float = 6.0) -> str:
+        """Arduino 0.4.3-a4+: stand up over MQTT (no USB `gait on`). LEGS MOVE. Returns the final gait_state."""
+        self.wait_telemetry(2.0)
+        cid = self._send("GAIT_ON")
+        r = self._wait(cid, lambda r: True, 2.0)
+        if r is None:
+            raise BridgeError("no reply to GAIT_ON")
+        if r.get("status") != "completed":
+            raise BridgeError(f"GAIT_ON {r.get('status')}: {r.get('reason')}")
+        t_end = time.monotonic() + timeout_s
+        while time.monotonic() < t_end:
+            st = (self.tel or {}).get("gait_state")
+            if st in ("ready", "refused_no_offsets", "dry"):
+                return st
+            time.sleep(0.1)
+        return (self.tel or {}).get("gait_state") or "unknown"
 
     def ping(self) -> float | None:
         self.wait_telemetry(2.0)
