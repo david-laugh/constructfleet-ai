@@ -7,6 +7,7 @@
 #include "cJSON.h"
 #include "config.h"
 #include "dg_cmdcheck.h"
+#include "dg_control.h"
 #include "dg_gait.h"
 
 CmdFlags g_cmd;
@@ -194,6 +195,17 @@ void cmd_on_message(const char *data, int len, bool retain) {
         send = false;
       } else if (c.act == Act::TELEMETRY) {
         g_cmd.tel_req.store(true);
+        send = false;
+      } else if (c.act == Act::GAIT_ON) {  // 11-25: stand up without USB (same as serial `gait on`). LEGS MOVE
+        CtrlSnap sn;
+        if (control_snap(sn) && sn.estop) {
+          result(cid, c.has_seq, c.seq, "rejected", "estop");
+        } else {
+          gait_request_start();  // asynchronous: telemetry gait_state goes starting -> ready (or no_offsets)
+          result(cid, c.has_seq, c.seq, "completed", "gait_start_requested");
+          Serial.printf("DGA EV mqtt_gait_on t=%lu backend=%s state=%s\n", (unsigned long)millis(), gait_name(),
+                        gait_state());
+        }
         send = false;
       } else if (c.act == Act::PING) {
         result(cid, c.has_seq, c.seq, "completed", "pong");

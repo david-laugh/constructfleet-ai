@@ -7,7 +7,7 @@
 // Wi-Fi / broker credentials go in secrets.h (git-ignored, copy secrets.example.h).
 #pragma once
 
-#define DGA_VERSION "0.4.2-a4"
+#define DGA_VERSION "0.4.3-a4"
 
 // ---------------------------------------------------------------- gait backend (dg_gait)
 //   DGA_GAIT_DRY      : NO servo signal. Motion commands run the full state machine; the gait output is only

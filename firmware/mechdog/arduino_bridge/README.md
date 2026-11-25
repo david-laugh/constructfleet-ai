@@ -326,7 +326,7 @@ A1의 진단 payload는 운영 형식이 **아니므로** 그대로 연결하면
 - `dg_servo`: 위 사실로 새로 작성한 서보 드라이버다. 예제 파일은 복사하지 않았다.
 - 걸음새는 라이브러리의 `quad_kinematics`를 쓴다.
 - **부팅할 때 다리를 움직이지 않는다.** 아래 두 조건이 모두 맞아야 일어선다.
-  - 운영자가 USB 시리얼에 `gait on`을 입력한다.
+  - 운영자가 USB 시리얼에 `gait on`을 입력한다. **0.4.3-a4부터는 MQTT `GAIT_ON` 명령으로도 된다** (USB 없이 시연; E-STOP 중에는 `rejected/estop`). PC: `MechDogMqttLink.gait_on()`.
   - NVS에 오프셋 9개가 모두 있다.
 - 그 전에는 이동 명령을 `gait_not_ready`로 거부한다.
 
