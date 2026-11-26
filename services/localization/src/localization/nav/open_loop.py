@@ -191,6 +191,8 @@ class DeadReckoningPose:
     nav: object = None                  # NavigationFoundation fed by a SlamFeed (None = no SLAM)
     slam_wait_s: float = 2.0
     src: str = SRC
+    tag: object = None                  # apriltag LivePipeline (None = no markers): corrected pose preferred
+    tag_wait_s: float = 2.5
     hold_until_motion = True
 
     def __post_init__(self):
@@ -213,6 +215,17 @@ class DeadReckoningPose:
                 return (e.x, e.y, e.yaw), st
             if time.time() >= t_end:
                 return None, f"{st}: {e.reason or ''}"
+            time.sleep(0.1)
+
+    def tag_pose(self, after: float, wait_s: float):
+        """Corrected (marker-fused) pose stamped after `after` while motion is allowed; (None, reason) otherwise."""
+        t_end = time.time() + wait_s
+        while True:
+            p = self.tag.loc.pose()
+            if p.base is not None and p.motion_allowed and p.stamp is not None and p.stamp > after:
+                return p.base, p.status
+            if time.time() >= t_end:
+                return None, f"{p.status}: {p.reason or ''}"
             time.sleep(0.1)
 
     def latest(self, rid):
@@ -240,8 +253,17 @@ class DeadReckoningPose:
                 self.est, used = sp, "slam"
             else:
                 self.live.log(f"  no slam pose ({why}): dead reckoning kept")
-        self.src = "slam_localized" if used == "slam" else SRC
-        if used != "slam" and self.link is not None and self.box:
+        if self.tag is not None:
+            tp, why = self.tag_pose(t_end + 0.2, self.tag_wait_s)
+            if tp is not None:
+                dx, dy = (tp[0] - self.est[0]) * 100, (tp[1] - self.est[1]) * 100
+                self.live.log(f"  apriltag pose ({tp[0] * 100:.1f}, {tp[1] * 100:.1f}) {math.degrees(tp[2]):.1f} deg "
+                              f"({used} was off by {dx:+.1f}, {dy:+.1f} cm)")
+                self.est, used = tp, "apriltag_fused"
+            else:
+                self.live.log(f"  no apriltag pose ({why}): {used} kept")
+        self.src = {"slam": "slam_localized", "apriltag_fused": "apriltag_fused"}.get(used, SRC)
+        if used not in ("slam", "apriltag_fused") and self.link is not None and self.box:
             time.sleep(0.45)  # a fresh standing sonar reading
             t = self.link.tel or {}
             ok = t.get("sonar_valid", 1)

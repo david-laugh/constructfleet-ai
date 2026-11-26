@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AprilTag Localization</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --ink:#1d232b; --muted:#6b7380; --line:#d8dce2; --ok:#1f9d55; --warn:#d48806;
+          --bad:#cf3a3a; --slam:#2f6fd6; --tag:#e07b00; --fused:#159a52; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:10px 16px; background:#1d232b; color:#fff; display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .sub { color:#aab3bf; font-size:12px; }
+  main { display:grid; grid-template-columns:minmax(300px, 1fr) minmax(300px, 420px); gap:12px; padding:12px; }
+  @media (max-width: 860px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  canvas { width:100%; height:auto; display:block; background:#fff; }
+  h2 { font-size:14px; margin:0 0 8px; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  td, th { border-bottom:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; color:#fff; }
+  .s-tag_fix,.s-tracking { background:var(--ok); } .s-uncertain { background:var(--warn); }
+  .s-lost,.s-unlocalized { background:var(--bad); }
+  .legend span { margin-right:12px; font-size:12px; color:var(--muted); }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  .warn { color:var(--warn); } .bad { color:var(--bad); } .muted { color:var(--muted); }
+  form { display:grid; grid-template-columns:repeat(2, 1fr); gap:6px 10px; }
+  form label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; }
+  form input, form select { font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:4px; }
+  button { font:inherit; padding:5px 10px; border:1px solid var(--line); border-radius:4px; background:#fff; cursor:pointer; }
+  button.primary { background:#1d232b; color:#fff; border-color:#1d232b; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  pre { white-space:pre-wrap; font-size:11.5px; margin:0; max-height:180px; overflow:auto; background:#f3f4f6; padding:6px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header><h1 id="title">AprilTag Localization</h1><span class="sub" id="sub">-</span></header>
+<main>
+  <section class="card">
+    <canvas id="map" width="700" height="900"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--slam)"></i>SLAM 추정 (보정 전)</span>
+      <span><i style="background:var(--tag)"></i>마커 절대 위치 (최근 fix)</span>
+      <span><i style="background:var(--fused)"></i>보정 위치 (Path Follower 입력)</span>
+      <span><i style="background:#9aa3ad"></i>제안 위치 (미측정)</span>
+    </div>
+  </section>
+  <section>
+    <div class="card" id="robots"><h2>Localization 상태</h2><div class="muted">로봇 데이터 없음 (layout 모드 또는 대기 중)</div></div>
+    <div class="card" style="margin-top:12px">
+      <h2>마커 배치</h2>
+      <table id="markers"></table>
+      <div id="issues" style="margin-top:8px"></div>
+    </div>
+    <div class="card" id="editor" style="margin-top:12px; display:none">
+      <h2>마커 등록 · 수정 (측정값 입력)</h2>
+      <form id="f">
+        <label>ID<input name="id" type="number" min="0" max="586" required></label>
+        <label>벽면<select name="wall"><option>top</option><option>bottom</option><option>left</option><option>right</option><option>free</option></select></label>
+        <label>x [cm] (태그 중심)<input name="x_cm" type="number" step="0.1"></label>
+        <label>y [cm]<input name="y_cm" type="number" step="0.1"></label>
+        <label>z 높이 [cm]<input name="z_cm" type="number" step="0.1"></label>
+        <label>검은 사각형 실측 [mm]<input name="size_mm" type="number" step="0.1"></label>
+        <label>facing [deg] (비우면 벽 기준)<input name="facing_deg" type="number" step="0.1"></label>
+        <label>roll [deg]<input name="roll_deg" type="number" step="1" value="0"></label>
+        <label>상태<select name="status"><option>planned</option><option>installed</option><option>measured</option><option>verified</option><option>disabled</option></select></label>
+        <label>메모<input name="note"></label>
+      </form>
+      <div class="row"><button class="primary" id="save">저장</button><button id="del">삭제</button><span id="msg" class="muted"></span></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let S = null;
+const cv = $("map"), ctx = cv.getContext("2d");
+function fmt(v, d = 1) { return v === null || v === undefined || Number.isNaN(v) ? "N/A" : Number(v).toFixed(d); }
+function draw() {
+  if (!S) return;
+  const site = S.layout.site, W = site.width_m, H = site.height_m, m = 0.15;
+  const sc = Math.min(cv.width / (W + 2 * m), cv.height / (H + 2 * m));
+  const P = (x, y) => [(x + m) * sc, (H + m - y) * sc];
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.strokeStyle = "#e3e6ea"; ctx.lineWidth = 1;
+  const g = site.grid_resolution_m * 2;
+  for (let x = 0; x <= W + 1e-9; x += g) { const a = P(x, 0), b = P(x, H); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+  for (let y = 0; y <= H + 1e-9; y += g) { const a = P(0, y), b = P(W, y); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+  ctx.strokeStyle = "#1d232b"; ctx.lineWidth = 3; const o = P(0, H); ctx.strokeRect(o[0], o[1], W * sc, H * sc);
+  ctx.fillStyle = "#6b7380"; ctx.font = "12px system-ui";
+  ctx.fillText(`${(W * 100).toFixed(0)} × ${(H * 100).toFixed(0)} cm  (원점 좌하단, x→, y↑)`, 6, cv.height - 6);
+  const rs = site.robot_start || {};
+  if (rs.x_m != null && rs.y_m != null) { const p = P(rs.x_m, rs.y_m); ctx.strokeStyle = "#555"; ctx.setLineDash([4, 3]); ctx.strokeRect(p[0] - 10, p[1] - 10, 20, 20); ctx.setLineDash([]); ctx.fillText("start", p[0] + 12, p[1]); }
+  for (const mk of S.layout.markers) {
+    const meas = mk.measured.x_m != null, q = meas ? mk.measured : mk.proposed;
+    if (q.x_m == null) continue;
+    const p = P(q.x_m, q.y_m);
+    const facing = mk.facing_deg != null ? mk.facing_deg : ({ top: -90, bottom: 90, left: 0, right: 180 }[mk.wall] ?? 0);
+    const usable = S.usable.includes(mk.id);
+    ctx.fillStyle = usable ? "#1f9d55" : meas ? "#d48806" : "#9aa3ad";
+    ctx.save(); ctx.translate(...p); ctx.rotate(-facing * Math.PI / 180);
+    ctx.fillRect(-4, -12, 8, 24);
+    ctx.strokeStyle = ctx.fillStyle; ctx.beginPath(); ctx.moveTo(4, 0); ctx.lineTo(22, 0); ctx.stroke(); ctx.restore();
+    ctx.fillStyle = "#1d232b"; ctx.font = "bold 13px system-ui"; ctx.fillText(String(mk.id), p[0] + 8, p[1] - 8);
+  }
+  for (const [rid, r] of Object.entries(S.robots)) {
+    const pose = r.pose;
+    ctx.strokeStyle = "rgba(21,154,82,.5)"; ctx.lineWidth = 2; ctx.beginPath();
+    (r.trail || []).forEach((t, i) => { const p = P(t[0], t[1]); i ? ctx.lineTo(...p) : ctx.moveTo(...p); }); ctx.stroke();
+    const robot = (b, col, filled, std) => {
+      if (!b) return; const p = P(b[0], b[1]);
+      if (std) { ctx.strokeStyle = col; ctx.globalAlpha = .35; ctx.beginPath(); ctx.arc(...p, Math.max(3, std * sc), 0, 7); ctx.stroke(); ctx.globalAlpha = 1; }
+      ctx.save(); ctx.translate(...p); ctx.rotate(-b[2]);
+      ctx.beginPath(); ctx.rect(-0.1185 * sc, -0.063 * sc, 0.237 * sc, 0.126 * sc);
+      ctx.strokeStyle = col; ctx.lineWidth = 2; if (filled) { ctx.fillStyle = col; ctx.globalAlpha = .35; ctx.fill(); ctx.globalAlpha = 1; } ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0.16 * sc, 0); ctx.stroke(); ctx.restore();
+    };
+    robot(pose.slam_base, getComputedStyle(document.body).getPropertyValue("--slam"), false);
+    if (pose.last_fix) robot(pose.last_fix.base, getComputedStyle(document.body).getPropertyValue("--tag"), false);
+    robot(pose.base, getComputedStyle(document.body).getPropertyValue("--fused"), true, pose.pos_std_m);
+  }
+}
+function robotsPanel() {
+  const el = $("robots"); const rs = Object.entries(S.robots);
+  if (!rs.length) return;
+  el.innerHTML = "<h2>Localization 상태</h2>" + rs.map(([rid, r]) => {
+    const p = r.pose, a = p.alignment || {}, st = r.stats || {};
+    const b = p.base, s = p.slam_base;
+    return `<table>
+      <tr><th>로봇</th><td>${rid} <span class="pill s-${p.status}">${p.status}</span> ${p.motion_allowed ? "이동 허용" : '<b class="bad">자동 이동 중단</b>'}</td></tr>
+      <tr><th>보정 위치</th><td>${b ? `(${fmt(b[0] * 100)}, ${fmt(b[1] * 100)}) cm, ${fmt(b[2] * 180 / Math.PI)}°` : "N/A"} ± ${fmt(p.pos_std_m * 100)} cm</td></tr>
+      <tr><th>SLAM 추정</th><td>${s ? `(${fmt(s[0] * 100)}, ${fmt(s[1] * 100)}) cm, ${fmt(s[2] * 180 / Math.PI)}°` : "N/A (정합 전)"}</td></tr>
+      <tr><th>보정량</th><td>${fmt(p.correction_m != null ? p.correction_m * 100 : null)} cm</td></tr>
+      <tr><th>최근 마커</th><td>${(p.last_marker_ids || []).join(", ") || "-"} · ${p.last_fix_age_s != null ? fmt(p.last_fix_age_s) + " s 전" : "fix 없음"}</td></tr>
+      <tr><th>정합</th><td>${a.mode || "none"} · scale ${a.sim && a.sim.scale ? fmt(a.sim.scale, 4) : "N/A"} (${a.scale_status || "-"}) · 잔차 ${a.rms_m != null ? fmt(a.rms_m * 100) + " cm" : "N/A"}</td></tr>
+      <tr><th>검출</th><td>frames ${st.frames || 0} · 마커 보임 ${st.detected_frames || 0} · fix ${st.fixes || 0} · ${JSON.stringify(st.fix_results || {})} · ${fmt(st.detect_ms)} ms</td></tr>
+      <tr><th>사유/경고</th><td>${p.reason || ""} <span class="warn">${(p.warnings || []).join(" / ")}</span> ${r.suspect_markers && r.suspect_markers.length ? '<b class="bad">의심 마커 ' + r.suspect_markers.join(",") + "</b>" : ""}</td></tr>
+    </table><pre>${(r.events || []).slice(-6).map(e => JSON.stringify(e)).join("\n")}</pre>`;
+  }).join("");
+}
+function markersPanel() {
+  const rows = S.layout.markers.map(mk => {
+    const q = mk.measured;
+    return `<tr data-id="${mk.id}"><td><b>${mk.id}</b></td><td>${mk.wall}/${mk.slot || "-"}</td>
+      <td>${q.x_m != null ? `(${fmt(q.x_m * 100)}, ${fmt(q.y_m * 100)}, ${q.z_m != null ? fmt(q.z_m * 100) : "?"})` : `<span class="muted">제안 (${fmt(mk.proposed.x_m * 100)}, ${fmt(mk.proposed.y_m * 100)})</span>`}</td>
+      <td>${mk.measured_size_m ? fmt(mk.measured_size_m * 1000) + " mm" : '<span class="muted">미측정</span>'}</td>
+      <td>${mk.status}${S.usable.includes(mk.id) ? " ✓" : ""}</td></tr>`;
+  }).join("");
+  $("markers").innerHTML = `<tr><th>ID</th><th>벽/위치</th><th>측정 x,y,z [cm]</th><th>크기</th><th>상태</th></tr>${rows}`;
+  $("issues").innerHTML = (S.issues || []).map(i => `<div class="${i.level === "error" ? "bad" : "warn"}">${i.level}: ${i.msg}</div>`).join("") || '<span class="muted">설정 검증: 문제 없음</span>';
+  if (S.editable) for (const tr of document.querySelectorAll("#markers tr[data-id]")) tr.onclick = () => fill(+tr.dataset.id);
+}
+function fill(id) {
+  const mk = S.layout.markers.find(m => m.id === id); if (!mk) return; const f = $("f");
+  f.id.value = mk.id; f.wall.value = mk.wall; f.status.value = mk.status; f.note.value = mk.note || "";
+  f.x_cm.value = mk.measured.x_m != null ? (mk.measured.x_m * 100).toFixed(1) : "";
+  f.y_cm.value = mk.measured.y_m != null ? (mk.measured.y_m * 100).toFixed(1) : "";
+  f.z_cm.value = mk.measured.z_m != null ? (mk.measured.z_m * 100).toFixed(1) : "";
+  f.size_mm.value = mk.measured_size_m ? (mk.measured_size_m * 1000).toFixed(1) : "";
+  f.facing_deg.value = mk.facing_deg ?? ""; f.roll_deg.value = mk.roll_deg || 0;
+}
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Dogistics-Edit": "1" }, body: JSON.stringify(body) });
+  const j = await r.json(); $("msg").textContent = j.ok ? "저장됨" : ("오류: " + (j.error || r.status)); $("msg").className = j.ok ? "muted" : "bad"; poll();
+}
+$("save").onclick = () => {
+  const f = $("f"), num = (v, k = 1) => v === "" ? null : Number(v) * k;
+  post("/api/marker", { id: Number(f.id.value), wall: f.wall.value, status: f.status.value, note: f.note.value || null,
+    measured: { x_m: num(f.x_cm.value, .01), y_m: num(f.y_cm.value, .01), z_m: num(f.z_cm.value, .01) },
+    measured_size_m: num(f.size_mm.value, .001), facing_deg: num(f.facing_deg.value), roll_deg: num(f.roll_deg.value) || 0 });
+};
+$("del").onclick = () => { const id = $("f").id.value; if (id !== "") post("/api/marker/delete", { id: Number(id) }); };
+async function poll() {
+  try {
+    S = await (await fetch("/api/state")).json();
+    $("title").textContent = S.title; $("sub").textContent = `${S.layout.site.site_id} · ${S.editable ? "layout 편집 모드" : "보기 전용"} · 사용 가능 마커 ${S.usable.length}/${S.layout.markers.length}`;
+    $("editor").style.display = S.editable ? "" : "none";
+    draw(); robotsPanel(); markersPanel();
+  } catch (e) { $("sub").textContent = "서버 연결 끊김"; }
+}
+poll(); setInterval(poll, 400);
+</script>
+</body>
+</html>

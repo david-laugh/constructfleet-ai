@@ -177,6 +177,12 @@ class SlamRun:
         # are counted, never propagated into the SLAM session.
         self.frame_listeners: list = []
         self.frame_listener_errors = 0
+        # Optional consumers of every INPUT frame (frames.SlamFrame: seq, timestamp_s, JPEG bytes) right before it is
+        # sent to the engine, called with (frame, pc_receive_wall). The engine's frame message carries the same seq, so
+        # a consumer can pair its own result for this image with the SLAM pose of the same image (apriltag/live.py).
+        # Must return quickly; exceptions are counted, never propagated.
+        self.input_listeners: list = []
+        self.input_listener_errors = 0
 
     # ------------------------------------------------------------------ engine messages (reader thread)
     def _on_message(self, msg: dict) -> None:
@@ -347,6 +353,11 @@ class SlamRun:
                 if self._stop.is_set():
                     break
                 self.input_rate.tick()
+                for cb in self.input_listeners:
+                    try:
+                        cb(f, wall_time())
+                    except Exception:  # noqa: BLE001 - a consumer bug must not stop SLAM
+                        self.input_listener_errors += 1
                 client.process(f.timestamp_s, f.seq, f.image_bytes)
                 self.frames_sent += 1
                 if self.opts.max_frames and self.frames_sent >= self.opts.max_frames:

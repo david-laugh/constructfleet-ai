@@ -1593,6 +1593,45 @@ python -m localization.motioncal analyze --csv <CSV>
 python -m pytest tests/test_motioncal.py -q
 ```
 
+## 28. AprilTag 절대 위치 보정 · SLAM Map Re-estimation (2026-11-26, 모의 시험만)
+
+상세: [`docs/reports/member-04/2026-11-26-part-b-apriltag-map-localization.md`](../../docs/reports/member-04/2026-11-26-part-b-apriltag-map-localization.md) · 출력·부착·측정 가이드: [`markers/README.md`](markers/README.md)
+
+벽에 붙인 tag36h11 마커(ID 0~5)를 로봇의 기존 전방 카메라로 본다. PC가 다음을 한다:
+- 마커를 보고 절대 위치 `(x, y, yaw)`를 계산한다.
+- SLAM Pose를 미션맵 좌표계에 정합하고 보정한다 (Robot Pose Correction).
+- 기록된 Pose와 초음파로 2D 지도를 다시 만든다 (SLAM Map Correction).
+
+펌웨어, MQTT 계약, Part A 대시보드는 바꾸지 않았다. 실물 검증은 아직 하지 않았다.
+
+| 파일 (`src/localization/apriltag/`) | 내용 |
+|---|---|
+| `tags.py` | 생성: PNG, A4 PDF(벡터, 실제 크기). 생성 결과를 다시 검출해 확인. 크기 = 검은 사각형 바깥 한 변 |
+| `layout.py` | `markers/marker_layout.yaml`: 실험장 크기·해상도, 제안/측정 위치 분리, 검증, 편집. 측정된 마커만 사용 |
+| `rig.py` | 로봇별 보정 파일 + 카메라 장착값 (`config/apriltag/robots.yaml`). 보정되지 않은 카메라는 거부 |
+| `detector.py`, `pose.py` | 검출·품질 평가, 평면 제약 PnP, 실험장 내부 조건, 모호성 처리, 다중 마커 공동 추정, 불일치 거부 |
+| `alignment.py`, `fusion.py` | SLAM → map 견고 정합 (Scale은 공간·시간 분포가 충분할 때만), 분산 가중 보정, 점프 확인, 불확실성 → 이동 중단, 로봇별 분리 |
+| `reestimate.py` | 2D Pose Graph(마커 절대 제약) → 초음파 재투영 → Occupancy Grid 재생성 (이미지 확대 없음) |
+| `live.py`, `nav_bridge.py`, `server.py` | SLAM 입력 프레임 탭(같은 seq로 짝짓기), 세션 로그, `TagPoseSource`(PathFollower), RobotPose 반영, 디버그 화면 |
+| `synth.py`, `scenarios.py` | 모의 렌더러, Test A–F |
+
+```powershell
+$env:PYTHONPATH="src"
+python -m localization.apriltag generate                 # markers/ PNG + PDF (+ 검증)
+python -m localization.apriltag layout-serve             # 마커 배치 편집 127.0.0.1:8099
+python -m localization.apriltag calib-check
+python -m localization.apriltag detect --live --truth 60,40,90     # 카메라만, 로봇 정지 (M1)
+python -m localization.apriltag watch --sonar            # SLAM + 마커, 디버그 127.0.0.1:8098 (로봇 명령 없음)
+python -m localization.apriltag reestimate <session.jsonl>
+python -m localization.apriltag simulate scenarios       # Test A–F (SYNTHETIC)
+python -m localization.nav.twin --confirm-motion --apriltag        # 선택 옵션 (사용자 승인 후)
+python -m pytest tests/test_apriltag_*.py -q
+```
+
+- 모의 결과: Test A–F 모두 Pose 보정과 지도 보정을 각각 통과했다.
+- 7 cm 마커 정확도는 중앙 0.85 cm, p95 8.3 cm다 (이상적 렌더링). **10 cm 마커를 권장한다.**
+- `marker_layout.yaml`은 제안 배치만 있고 측정값은 없다. 측정 전에는 어떤 마커도 쓰지 않는다.
+
 ## 디렉터리
 
 ```text
@@ -1615,10 +1654,13 @@ localization/
 │   │                  lost_study.py(Lost 원인 계측), stability_eval.py(E1–E6 안정성 실험)
 │   ├── spatial/       2D 지도: 좌표계(frames.py), Occupancy Grid(occupancy.py), 거리 관측 계약·어댑터(ranges.py),
 │   │                  Projected SLAM 레이어(layers.py), API(api.py)
+│   ├── apriltag/      벽 마커 절대 위치: 생성·검출·Pose·SLAM 정합/보정·지도 재추정·디버그 화면 (§28)
 │   ├── engine.py, server.py, cli.py, messages.py, synthetic.py
 ├── slam_engine/       stella_vslam 헤드리스 TCP 서버 (C++, Dockerfile)
 ├── compose.slam.yaml  slam-engine 서비스 override
 ├── contracts/        localization 로컬 계약 초안 (range-observation.v1)
+├── markers/          tag36h11 PNG·A4 PDF·marker_layout.yaml·출력/부착 가이드 (§28)
+├── config/apriltag/  로봇별 카메라 보정 파일·장착값 (robots.yaml)
 ├── tests/
 └── data/              (Git 미추적)
 ```

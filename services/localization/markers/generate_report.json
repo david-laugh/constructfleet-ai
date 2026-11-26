@@ -1,0 +1,238 @@
+{
+  "family": "tag36h11",
+  "ids": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "tag_size_m": 0.07,
+  "size_definition": "outer edge of the black square (8x8 modules); white margin excluded",
+  "png": [
+    {
+      "file": "tag36h11_id_00.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 0,
+      "family": "tag36h11",
+      "detected_ids": [
+        0
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    },
+    {
+      "file": "tag36h11_id_01.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 1,
+      "family": "tag36h11",
+      "detected_ids": [
+        1
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    },
+    {
+      "file": "tag36h11_id_02.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 2,
+      "family": "tag36h11",
+      "detected_ids": [
+        2
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    },
+    {
+      "file": "tag36h11_id_03.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 3,
+      "family": "tag36h11",
+      "detected_ids": [
+        3
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    },
+    {
+      "file": "tag36h11_id_04.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 4,
+      "family": "tag36h11",
+      "detected_ids": [
+        4
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    },
+    {
+      "file": "tag36h11_id_05.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 5,
+      "family": "tag36h11",
+      "detected_ids": [
+        5
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    }
+  ],
+  "pdf": {
+    "file": "apriltags_print.pdf",
+    "page_size_pt": [
+      595.276,
+      841.89
+    ],
+    "tags": [
+      {
+        "id": 0,
+        "page": 1,
+        "x_mm": 22.25,
+        "y_mm": 172.25,
+        "size_mm": 70.0,
+        "quiet_mm": 8.75
+      },
+      {
+        "id": 1,
+        "page": 1,
+        "x_mm": 117.75,
+        "y_mm": 172.25,
+        "size_mm": 70.0,
+        "quiet_mm": 8.75
+      },
+      {
+        "id": 2,
+        "page": 1,
+        "x_mm": 22.25,
+        "y_mm": 67.75,
+        "size_mm": 70.0,
+        "quiet_mm": 8.75
+      },
+      {
+        "id": 3,
+        "page": 1,
+        "x_mm": 117.75,
+        "y_mm": 67.75,
+        "size_mm": 70.0,
+        "quiet_mm": 8.75
+      },
+      {
+        "id": 4,
+        "page": 2,
+        "x_mm": 22.25,
+        "y_mm": 172.25,
+        "size_mm": 70.0,
+        "quiet_mm": 8.75
+      },
+      {
+        "id": 5,
+        "page": 2,
+        "x_mm": 117.75,
+        "y_mm": 172.25,
+        "size_mm": 70.0,
+        "quiet_mm": 8.75
+      }
+    ],
+    "checks": [
+      {
+        "id": 0,
+        "size_mm": 70.0,
+        "ok": true
+      },
+      {
+        "id": 1,
+        "size_mm": 70.0,
+        "ok": true
+      },
+      {
+        "id": 2,
+        "size_mm": 70.0,
+        "ok": true
+      },
+      {
+        "id": 3,
+        "size_mm": 70.0,
+        "ok": true
+      },
+      {
+        "id": 4,
+        "size_mm": 70.0,
+        "ok": true
+      },
+      {
+        "id": 5,
+        "size_mm": 70.0,
+        "ok": true
+      }
+    ]
+  },
+  "unique_patterns": true,
+  "ok": true
+}

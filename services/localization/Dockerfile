@@ -34,6 +34,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ ./src/
 # Part B navigation: fleet template (config/fleet) and demo blueprint (config/blueprints). No secrets in here.
 COPY config/ ./config/
+# AprilTag marker files + marker layout (apriltag/, README section 28). Measured values are entered by the operator.
+COPY markers/ ./markers/
 
 # ---------------------------------------------------------------------------
 FROM base AS test

@@ -135,6 +135,10 @@ def main(argv=None) -> int:
     ap.add_argument("--map-out", default=None)
     ap.add_argument("--v", type=float, default=V_MPS)
     ap.add_argument("--hold", type=float, default=3600.0)
+    ap.add_argument("--apriltag", action="store_true",
+                    help="wall AprilTags (markers/marker_layout.yaml): corrected pose + absolute mission map")
+    ap.add_argument("--apriltag-layout", default=None)
+    ap.add_argument("--apriltag-robots", default=None)
     a = ap.parse_args(argv)
     if not a.confirm_motion:
         print("refused: real motion needs --confirm-motion (user approval)")
@@ -166,6 +170,7 @@ def main(argv=None) -> int:
     link = MechDogMqttLink(host=a.host)
     stop = threading.Event()
     feed = None
+    tagpipe = None
     t0 = time.strftime("%Y%m%dT%H%M%S")
     record = {"created": t0, "mode": "twin", "args": vars(a), "explore": [], "goals": []}
     try:
@@ -183,6 +188,21 @@ def main(argv=None) -> int:
         link.calibrate_gyro()
         feed = SlamFeed(nav, link.robot_id, None, a.camera_url, cam_x_m=a.cam_x_m, map_out=a.map_out,
                         max_fps=a.slam_fps, link=None if a.no_sonar_sync else link)
+        tagpipe = None
+        if a.apriltag:
+            from localization.apriltag.live import LivePipeline
+            from localization.apriltag.layout import MarkerLayout
+            from localization.apriltag.rig import DEFAULT_LAYOUT_FILE, load_rig
+
+            lay = MarkerLayout.load(a.apriltag_layout or DEFAULT_LAYOUT_FILE)
+            if not lay.usable_markers():
+                live.log("refused: --apriltag but no measured marker in the layout (markers/README.md)")
+                return 2
+            tagpipe = LivePipeline(link.robot_id, lay, load_rig(link.robot_id, a.apriltag_robots),
+                                   log_path=OUT / f"{t0}_apriltag_session.jsonl")
+            tagpipe.attach(feed.run)
+            tagpipe.attach_link(link)
+            live.log(f"apriltag: markers {sorted(lay.usable_markers())}, log {tagpipe.log.path}")
         feed.start()
         time.sleep(3.0)
 
@@ -322,10 +342,24 @@ def main(argv=None) -> int:
         cur = poses[-1][1]
         cx, cy, cyaw = cur[0] + tx, cur[1] + ty, cur[2]
         bp = blueprint(w, h, (sx, sy))
-        grid = nav.build_occupancy_map(nav.load_blueprint(bp))
-        nav.loc.set_alignment(link.robot_id, sim, epoch, None)
         walls = [[p[0] + tx, p[1] + ty] for p in walls0]
         kf = [[p[0] + tx, p[1] + ty] for _, p in poses]
+        absm = tagpipe.absolute_map(rows, epoch, a.wall_max_cm) if tagpipe is not None else None
+        if absm is not None:
+            # markers registered the SLAM frame to the mission map: use the real field instead of the twin box
+            sim, w, h, walls, kf = absm["sim"], absm["width_m"], absm["height_m"], absm["walls"], absm["kf"]
+            fp = tagpipe.loc.pose()
+            if fp.base is not None:
+                cx, cy, cyaw = fp.base
+            bp = blueprint(w, h, (cx, cy))
+            bp["map_id"] = f"apriltag-{tagpipe.layout.site.site_id}"
+            record["apriltag_alignment"] = absm["alignment"]
+            live.log(f"apriltag: absolute map {w * 100:.0f} x {h * 100:.0f} cm "
+                     f"({absm['alignment'].get('mode')}, scale {sim.scale:.4f})")
+        elif tagpipe is not None:
+            live.log(f"apriltag: no metric marker registration yet ({tagpipe.loc.pose().reason}); twin box kept")
+        grid = nav.build_occupancy_map(nav.load_blueprint(bp))
+        nav.loc.set_alignment(link.robot_id, sim, epoch, None)
         n_dr = sum(1 for p in walls0 if p[2] == "dr")
         record.update(scale_m_per_unit=scale, scales=scales, sim2=sim.to_dict(), blueprint=bp,
                       walls=[[*xy, p[2]] for xy, p in zip(walls, walls0)], explore_forwards=used)
@@ -336,7 +370,7 @@ def main(argv=None) -> int:
                  f"{len(scales)} scale samples, {used} explore steps: click a goal on the map")
 
         # --- goals from the dashboard
-        pose = DeadReckoningPose(link.robot_id, (cx, cy, cyaw), live, a.v, nav=nav)  # where the robot is now
+        pose = DeadReckoningPose(link.robot_id, (cx, cy, cyaw), live, a.v, nav=nav, tag=tagpipe)  # robot now
         sp, _ = pose.slam_pose(0.0, 3.0)
         if sp:
             pose.est = sp
@@ -358,6 +392,8 @@ def main(argv=None) -> int:
                 gx, gy = goals.get(timeout=0.5)
             except queue.Empty:
                 sp, why = pose.slam_pose(time.time() - 1.0, 0.0)
+                if tagpipe is not None:
+                    live.set(apriltag=tagpipe.snapshot())
                 live.set(pose_src="slam" if sp else f"no slam ({why})")
                 if sp:
                     pose.est = sp
@@ -385,6 +421,9 @@ def main(argv=None) -> int:
             print(f"STOP: {e}")
         if feed is not None:
             feed.stop()
+            if tagpipe is not None:
+                record["apriltag"] = tagpipe.snapshot()
+                tagpipe.close()
             record["slam"] = {k: (feed.run.summary or {}).get(k) for k in ("run_id", "state_counts", "final_map",
                                                                            "map_resets", "out_dir")}
             record["camera_sonar_pairing"] = feed.pair_stats()
