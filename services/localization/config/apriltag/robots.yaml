@@ -12,9 +12,9 @@ robots:
     calibration_file: data/calibrations/mechdog-01.json   # chessboard 2026-11-09, RMS 0.50 px, principal point assumed
     camera_mount:
       t_base_cam_m: [0.12, 0.0, null]
-      pitch_deg: 0.0
+      pitch_deg: 1.7       # 2026-11-27 estimated: stationary standing robot, marker 0 free 6-DoF IPPE (59 frames, sd 0.2)
       yaw_deg: 0.0
-      roll_deg: 0.0
+      roll_deg: 2.3        # 2026-11-27 estimated, same run (sd 0.03)
       status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
       note: "x ~12 cm ahead of the body centre: operator estimate 2026-11-25 (twin --cam-x-m), not tape-measured. Measure x, z, pitch (markers/README.md section 5) and set status: measured."
   mechdog-02:

@@ -3,8 +3,8 @@ import math
 
 import pytest
 
-from localization.nav.twin import (blueprint, dr_in_twin, scale_from_step, to_twin0, twin_box, wall_from,
-                                   want_forward)
+from localization.nav.twin import (blueprint, dr_in_twin, scale_from_step, sonar_check, to_twin0, twin_box,
+                                   wall_from, want_forward)
 
 KW = dict(reach_cm=80, clear_cm=40, step_m=0.187, used=0, budget=6, dist_m=0.0, max_radius_m=1.0)
 
@@ -28,6 +28,23 @@ def test_want_forward_far_view_or_weak_features_with_room():
     assert want_forward(None, False, **KW)[0] is False
     assert want_forward(120, True, **{**KW, "used": 6}) == (False, "forward budget used")
     assert want_forward(120, True, **{**KW, "dist_m": 0.9}) == (False, "far from start")
+
+
+GATE = dict(max_valid_cm=216.3, agree_cm=10.0)
+
+
+def test_sonar_beyond_site_diagonal_is_not_free_space():
+    # 11-27 run 2: 299 cm right in front of a wall, then 5 cm after the step
+    assert want_forward(299.3, False, **KW, confirm_cm=299.3, **GATE)[0] is False
+    assert "diagonal" in sonar_check(299.3, 299.3, **GATE)[1]
+    assert "diagonal" in sonar_check(150.0, 299.3, **GATE)[1]
+
+
+def test_sonar_needs_two_agreeing_readings():
+    assert want_forward(150.0, True, **KW, confirm_cm=145.0, **GATE) == (True, "far view")
+    assert want_forward(150.0, True, **KW, confirm_cm=120.0, **GATE)[1].startswith("sonar not repeatable")
+    assert want_forward(150.0, True, **KW, confirm_cm=None, **GATE) == (False, "no second sonar reading")
+    assert sonar_check(216.0, 214.0, **GATE) == (True, "ok")
 
 
 def test_to_twin0_start_heading_faces_up():

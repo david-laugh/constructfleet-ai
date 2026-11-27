@@ -48,14 +48,36 @@ def scale_from_step(a: tuple[float, float], b: tuple[float, float], sonar_before
     return nominal_m / du, "time_x_speed"
 
 
-def want_forward(sonar_cm: float | None, tracked: bool, *, reach_cm: float, clear_cm: float, step_m: float,
-                 used: int, budget: int, dist_m: float, max_radius_m: float) -> tuple[bool, str]:
-    """Exploration rule (11-26): step forward when the view is farther than the reliable range or SLAM sees too
-    little there, and the sonar leaves room for one step (clear_cm still free after it)."""
-    if used >= budget:
-        return False, "forward budget used"
+def sonar_check(sonar_cm: float | None, confirm_cm: float | None, *, max_valid_cm: float | None,
+                agree_cm: float | None) -> tuple[bool, str]:
+    """Is a still sonar reading trustworthy for a forward decision? (11-27 run 2: right in front of a wall the
+    sonar read 299 cm, beyond the 216 cm site diagonal, the robot stepped and the next reading was 5 cm.)
+    Rejects a reading beyond the site diagonal, and needs a second reading at the same heading within agree_cm."""
     if sonar_cm is None:
         return False, "no sonar"
+    if max_valid_cm is not None and sonar_cm > max_valid_cm:
+        return False, f"sonar {sonar_cm:.0f} cm > site diagonal {max_valid_cm:.0f} cm"
+    if agree_cm is not None:
+        if confirm_cm is None:
+            return False, "no second sonar reading"
+        if max_valid_cm is not None and confirm_cm > max_valid_cm:
+            return False, f"second sonar {confirm_cm:.0f} cm > site diagonal {max_valid_cm:.0f} cm"
+        if abs(sonar_cm - confirm_cm) > agree_cm:
+            return False, f"sonar not repeatable ({sonar_cm:.0f} vs {confirm_cm:.0f} cm)"
+    return True, "ok"
+
+
+def want_forward(sonar_cm: float | None, tracked: bool, *, reach_cm: float, clear_cm: float, step_m: float,
+                 used: int, budget: int, dist_m: float, max_radius_m: float, confirm_cm: float | None = None,
+                 max_valid_cm: float | None = None, agree_cm: float | None = None) -> tuple[bool, str]:
+    """Exploration rule (11-26): step forward when the view is farther than the reliable range or SLAM sees too
+    little there, and the sonar leaves room for one step (clear_cm still free after it). 11-27: the sonar must pass
+    sonar_check (within the site diagonal, repeatable) first."""
+    if used >= budget:
+        return False, "forward budget used"
+    ok, why = sonar_check(sonar_cm, confirm_cm, max_valid_cm=max_valid_cm, agree_cm=agree_cm)
+    if not ok:
+        return False, why
     if sonar_cm < clear_cm + step_m * 100:
         return False, "no room"
     if dist_m + step_m > max_radius_m:
@@ -130,6 +152,10 @@ def main(argv=None) -> int:
     ap.add_argument("--pulse-pause", type=float, default=1.0, help="still time between pulses [s]")
     ap.add_argument("--reach-cm", type=float, default=80.0, help="farther sonar view = step closer (11-26: 70-80 cm)")
     ap.add_argument("--wall-max-cm", type=float, default=80.0, help="sonar readings used as wall points")
+    ap.add_argument("--sonar-max-cm", type=float, default=None,
+                    help="sonar beyond this is invalid (default: site diagonal from the AprilTag layout, else 216 cm)")
+    ap.add_argument("--sonar-agree-cm", type=float, default=10.0,
+                    help="two still sonar readings must agree within this before a straight step")
     ap.add_argument("--max-forwards", type=int, default=6, help="straight steps during the full turn")
     ap.add_argument("--max-radius-m", type=float, default=1.0, help="no exploring step beyond this (dead reckoning)")
     ap.add_argument("--map-out", default=None)
@@ -137,9 +163,14 @@ def main(argv=None) -> int:
     ap.add_argument("--hold", type=float, default=3600.0)
     ap.add_argument("--apriltag", action="store_true",
                     help="wall AprilTags (markers/marker_layout.yaml): corrected pose + absolute mission map")
+    ap.add_argument("--marker-only", action="store_true",
+                    help="with --apriltag: no exploration, field map + marker fixes / dead reckoning (11-27)")
     ap.add_argument("--apriltag-layout", default=None)
     ap.add_argument("--apriltag-robots", default=None)
     a = ap.parse_args(argv)
+    if a.marker_only and not a.apriltag:
+        print("refused: --marker-only needs --apriltag")
+        return 2
     if not a.confirm_motion:
         print("refused: real motion needs --confirm-motion (user approval)")
         return 2
@@ -203,19 +234,40 @@ def main(argv=None) -> int:
             tagpipe.attach(feed.run)
             tagpipe.attach_link(link)
             live.log(f"apriltag: markers {sorted(lay.usable_markers())}, log {tagpipe.log.path}")
+        sonar_max_cm = a.sonar_max_cm
+        if sonar_max_cm is None:
+            sonar_max_cm = (100 * math.hypot(lay.site.width_m, lay.site.height_m) if a.apriltag
+                            else 100 * math.hypot(1.2, 1.8))
+        live.log(f"sonar gate: valid <= {sonar_max_cm:.0f} cm (site diagonal), two still readings within "
+                 f"{a.sonar_agree_cm:.0f} cm before a straight step")
+        record["sonar_gate"] = {"max_valid_cm": round(sonar_max_cm, 1), "agree_cm": a.sonar_agree_cm}
+
+        def sonar_now():
+            t = link.tel or {}
+            return t.get("sonar_cm") if t.get("sonar_valid", 1) else None
+
+        def sonar_free(row) -> tuple[bool, str]:
+            """Room for a straight step: a trusted sonar (sonar_check) showing more than --clear-cm."""
+            ok, why = sonar_check(row["sonar_cm"], row.get("sonar_cm2"), max_valid_cm=sonar_max_cm,
+                                  agree_cm=a.sonar_agree_cm)
+            if not ok:
+                return False, why
+            return row["sonar_cm"] >= a.clear_cm, "ok" if row["sonar_cm"] >= a.clear_cm else "too close"
         feed.start()
         time.sleep(3.0)
 
         def still(label, extra=None):
             m = feed.mean_slam_xy(1.0, min_frames=3)
-            t = link.tel or {}
+            s1 = sonar_now()
+            time.sleep(0.5)  # telemetry 5 Hz: a fresh second reading at the same heading (sonar_check)
+            s2 = sonar_now()
             row = {"step": label, "slam": None if m is None else [m[0], m[1], m[2]], "epoch": None if m is None else m[4],
-                   "sonar_cm": t.get("sonar_cm") if t.get("sonar_valid", 1) else None, "slam_state": feed.last_state,
+                   "sonar_cm": s1, "sonar_cm2": s2, "slam_state": feed.last_state,
                    "dr": [round(v, 4) for v in dr["est"]],
                    **(extra or {})}
             record["explore"].append(row)
             live.log(f"  {label}: slam {'-' if m is None else f'({m[0]:.3f}, {m[1]:.3f})'} state {feed.last_state} "
-                     f"sonar {row['sonar_cm']}")
+                     f"sonar {row['sonar_cm']} / {row['sonar_cm2']}")
             st = feed.run.status_dict()
             row.update(camera_fps=st.get("camera_receive_fps"), slam_input_fps=st.get("input_fps"),
                        pairing=feed.pair_stats())
@@ -271,103 +323,148 @@ def main(argv=None) -> int:
                 live.log("  SLAM not tracking on both sides of the step: no scale from it")
             return r
 
-        live.set(phase="explore: turning until SLAM starts tracking")
-        turned = 0.0
-        while not rows[-1]["slam"] and turned < a.init_max_deg:
-            r = turn(a.step_deg, f"init turn {turned + a.step_deg:.0f}")
-            turned += abs(r.yaw_deg or 0.0)
-            if r.status != "completed" or not r.yaw_deg:
-                break
-        if not rows[-1]["slam"]:
-            live.set(status="failed", phase="SLAM did not start (too little texture?)")
-            live.log(f"SLAM never tracked after {turned:.0f} deg: {feed.run.status_dict().get('state_counts')}")
-            return 3
-        live.set(phase="explore: straight steps (scale)")
-        for i in range(a.forward_steps if a.init_forward_ms else 0):
-            k = 0
-            while (rows[-1]["sonar_cm"] or 0) < a.clear_cm and k * a.step_deg < 360:
-                k += 1
-                turn(a.step_deg, f"clear turn {k}")
-            if (rows[-1]["sonar_cm"] or 0) < a.clear_cm:
-                live.log("  no free direction for a straight step")
-                break
-            forward(f"forward_{i}")
-        live.set(phase="explore: full turn + straight steps toward far / weak views")
-        turned = 0.0
         used = 0
-        step_m = a.v * a.init_forward_ms / 1000
-        while a.total_deg - turned >= 5.0:  # a smaller remainder is refused by the firmware (angle_out_of_range)
-            last = rows[-1]
-            go, why = want_forward(last["sonar_cm"], bool(last["slam"]), reach_cm=a.reach_cm, clear_cm=a.clear_cm,
-                                   step_m=step_m, used=used, budget=a.max_forwards,
-                                   dist_m=math.hypot(dr["est"][0], dr["est"][1]), max_radius_m=a.max_radius_m)
-            if go:
-                used += 1
-                live.log(f"  explore forward {used}/{a.max_forwards} ({why}, sonar {last['sonar_cm']})")
-                r = forward(f"explore forward {used} ({why})")
-                if r.status not in ("completed", "stopped"):
-                    used = a.max_forwards  # do not try again
-                continue
-            r = turn(min(a.step_deg, a.total_deg - turned), f"turn {turned:.0f}+")
-            turned += abs(r.yaw_deg or 0.0)
-            if r.status != "completed" or not r.yaw_deg:
-                live.log(f"  turn {r.status}/{r.reason}: stop turning")
-                break
+        if a.marker_only:
+            # 11-27: skip exploration; wait for a marker fix and go straight to the marker-only map
+            live.set(phase="marker-only: looking for a marker (turning in place, no exploration)")
+
+            def tag_ok(wait_s):
+                t_w = time.time() + wait_s
+                while True:
+                    fp = tagpipe.loc.pose()
+                    if fp.base is not None and fp.motion_allowed:
+                        return True
+                    if time.time() >= t_w:
+                        return False
+                    time.sleep(0.2)
+
+            searched = 0.0
+            while not tag_ok(4.0) and searched < 360.0:
+                r = turn(a.step_deg, f"marker search {searched + a.step_deg:.0f}")
+                searched += abs(r.yaw_deg or 0.0)
+                if r.status != "completed" or not r.yaw_deg:
+                    live.log(f"  marker search turn {r.status}/{r.reason}: stop")
+                    break
+            live.log(f"  marker search: {'fix' if tag_ok(0.5) else 'no fix'} after {searched:.0f} deg")
+        else:
+            live.set(phase="explore: turning until SLAM starts tracking")
+            turned = 0.0
+            while not rows[-1]["slam"] and turned < a.init_max_deg:
+                r = turn(a.step_deg, f"init turn {turned + a.step_deg:.0f}")
+                turned += abs(r.yaw_deg or 0.0)
+                if r.status != "completed" or not r.yaw_deg:
+                    break
+            if not rows[-1]["slam"]:
+                live.set(status="failed", phase="SLAM did not start (too little texture?)")
+                live.log(f"SLAM never tracked after {turned:.0f} deg: {feed.run.status_dict().get('state_counts')}")
+                return 3
+            live.set(phase="explore: straight steps (scale)")
+            for i in range(a.forward_steps if a.init_forward_ms else 0):
+                k = 0
+                free, why = sonar_free(rows[-1])
+                while not free and k * a.step_deg < 360:
+                    k += 1
+                    turn(a.step_deg, f"clear turn {k} (before: {why})")
+                    free, why = sonar_free(rows[-1])
+                if not free:
+                    live.log(f"  no free direction for a straight step ({why})")
+                    break
+                forward(f"forward_{i}")
+            live.set(phase="explore: full turn + straight steps toward far / weak views")
+            turned = 0.0
+            used = 0
+            step_m = a.v * a.init_forward_ms / 1000
+            while a.total_deg - turned >= 5.0:  # a smaller remainder is refused by the firmware (angle_out_of_range)
+                last = rows[-1]
+                go, why = want_forward(last["sonar_cm"], bool(last["slam"]), reach_cm=a.reach_cm, clear_cm=a.clear_cm,
+                                       step_m=step_m, used=used, budget=a.max_forwards,
+                                       dist_m=math.hypot(dr["est"][0], dr["est"][1]), max_radius_m=a.max_radius_m,
+                                       confirm_cm=last.get("sonar_cm2"), max_valid_cm=sonar_max_cm,
+                                       agree_cm=a.sonar_agree_cm)
+                if go:
+                    used += 1
+                    live.log(f"  explore forward {used}/{a.max_forwards} ({why}, sonar {last['sonar_cm']})")
+                    r = forward(f"explore forward {used} ({why})")
+                    if r.status not in ("completed", "stopped"):
+                        used = a.max_forwards  # do not try again
+                    continue
+                r = turn(min(a.step_deg, a.total_deg - turned), f"turn {turned:.0f}+")
+                turned += abs(r.yaw_deg or 0.0)
+                if r.status != "completed" or not r.yaw_deg:
+                    live.log(f"  turn {r.status}/{r.reason}: stop turning")
+                    break
         link.stop()
-        if not scales:
+        fp0 = tagpipe.loc.pose() if tagpipe is not None else None
+        marker_only = (a.marker_only or not scales) and fp0 is not None and fp0.base is not None and fp0.motion_allowed
+        if not scales and not marker_only:
             live.set(status="failed", phase="no metric scale (SLAM did not track over a straight step)")
             live.log(f"no scale: SLAM states {feed.run.status_dict().get('state_counts')}")
             return 3
-        scale = sorted(scales)[len(scales) // 2]
-        epoch = rows[-1]["epoch"] if rows[-1]["slam"] else next(r for r in reversed(rows) if r["slam"])["epoch"]
-        start = next(r for r in rows if r["slam"] and r["epoch"] == epoch)  # the current SLAM frame only
-        theta = math.pi / 2 - start["slam"][2]
-        start0 = to_twin0(theta, scale, start["slam"][:2])
+        if marker_only:
+            # 11-27 run 3: SLAM lost on every straight step, but the wall markers give the absolute pose. Use the
+            # measured field as the map; the pose = marker fixes while a marker is seen, dead reckoning between them.
+            W, H = tagpipe.layout.site.width_m, tagpipe.layout.site.height_m
+            cx, cy, cyaw = fp0.base
+            bp = blueprint(W, H, (cx, cy))
+            bp["map_id"] = f"apriltag-{tagpipe.layout.site.site_id}-marker-only"
+            grid = nav.build_occupancy_map(nav.load_blueprint(bp))
+            record.update(mode_after_explore="marker_only", scales=[], blueprint=bp, explore_forwards=used)
+            live.set(map={"name": f"field {W * 100:.0f}x{H * 100:.0f} cm (markers only, no SLAM scale)", "w": W,
+                          "h": H, "obstacles": []}, walls=[], kf=[], trail=[], clickable=True)
+            state["ready"] = True
+            live.log(f"apriltag: {'--marker-only' if a.marker_only else 'no SLAM scale'} -> marker-only map {W * 100:.0f} x {H * 100:.0f} cm, robot at "
+                     f"({cx * 100:.0f}, {cy * 100:.0f}) cm from marker(s) {fp0.last_marker_ids}: click a goal on the map")
+        else:
+            scale = sorted(scales)[len(scales) // 2]
+            epoch = rows[-1]["epoch"] if rows[-1]["slam"] else next(r for r in reversed(rows) if r["slam"])["epoch"]
+            start = next(r for r in rows if r["slam"] and r["epoch"] == epoch)  # the current SLAM frame only
+            theta = math.pi / 2 - start["slam"][2]
+            start0 = to_twin0(theta, scale, start["slam"][:2])
 
-        def pose0(r):  # (x, y, yaw, src) before the box shift
-            if r["slam"] and r["epoch"] == epoch:
-                return (*to_twin0(theta, scale, r["slam"][:2]), r["slam"][2] + theta, "slam")
-            return (*dr_in_twin(r["dr"], start["dr"], start0), "dr")
+            def pose0(r):  # (x, y, yaw, src) before the box shift
+                if r["slam"] and r["epoch"] == epoch:
+                    return (*to_twin0(theta, scale, r["slam"][:2]), r["slam"][2] + theta, "slam")
+                return (*dr_in_twin(r["dr"], start["dr"], start0), "dr")
 
-        poses = [(r, pose0(r)) for r in rows]
-        walls0 = [(*wall_from(p, r["sonar_cm"] / 100), p[3]) for r, p in poses
-                  if r["sonar_cm"] is not None and r["sonar_cm"] <= a.wall_max_cm]
-        from localization.nav.frames import Sim2
-        from localization.nav.grid import GridConfig
-        tx, ty, w, h = twin_box(walls0, [p for _, p in poses], GridConfig().turn_radius_m + 0.05)
-        sim = Sim2(theta=theta, scale=scale, scale_status="estimated", scale_source="sonar/straight step",
-                   method="fitted")
-        sim.tx, sim.ty = tx, ty
-        sx, sy = start0[0] + tx, start0[1] + ty
-        cur = poses[-1][1]
-        cx, cy, cyaw = cur[0] + tx, cur[1] + ty, cur[2]
-        bp = blueprint(w, h, (sx, sy))
-        walls = [[p[0] + tx, p[1] + ty] for p in walls0]
-        kf = [[p[0] + tx, p[1] + ty] for _, p in poses]
-        absm = tagpipe.absolute_map(rows, epoch, a.wall_max_cm) if tagpipe is not None else None
-        if absm is not None:
-            # markers registered the SLAM frame to the mission map: use the real field instead of the twin box
-            sim, w, h, walls, kf = absm["sim"], absm["width_m"], absm["height_m"], absm["walls"], absm["kf"]
-            fp = tagpipe.loc.pose()
-            if fp.base is not None:
-                cx, cy, cyaw = fp.base
-            bp = blueprint(w, h, (cx, cy))
-            bp["map_id"] = f"apriltag-{tagpipe.layout.site.site_id}"
-            record["apriltag_alignment"] = absm["alignment"]
-            live.log(f"apriltag: absolute map {w * 100:.0f} x {h * 100:.0f} cm "
-                     f"({absm['alignment'].get('mode')}, scale {sim.scale:.4f})")
-        elif tagpipe is not None:
-            live.log(f"apriltag: no metric marker registration yet ({tagpipe.loc.pose().reason}); twin box kept")
-        grid = nav.build_occupancy_map(nav.load_blueprint(bp))
-        nav.loc.set_alignment(link.robot_id, sim, epoch, None)
-        n_dr = sum(1 for p in walls0 if p[2] == "dr")
-        record.update(scale_m_per_unit=scale, scales=scales, sim2=sim.to_dict(), blueprint=bp,
-                      walls=[[*xy, p[2]] for xy, p in zip(walls, walls0)], explore_forwards=used)
-        live.set(map={"name": f"twin {w * 100:.0f}x{h * 100:.0f} cm (scale {scale:.4f} m/unit)", "w": w, "h": h,
-                      "obstacles": []}, walls=walls, kf=kf, trail=[], clickable=True)
-        state["ready"] = True
-        live.log(f"twin map {w * 100:.0f} x {h * 100:.0f} cm, {len(walls)} wall points ({n_dr} dead-reckoned), "
-                 f"{len(scales)} scale samples, {used} explore steps: click a goal on the map")
+            poses = [(r, pose0(r)) for r in rows]
+            walls0 = [(*wall_from(p, r["sonar_cm"] / 100), p[3]) for r, p in poses
+                      if r["sonar_cm"] is not None and r["sonar_cm"] <= a.wall_max_cm]
+            from localization.nav.frames import Sim2
+            from localization.nav.grid import GridConfig
+            tx, ty, w, h = twin_box(walls0, [p for _, p in poses], GridConfig().turn_radius_m + 0.05)
+            sim = Sim2(theta=theta, scale=scale, scale_status="estimated", scale_source="sonar/straight step",
+                       method="fitted")
+            sim.tx, sim.ty = tx, ty
+            sx, sy = start0[0] + tx, start0[1] + ty
+            cur = poses[-1][1]
+            cx, cy, cyaw = cur[0] + tx, cur[1] + ty, cur[2]
+            bp = blueprint(w, h, (sx, sy))
+            walls = [[p[0] + tx, p[1] + ty] for p in walls0]
+            kf = [[p[0] + tx, p[1] + ty] for _, p in poses]
+            absm = tagpipe.absolute_map(rows, epoch, a.wall_max_cm) if tagpipe is not None else None
+            if absm is not None:
+                # markers registered the SLAM frame to the mission map: use the real field instead of the twin box
+                sim, w, h, walls, kf = absm["sim"], absm["width_m"], absm["height_m"], absm["walls"], absm["kf"]
+                fp = tagpipe.loc.pose()
+                if fp.base is not None:
+                    cx, cy, cyaw = fp.base
+                bp = blueprint(w, h, (cx, cy))
+                bp["map_id"] = f"apriltag-{tagpipe.layout.site.site_id}"
+                record["apriltag_alignment"] = absm["alignment"]
+                live.log(f"apriltag: absolute map {w * 100:.0f} x {h * 100:.0f} cm "
+                         f"({absm['alignment'].get('mode')}, scale {sim.scale:.4f})")
+            elif tagpipe is not None:
+                live.log(f"apriltag: no metric marker registration yet ({tagpipe.loc.pose().reason}); twin box kept")
+            grid = nav.build_occupancy_map(nav.load_blueprint(bp))
+            nav.loc.set_alignment(link.robot_id, sim, epoch, None)
+            n_dr = sum(1 for p in walls0 if p[2] == "dr")
+            record.update(scale_m_per_unit=scale, scales=scales, sim2=sim.to_dict(), blueprint=bp,
+                          walls=[[*xy, p[2]] for xy, p in zip(walls, walls0)], explore_forwards=used)
+            live.set(map={"name": f"twin {w * 100:.0f}x{h * 100:.0f} cm (scale {scale:.4f} m/unit)", "w": w, "h": h,
+                          "obstacles": []}, walls=walls, kf=kf, trail=[], clickable=True)
+            state["ready"] = True
+            live.log(f"twin map {w * 100:.0f} x {h * 100:.0f} cm, {len(walls)} wall points ({n_dr} dead-reckoned), "
+                     f"{len(scales)} scale samples, {used} explore steps: click a goal on the map")
 
         # --- goals from the dashboard
         pose = DeadReckoningPose(link.robot_id, (cx, cy, cyaw), live, a.v, nav=nav, tag=tagpipe)  # robot now

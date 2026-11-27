@@ -33,115 +33,115 @@ localization:
 markers:
 - id: 0
   family: tag36h11
-  wall: top
+  wall: bottom
   slot: left
   nominal_size_m: 0.07
-  measured_size_m: null
+  measured_size_m: 0.084
   proposed:
     x_m: 0.3
     y_m: 1.8
     z_m: null
   measured:
-    x_m: null
-    y_m: null
-    z_m: null
+    x_m: 0.9
+    y_m: 0.0
+    z_m: 0.13
   facing_deg: null
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-11-27 operator tape: x90 y0 z13 cm (bottom wall)'
 - id: 1
   family: tag36h11
-  wall: top
+  wall: bottom
   slot: right
   nominal_size_m: 0.07
-  measured_size_m: null
+  measured_size_m: 0.084
   proposed:
     x_m: 0.9
     y_m: 1.8
     z_m: null
   measured:
-    x_m: null
-    y_m: null
-    z_m: null
+    x_m: 0.3
+    y_m: 0.0
+    z_m: 0.125
   facing_deg: null
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
 - id: 2
   family: tag36h11
-  wall: left
+  wall: right
   slot: center
   nominal_size_m: 0.07
-  measured_size_m: null
+  measured_size_m: 0.084
   proposed:
     x_m: 0.0
     y_m: 0.9
     z_m: null
   measured:
-    x_m: null
-    y_m: null
-    z_m: null
+    x_m: 1.2
+    y_m: 0.9
+    z_m: 0.125
   facing_deg: null
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
 - id: 3
   family: tag36h11
-  wall: right
+  wall: left
   slot: center
   nominal_size_m: 0.07
-  measured_size_m: null
+  measured_size_m: 0.084
   proposed:
     x_m: 1.2
     y_m: 0.9
     z_m: null
   measured:
-    x_m: null
-    y_m: null
-    z_m: null
+    x_m: 0.0
+    y_m: 0.9
+    z_m: 0.125
   facing_deg: null
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
 - id: 4
   family: tag36h11
-  wall: bottom
+  wall: top
   slot: left
   nominal_size_m: 0.07
-  measured_size_m: null
+  measured_size_m: 0.084
   proposed:
     x_m: 0.3
     y_m: 0.0
     z_m: null
   measured:
-    x_m: null
-    y_m: null
-    z_m: null
+    x_m: 0.9
+    y_m: 1.8
+    z_m: 0.125
   facing_deg: null
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
 - id: 5
   family: tag36h11
-  wall: bottom
+  wall: top
   slot: right
   nominal_size_m: 0.07
-  measured_size_m: null
+  measured_size_m: 0.084
   proposed:
     x_m: 0.9
     y_m: 0.0
     z_m: null
   measured:
-    x_m: null
-    y_m: null
-    z_m: null
+    x_m: 0.3
+    y_m: 1.8
+    z_m: 0.125
   facing_deg: null
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used

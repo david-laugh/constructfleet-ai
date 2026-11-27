@@ -106,15 +106,20 @@ def test_wall_tag_rotation_axes():
 
 
 # ------------------------------------------------------------------------------------------- layout
-def test_committed_layout_is_a_proposal_only():
+def test_committed_layout_has_no_pretended_measurements():
+    """11-26 the committed layout was proposal-only; 11-27 the operator tape-measured the real site. Every marker is
+    either an untouched proposal or a documented measurement (position, ruler size, provenance note)."""
     lay = MarkerLayout.load(DEFAULT_LAYOUT_FILE)
     assert (lay.site.width_m, lay.site.height_m, lay.site.grid_resolution_m) == (1.2, 1.8, 0.05)
     assert sorted(m.id for m in lay.markers) == IDS
-    # nothing is pretended to be measured
-    assert all(m.status == "planned" for m in lay.markers)
-    assert all(v is None for m in lay.markers for v in m.measured.values())
-    assert all(m.measured_size_m is None for m in lay.markers)
-    assert lay.usable_markers() == {}
+    for m in lay.markers:
+        if m.status == "planned":
+            assert all(v is None for v in m.measured.values()) and m.measured_size_m is None
+        else:
+            assert m.status in ("measured", "verified")
+            assert m.measured["x_m"] is not None and m.measured["y_m"] is not None
+            assert m.measured_size_m is not None
+            assert m.note and "operator" in m.note  # who / when measured it
     assert not [i for i in lay.validate() if i["level"] == "error"]
 
 
