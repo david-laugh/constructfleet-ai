@@ -23,6 +23,9 @@
   </div>
 </header>
 
+<!-- 모바일: 정지·음성 버튼을 위에 고정 (app.js 가 좁은 화면에서 버튼을 이 막대로 옮김) -->
+<div id="mbar" aria-label="정지와 음성"></div>
+
 <!-- 넘어짐 경고: 로봇이 쓰러지면 화면 위쪽 가운데에 뜬다 (확인을 누르면 숨김, 다른 로봇이 또 넘어지면 다시 뜸) -->
 <div id="fallAlert" class="fall-alert hidden" role="alert" aria-live="assertive">
   <svg class="fall-sign" viewBox="0 0 100 88" aria-hidden="true">
@@ -38,8 +41,10 @@
 </div>
 
 <section class="stages card">
+  <h2 class="m-only">작업 진척</h2>
   <div class="stage-row" id="stages"></div>
   <div id="stageText" class="muted">공정 상태 없음</div>
+  <ol id="planView" class="plan-view m-only"></ol>
 </section>
 
 <main class="grid">
@@ -102,6 +107,14 @@
   <section class="card ed-maps">
     <h2>지도 <button id="mapNew" class="small-btn">+ 새 지도</button></h2>
     <ul id="mapList" class="map-list"></ul>
+    <h2 class="mt">도면에서 새 지도</h2>
+    <div class="concepts">
+      <button class="small-btn concept" data-concept="datacenter">데이터센터</button>
+      <button class="small-btn concept" data-concept="pavilion">파빌리온</button>
+      <button class="small-btn concept" data-concept="warehouse">웨어하우스</button>
+    </div>
+    <label class="file-btn small-btn dwg-up"><input id="dwgFile" type="file" accept="image/png,image/jpeg,image/svg+xml">도면 이미지 올리기</label>
+    <div class="muted small">도면 테두리 = 현장 경계 3.05 × 2.73 m · PNG·JPG·SVG</div>
     <h2 class="mt">버전 <span id="verName" class="muted"></span></h2>
     <ul id="verList" class="ver-list"></ul>
     <div class="ed-actions">
@@ -153,7 +166,7 @@
         <label>세로 m <input id="mH" type="number" min="0.2" max="20" step="0.1"></label>
       </div>
       <div class="bg-row">
-        <label class="file-btn small-btn"><input id="bgFile" type="file" accept="image/png">배경 PNG</label>
+        <label class="file-btn small-btn"><input id="bgFile" type="file" accept="image/png,image/jpeg,image/svg+xml">배경 이미지</label>
         <button id="bgClear" class="small-btn secondary">배경 없음</button>
         <label class="snap"><input id="bgShow" type="checkbox" checked> 보이기</label>
       </div>
@@ -161,6 +174,8 @@
     </div>
     <h2 class="mt">선택 항목</h2>
     <div id="propBox" class="form props"><div class="muted small">지도에서 항목을 누르세요</div></div>
+    <h2 class="mt">작업 계획</h2>
+    <div id="planBox" class="form plan"></div>
     <h2 class="mt">검사 <span id="chkBadge" class="chk"></span></h2>
     <ul id="chkList" class="chk-list"></ul>
   </section>

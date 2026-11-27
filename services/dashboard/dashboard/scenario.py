@@ -51,6 +51,53 @@ class Settings:
     heartbeat_s: float = 0.5
 
 
+@dataclass
+class Clearance:
+    """호퍼 통과 높이 규칙: **기어갈 때 로봇 최고점 < 막대 끝 < 일어섰을 때 버켓 바닥**.
+    (기어가며 막대 밑을 지나고, 일어서면 버켓이 막대를 밀어 올려 호퍼가 열린다.)"""
+    stand_top_cm: float = 14.8      # 네 발로 섰을 때 최고점 = 세운 카메라 꼭대기 (실측 11-24)
+    stand_bucket_cm: float = 11.5   # 네 발로 섰을 때 버켓 바닥 (실측 11-20)
+    bounce_cm: float = 0.0          # 기어갈 때 위로 들썩이는 양 (crawl_sweep 로 실측해 채운다)
+    margin_cm: float = 0.5          # 막대와 최고점 사이 여유
+    push_cm: float = 0.5            # 일어설 때 막대를 밀어 올려야 하는 최소량 (공이 들리는 높이, 미측정)
+
+
+def clearance(c: Clearance, crawl_mm: float, stand_mm: float = 0.0) -> dict:
+    """crawl_mm 로 기어가 막대 밑에 서고, stand_mm 로 일어서 막대를 밀 때 규칙을 지키는지.
+    자세를 바꾼 만큼 몸 전체(카메라·버켓)가 같이 오르내린다고 가정 (추정).
+    기어갈 때는 카메라와 버켓이 **둘 다** 막대 밑을 지나므로 둘 중 높은 쪽이 최고점이다.
+    → 버켓을 카메라보다 높이 올려도 여유는 늘지 않는다. 여유 = 자세 차이(stand_mm − crawl_mm) − 여유 − 밀기 − 들썩임."""
+    top = max(c.stand_top_cm, c.stand_bucket_cm) + crawl_mm / 10.0 + c.bounce_cm
+    bar_min, bar_max = top + c.margin_cm, c.stand_bucket_cm + stand_mm / 10.0 - c.push_cm
+    short = bar_min - bar_max
+    room = (stand_mm - crawl_mm) / 10.0 - c.margin_cm - c.push_cm      # 버켓이 최고점일 때 허용 들썩임
+    return {"crawl_mm": crawl_mm, "stand_mm": stand_mm, "crawl_top_cm": round(top, 1), "bar_min_cm": round(bar_min, 1),
+            "bar_max_cm": round(bar_max, 1), "ok": short <= 0, "raise_bucket_cm": round(max(short, 0.0), 1),
+            "bounce_allowed_cm": round(room, 1)}
+
+
+def clearance_text(r: dict) -> str:
+    if r["ok"]:
+        return (f"호퍼 높이 규칙 OK — 기어갈 때({r['crawl_mm']} mm) 최고점 {r['crawl_top_cm']} cm, "
+                f"막대 끝을 {r['bar_min_cm']}–{r['bar_max_cm']} cm 에 두면 된다 (일어서기 {r['stand_mm']:+.0f} mm)")
+    return (f"호퍼 높이 규칙 위반 — 기어갈 때({r['crawl_mm']} mm) 최고점 {r['crawl_top_cm']} cm, "
+            f"일어섰을 때({r['stand_mm']:+.0f} mm) 버켓 바닥으로 밀 수 있는 막대 끝은 {r['bar_max_cm']} cm 까지 "
+            f"→ 버켓 바닥을 {r['raise_bucket_cm']} cm 더 올려야 한다 (들썩임 허용 최대 {r['bounce_allowed_cm']} cm)")
+
+
+def load_clearance(path: Path) -> tuple[Clearance, float | None, float]:
+    """scenario.json 의 "robot" 칸 → (규격, 가장 덜 낮춘 기어가기 자세 mm, 호퍼 밑에서 일어서는 자세 mm)."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    c = Clearance(**{k: v for k, v in raw.get("robot", {}).items() if k in Clearance.__dataclass_fields__})
+    crawl, h = [], 0
+    for x in raw.get("steps", []):
+        if x.get("do") == "posture":
+            h = x["height_mm"]
+        elif x.get("do") == "move" and x.get("crouched"):
+            crawl.append(h)
+    return c, (max(crawl) if crawl else None), raw.get("robot", {}).get("hopper_stand_mm", 0)
+
+
 def load(path: Path) -> tuple[Settings, str, list[dict], dict[str, list[dict]]]:
     """scenario.json → (설정, 제목, 순서, 음성 단축 동작). 형식이 틀리면 ValueError."""
     raw = json.loads(path.read_text(encoding="utf-8"))

@@ -141,14 +141,84 @@
     if (!(w >= 0.2 && w <= 20 && h >= 0.2 && h <= 20)) { fillSettings(); return; }
     mutate(() => { cur.doc.width_m = w; cur.doc.height_m = h; }); bgNote();
   });
-  $("bgFile").onchange = (e) => {
+  $("bgFile").onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = "";
     if (!f) return;
-    if (f.type !== "image/png") { status("배경은 PNG 만 됩니다", "bad"); return; }
-    const rd = new FileReader();
-    rd.onload = () => { imgData = rd.result; dirty = true; renderLists(); bgNote(); draw(); status("배경을 올렸습니다 — 저장하면 남습니다"); };
-    rd.readAsDataURL(f);
+    try { imgData = await toPNG(f); } catch (err) { status(err.message, "bad"); return; }
+    dirty = true; renderLists(); bgNote(); draw(); status("배경을 올렸습니다 — 저장하면 남습니다");
   };
+
+  // ================================================================ 도면에서 새 지도
+  const FIELD = { w: 3.05, h: 2.73 };          // 도면 테두리 = 현장 경계
+  const IMG_TYPES = ["image/png", "image/jpeg", "image/svg+xml"];
+  /** PNG·JPG·SVG (File 또는 URL) → PNG data URL. 서버는 PNG 만 받으므로 브라우저에서 바꾼다. */
+  function toPNG(src) {
+    return new Promise((resolve, reject) => {
+      if (src instanceof File && !IMG_TYPES.includes(src.type)) { reject(new Error("PNG·JPG·SVG 이미지만 됩니다")); return; }
+      const url = src instanceof File ? URL.createObjectURL(src) : src;
+      const im = new Image();
+      im.onload = () => {
+        let w = im.naturalWidth || 3050, h = im.naturalHeight || 2730;
+        const k = Math.min(1, 4000 / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k);
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(im, 0, 0, w, h);
+        if (src instanceof File) URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/png"));
+      };
+      im.onerror = () => reject(new Error("이미지를 읽지 못함"));
+      im.src = url;
+    });
+  }
+  async function newFromDrawing(name, png, extra) {
+    status("도면으로 새 지도를 만드는 중…");
+    const c = await api("/api/maps", { name, width_m: FIELD.w, height_m: FIELD.h });
+    if (!c.ok) { status("지도를 만들지 못함: " + c.error, "bad"); return; }
+    const doc = { name, width_m: FIELD.w, height_m: FIELD.h, background: null, background_kind: "drawing", items: [], ...extra };
+    const r = await api(`/api/maps/${c.map_id}/versions`, { doc, image: png, note: "도면에서 만듦" });
+    if (!r.ok) { status("도면 저장 실패: " + r.error, "bad"); return; }
+    await open(c.map_id);
+    status(`${name} — 도면 지도를 만들었습니다. 작업 지점을 확인하고 '현재 지도로 적용'을 누르세요`, "ok");
+  }
+  document.querySelectorAll(".concept").forEach((b) => b.onclick = async () => {
+    if (!guard("concept-" + b.dataset.concept)) return;
+    try {
+      const cid = b.dataset.concept, base = `/static/drawings/${cid}`;
+      const spec = await (await fetch(`${base}.map.json`)).json();
+      const png = await toPNG(`${base}.png`);
+      await newFromDrawing(spec.name, png, { concept: cid, items: spec.items, haul_plan: spec.haul_plan });
+    } catch (err) { status("도면을 불러오지 못함: " + err.message, "bad"); }
+  });
+  $("dwgFile").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f || !guard("dwg")) return;
+    try {
+      const png = await toPNG(f);
+      await newFromDrawing(f.name.replace(/\.[^.]+$/, "").slice(0, 40) || "도면", png, {});
+    } catch (err) { status(err.message, "bad"); }
+  };
+
+  // ================================================================ 작업 계획 (도면 지도)
+  function renderPlan() {
+    const box = $("planBox"), plan = cur && cur.doc.haul_plan;
+    if (box.contains(document.activeElement)) return;   // 입력 중에는 다시 그리지 않음
+    if (!plan || !plan.length) {
+      box.innerHTML = `<div class="muted small">도면 컨셉 지도에만 있습니다 — 왼쪽 '도면에서 새 지도'로 만드세요</div>`; return;
+    }
+    box.innerHTML = "";
+    plan.forEach((h, k) => {
+      const row = document.createElement("div"); row.className = "plan-row";
+      row.innerHTML = `<div class="plan-task">${k + 1}. <span></span></div>
+        <div class="two"><label>자재 <input data-f="material" type="text" maxlength="60"></label>
+        <label>가는 곳 <input data-f="to" type="text" maxlength="60"></label></div>
+        <div class="muted plan-ids"></div>`;
+      row.querySelector(".plan-task span").textContent = h.task;
+      row.querySelector("[data-f=material]").value = h.material;
+      row.querySelector("[data-f=to]").value = h.to;
+      row.querySelector(".plan-ids").textContent = (h.note ? h.note + " · " : "") + "지점 " + (h.to_items || []).join(", ");
+      row.querySelectorAll("input").forEach((inp) => inp.onchange = () => mutate(() => { h[inp.dataset.f] = inp.value.trim(); }));
+      box.appendChild(row);
+    });
+  }
   $("bgClear").onclick = () => { if (!cur.doc.background && !imgData) return; mutate(() => { cur.doc.background = null; }); imgData = null; bgNote(); };
   $("bgShow").onchange = () => draw();
   function bgURL() {
@@ -167,8 +237,11 @@
   }
 
   // ================================================================ 되돌리기
-  const snapItems = () => JSON.stringify({ items: cur.doc.items, name: cur.doc.name, w: cur.doc.width_m, h: cur.doc.height_m, bg: cur.doc.background });
-  function restore(s) { const o = JSON.parse(s); cur.doc.items = o.items; cur.doc.name = o.name; cur.doc.width_m = o.w; cur.doc.height_m = o.h; cur.doc.background = o.bg; }
+  const snapItems = () => JSON.stringify({ items: cur.doc.items, name: cur.doc.name, w: cur.doc.width_m, h: cur.doc.height_m, bg: cur.doc.background, plan: cur.doc.haul_plan });
+  function restore(s) {
+    const o = JSON.parse(s); cur.doc.items = o.items; cur.doc.name = o.name; cur.doc.width_m = o.w; cur.doc.height_m = o.h; cur.doc.background = o.bg;
+    if (o.plan) cur.doc.haul_plan = o.plan;
+  }
   function mutate(fn) { undo.push(snapItems()); if (undo.length > 100) undo.shift(); redo = []; fn(); dirty = true; renderLists(); fillSettings(); draw(); }
   function doUndo() { if (!undo.length) return; redo.push(snapItems()); restore(undo.pop()); dirty = true; sel = null; renderLists(); fillSettings(); draw(); }
   function doRedo() { if (!redo.length) return; undo.push(snapItems()); restore(redo.pop()); dirty = true; sel = null; renderLists(); fillSettings(); draw(); }
@@ -204,11 +277,12 @@
   const svg = $("edSvg");
   function draw() {
     if (!cur) return;
-    F = MC.draw(svg, cur.doc, { bgURL: bgURL(), selected: sel });
+    const dwg = cur.doc.background_kind === "drawing" && bgURL();
+    F = MC.draw(svg, cur.doc, { bgURL: bgURL(), selected: sel, bgOpacity: dwg ? 0.9 : undefined, noGrid: !!dwg });
     const it = cur.doc.items.find((i) => i.id === sel);
     if (it && tool === "select") handles(it);
     if (draft) drawDraft();
-    renderProps(); renderCheck();
+    renderProps(); renderPlan(); renderCheck();
   }
   function handles(i) {
     const hs = [];
@@ -422,6 +496,11 @@
     if (!items.some((i) => i.kind === "work")) warnings.push({ t: "작업구역이 없음" });
     if (!items.some((i) => i.kind === "bucket")) warnings.push({ t: "블레이드 위치가 없음 (P1 에서 씀)" });
     if (starts.length < 4) warnings.push({ t: `로봇 출발 위치 ${starts.length}/4 대` });
+    const ids = new Set(items.map((i) => i.id));
+    (cur.doc.haul_plan || []).forEach((h) => {
+      const miss = (h.to_items || []).filter((x) => !ids.has(x));
+      if (miss.length) warnings.push({ t: `작업 계획 '${h.task}' 의 지점 ${miss.join(", ")} 이(가) 지도에 없음` });
+    });
     return { errors, warnings };
   }
   function renderCheck() {
