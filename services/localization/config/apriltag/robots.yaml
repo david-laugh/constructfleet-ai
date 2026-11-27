@@ -1,0 +1,28 @@
+# Per-robot camera rig for AprilTag localization (schema dogistics-apriltag-robots.v1).
+# Every robot has its OWN intrinsics file and its OWN camera mount. Never copy values between robots.
+# status per field: measured | assumed | unmeasured. null = not known (do not guess).
+#
+# camera_mount.t_base_cam_m = camera optical centre in base_link [m]: x forward, y left, z = height above the FLOOR
+#   (base_link origin = body centre projected on the floor). pitch_deg > 0 = camera looks down.
+# The 2D pose (x, y, yaw) does not depend on z; z only enables the camera-height consistency check. While z or the
+# marker heights are unknown, the planar pose model fits the camera height instead (z-free).
+schema: dogistics-apriltag-robots.v1
+robots:
+  mechdog-01:
+    calibration_file: data/calibrations/mechdog-01.json   # chessboard 2026-11-09, RMS 0.50 px, principal point assumed
+    camera_mount:
+      t_base_cam_m: [0.12, 0.0, null]
+      pitch_deg: 1.7       # 2026-11-27 estimated: stationary standing robot, marker 0 free 6-DoF IPPE (59 frames, sd 0.2)
+      yaw_deg: 0.0
+      roll_deg: 2.3        # 2026-11-27 estimated, same run (sd 0.03)
+      status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
+      note: "x ~12 cm ahead of the body centre: operator estimate 2026-11-25 (twin --cam-x-m), not tape-measured. Measure x, z, pitch (markers/README.md section 5) and set status: measured."
+  mechdog-02:
+    calibration_file: null      # not calibrated yet: marker pose is refused for this robot
+    camera_mount: {t_base_cam_m: [null, null, null], status: {x: unmeasured, y: unmeasured, z: unmeasured, pitch: unmeasured, yaw: unmeasured, roll: unmeasured}}
+  mechdog-03:
+    calibration_file: null
+    camera_mount: {t_base_cam_m: [null, null, null], status: {x: unmeasured, y: unmeasured, z: unmeasured, pitch: unmeasured, yaw: unmeasured, roll: unmeasured}}
+  mechdog-04:
+    calibration_file: null
+    camera_mount: {t_base_cam_m: [null, null, null], status: {x: unmeasured, y: unmeasured, z: unmeasured, pitch: unmeasured, yaw: unmeasured, roll: unmeasured}}

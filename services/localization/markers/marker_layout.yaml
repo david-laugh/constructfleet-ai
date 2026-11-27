@@ -1,0 +1,147 @@
+# AprilTag marker layout (schema dogistics-apriltag-layout.v1). Edit by hand or with
+#   python -m localization.apriltag layout ...   /   the layout editor (apriltag layout-serve).
+# 'proposed' = planning suggestion, never used for localization. 'measured' = tape-measured tag
+# CENTRE (black square centre) in the map frame [m]; z = height of that centre above the floor.
+# measured_size_m = ruler-measured edge of the printed BLACK square [m].
+# Only status measured / verified markers are used. See markers/README.md.
+schema: dogistics-apriltag-layout.v1
+site:
+  site_id: foam-120x180
+  width_m: 1.2
+  height_m: 1.8
+  grid_resolution_m: 0.05
+  frame:
+    origin: bottom_left
+    x_axis: right
+    y_axis: up
+    units: m
+    yaw: ccw_from_+x
+    same_as: nav/frames.py MAP_FRAME_DEF (dashboard blueprint plane)
+  robot_start:
+    robot_id: mechdog-01
+    x_m: null
+    y_m: null
+    heading_deg: null
+    note: 'measure the start pose (existing scenario: bottom-right corner)'
+  blueprint: null
+  note: null
+defaults:
+  family: tag36h11
+  nominal_size_m: 0.07
+localization:
+  allow_nominal_size: false
+markers:
+- id: 0
+  family: tag36h11
+  wall: bottom
+  slot: left
+  nominal_size_m: 0.07
+  measured_size_m: 0.084
+  proposed:
+    x_m: 0.3
+    y_m: 1.8
+    z_m: null
+  measured:
+    x_m: 0.9
+    y_m: 0.0
+    z_m: 0.13
+  facing_deg: null
+  roll_deg: 0.0
+  status: measured
+  verified_note: null
+  note: '2026-11-27 operator tape: x90 y0 z13 cm (bottom wall)'
+- id: 1
+  family: tag36h11
+  wall: bottom
+  slot: right
+  nominal_size_m: 0.07
+  measured_size_m: 0.084
+  proposed:
+    x_m: 0.9
+    y_m: 1.8
+    z_m: null
+  measured:
+    x_m: 0.3
+    y_m: 0.0
+    z_m: 0.125
+  facing_deg: null
+  roll_deg: 0.0
+  status: measured
+  verified_note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
+- id: 2
+  family: tag36h11
+  wall: right
+  slot: center
+  nominal_size_m: 0.07
+  measured_size_m: 0.084
+  proposed:
+    x_m: 0.0
+    y_m: 0.9
+    z_m: null
+  measured:
+    x_m: 1.2
+    y_m: 0.9
+    z_m: 0.125
+  facing_deg: null
+  roll_deg: 0.0
+  status: measured
+  verified_note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
+- id: 3
+  family: tag36h11
+  wall: left
+  slot: center
+  nominal_size_m: 0.07
+  measured_size_m: 0.084
+  proposed:
+    x_m: 1.2
+    y_m: 0.9
+    z_m: null
+  measured:
+    x_m: 0.0
+    y_m: 0.9
+    z_m: 0.125
+  facing_deg: null
+  roll_deg: 0.0
+  status: measured
+  verified_note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
+- id: 4
+  family: tag36h11
+  wall: top
+  slot: left
+  nominal_size_m: 0.07
+  measured_size_m: 0.084
+  proposed:
+    x_m: 0.3
+    y_m: 0.0
+    z_m: null
+  measured:
+    x_m: 0.9
+    y_m: 1.8
+    z_m: 0.125
+  facing_deg: null
+  roll_deg: 0.0
+  status: measured
+  verified_note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used
+- id: 5
+  family: tag36h11
+  wall: top
+  slot: right
+  nominal_size_m: 0.07
+  measured_size_m: 0.084
+  proposed:
+    x_m: 0.9
+    y_m: 0.0
+    z_m: null
+  measured:
+    x_m: 0.3
+    y_m: 1.8
+    z_m: 0.125
+  facing_deg: null
+  roll_deg: 0.0
+  status: measured
+  verified_note: null
+  note: 2026-11-27 operator tape; z 10-15 cm (operator), 12.5 used

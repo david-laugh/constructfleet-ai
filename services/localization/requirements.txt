@@ -5,5 +5,7 @@ requests==2.34.2
 fastapi==0.162.2
 uvicorn==0.54.0
 pyserial==3.5
+# apriltag marker layout / robot rig files (YAML)
+PyYAML==6.0.2
 # robot bridge upload: compiles firmware/mechdog/dogistics_bridge to bytecode matching robot MicroPython v1.21
 mpy-cross==1.21.0
