@@ -387,7 +387,10 @@ class Robot:
         if not self.r.ev("globals().get('mechdog') is not None"):
             raise RuntimeError("mechdog 없음 — 부팅 때 서보가 초기화되지 않았다 (배터리 스위치 OFF 로 USB 만 꽂힘?). "
                                "USB 분리 → 스위치 OFF → ON → USB 연결")
-        self.r.exec(ROBOT_SETUP, timeout=8.0)
+        # 개인 부팅 파일(sc_main)이 켤 때 이미 감시 스레드·자이로 영점을 준비해 둔다 → 다시 보내지 않는다
+        # (긴 코드를 몰아 보내던 중 와이파이가 끊긴 적 있음, 2026-11-22)
+        if not self.r.ev("'_sc_tick' in globals() and _sc['wd']"):
+            self.r.exec(ROBOT_SETUP, timeout=8.0)
         wd, gyro = self.r.ev("[_sc['wd'], _sc['gyro']]")
         return {"watchdog": bool(wd), "gyro": bool(gyro)}
 
@@ -424,7 +427,9 @@ class Robot:
             self.r.exec(f"mechdog.set_pose([0, 0, {float(h)}], [0, 0, 0], {int(ms)})")
 
     def action(self, name: str):
-        self.r.exec(f"mechdog.action_run({name!r})")
+        # 내장 동작은 로봇 안에서 스레드를 새로 만든다. 메모리가 모자라면 "can't create thread" →
+        # 11-24 뒷다리로 선 채 응답 없음. 매번 먼저 메모리를 정리한다.
+        self.r.exec(f"import gc\ngc.collect()\nmechdog.action_run({name!r})")
 
     def action_over(self) -> bool:
         return bool(self.r.ev("bool(mechdog.action_is_over())"))
