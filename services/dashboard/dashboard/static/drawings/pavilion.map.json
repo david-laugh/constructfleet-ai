@@ -1,0 +1,175 @@
+{
+ "name": "파빌리온 도면",
+ "concept": "pavilion",
+ "width_m": 3.05,
+ "height_m": 2.73,
+ "background_svg": "pavilion.svg",
+ "background_png": "pavilion.png",
+ "haul_plan": [
+  {
+   "task": "버켓 운반",
+   "material": "탑소일",
+   "from": "hopper-1",
+   "to": "Stockpile",
+   "to_items": [
+    "storage-1"
+   ],
+   "note": "조경용 표토"
+  },
+  {
+   "task": "협동 정리",
+   "material": "탑소일",
+   "from": "storage-1",
+   "to": "블레이드로 밀기",
+   "to_items": [
+    "storage-1"
+   ],
+   "note": "누가 Stockpile 에 덤핑하면 블레이드 로봇이 밀어 정리"
+  },
+  {
+   "task": "타설",
+   "material": "콘크리트",
+   "from": "hopper-1",
+   "to": "F1–F4",
+   "to_items": [
+    "pour-f1",
+    "pour-f2",
+    "pour-f3",
+    "pour-f4"
+   ],
+   "note": "호퍼에서 받아 타설"
+  },
+  {
+   "task": "목재 운반",
+   "material": "목재 (나무젓가락)",
+   "from": "timber-yard",
+   "to": "데크 하역",
+   "to_items": [
+    "timber-drop"
+   ],
+   "note": "야적장에서 실어 하역 지점까지"
+  }
+ ],
+ "items": [
+  {
+   "id": "pour-f1",
+   "kind": "target",
+   "name": "타설 F1",
+   "shape": "rect",
+   "x": 0.85,
+   "y": 0.95,
+   "w": 0.3,
+   "h": 0.3
+  },
+  {
+   "id": "pour-f2",
+   "kind": "target",
+   "name": "타설 F2",
+   "shape": "rect",
+   "x": 2.25,
+   "y": 0.95,
+   "w": 0.3,
+   "h": 0.3
+  },
+  {
+   "id": "pour-f3",
+   "kind": "target",
+   "name": "타설 F3",
+   "shape": "rect",
+   "x": 2.25,
+   "y": 1.95,
+   "w": 0.3,
+   "h": 0.3
+  },
+  {
+   "id": "pour-f4",
+   "kind": "target",
+   "name": "타설 F4",
+   "shape": "rect",
+   "x": 0.85,
+   "y": 1.95,
+   "w": 0.3,
+   "h": 0.3
+  },
+  {
+   "id": "timber-drop",
+   "kind": "material",
+   "name": "목재 하역 (데크)",
+   "shape": "rect",
+   "x": 1.55,
+   "y": 1.2,
+   "w": 0.3,
+   "h": 0.18
+  },
+  {
+   "id": "start-1",
+   "kind": "robot_start",
+   "name": "1호기 출발",
+   "shape": "pose",
+   "x": 0.25,
+   "y": 0.33,
+   "heading_deg": 90,
+   "robot_id": "mechdog-01"
+  },
+  {
+   "id": "start-2",
+   "kind": "robot_start",
+   "name": "2호기 출발",
+   "shape": "pose",
+   "x": 0.42,
+   "y": 0.33,
+   "heading_deg": 90,
+   "robot_id": "mechdog-02"
+  },
+  {
+   "id": "start-3",
+   "kind": "robot_start",
+   "name": "3호기 출발",
+   "shape": "pose",
+   "x": 0.59,
+   "y": 0.33,
+   "heading_deg": 90,
+   "robot_id": "mechdog-03"
+  },
+  {
+   "id": "start-4",
+   "kind": "robot_start",
+   "name": "4호기 출발",
+   "shape": "pose",
+   "x": 0.76,
+   "y": 0.33,
+   "heading_deg": 90,
+   "robot_id": "mechdog-04"
+  },
+  {
+   "id": "timber-yard",
+   "kind": "material",
+   "name": "목재 야적장 (나무젓가락)",
+   "shape": "rect",
+   "x": 0.88,
+   "y": 0.17,
+   "w": 0.22,
+   "h": 0.33
+  },
+  {
+   "id": "hopper-1",
+   "kind": "hopper",
+   "name": "호퍼 (자재 공급)",
+   "shape": "pose",
+   "x": 1.45,
+   "y": 0.4,
+   "heading_deg": 0,
+   "width_m": 0.24
+  },
+  {
+   "id": "storage-1",
+   "kind": "storage",
+   "name": "Stockpile Area (탑소일)",
+   "shape": "pose",
+   "x": 2.07,
+   "y": 0.42,
+   "heading_deg": 180,
+   "width_m": 0.4
+  }
+ ]
+}
