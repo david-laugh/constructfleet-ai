@@ -68,6 +68,13 @@ class FollowerConfig:
     pose_body_overlap_fail: bool = True   # measured body overlapping an obstacle -> stop, fail
     turn_overlap_ok_m: float = 0.0        # 0 = a turn whose body sweep touches anything is refused. > 0 (operator
                                           # approved, unknown start x): sweeps overlapping by less are allowed
+    wall_contact_ok: bool = False         # 11-28 operator decision (report 11-27 H-5): the body may touch the FIELD
+                                          # EDGE (walls). Edge overlap is not a pose failure, turns near a wall are
+                                          # allowed, and in a field without obstacles the plan is the straight line.
+                                          # Pose / goal outside the field are still refused. Obstacles keep all checks.
+    no_abort: bool = False                # 11-28 operator: no stop rules on the pose. Motion mismatch, no progress
+                                          # and body overlap do not end the run; a pose outside the field is clamped
+                                          # inside. Still ends on: arrival, max_steps, link lost, robot refusal / STOP
 
 
 @dataclass
@@ -152,6 +159,8 @@ class PathFollower:
         pose = np.array([[p.x_m, p.y_m, p.yaw_rad]])
         clr, who = self.exact.body_clearance(self.body, pose)
         edge = self.exact.edge_clearance(self.body, pose)
+        if self.cfg.wall_contact_ok:
+            edge = np.array([math.inf])
         if self.cfg.pose_body_overlap_fail and (clr[0] <= 0.0 or edge[0] <= 0.0):
             return f"body_overlaps_{who[0] or 'field_edge'}"
         return None
@@ -163,10 +172,24 @@ class PathFollower:
         poses = np.stack([p.x_m + d * math.cos(p.yaw_rad), p.y_m + d * math.sin(p.yaw_rad),
                           np.full(n, p.yaw_rad)], axis=1)
         clr, _ = self.exact.body_clearance(self.body, poses)
+        if self.cfg.wall_contact_ok:  # walls may be touched; the body CENTRE must stay inside the field
+            bp = self.grid.bp
+            inside = bool(np.all((poses[:, 0] >= 0) & (poses[:, 0] <= bp.width_m) & (poses[:, 1] >= 0)
+                                 & (poses[:, 1] <= bp.height_m)))
+            return inside and bool(clr.min() >= self.cfg.required_clearance_m)
         edge = self.exact.edge_clearance(self.body, poses)
         return bool(min(clr.min(), edge.min()) >= self.cfg.required_clearance_m)
 
+    def _no_obstacles(self) -> bool:
+        return not self.exact.polygons and not self.exact.circles
+
     def _plan(self, p: PoseSample, goal) -> dict:
+        if self.cfg.wall_contact_ok and self._no_obstacles():
+            # empty field, walls may be touched: the straight line is the plan (the field is convex)
+            wps = [(p.x_m, p.y_m), (float(goal[0]), float(goal[1]))]
+            return {"ok": True, "error_code": None, "reason": "straight line (wall contact allowed, no obstacles)",
+                    "waypoints": [[round(x, 3), round(y, 3)] for x, y in wps], "length_m": math.dist(*wps),
+                    "repairs": 0, "check": None, "_wps": wps}
         # start / goal on a non-traversable (inflated) cell are snapped to the nearest traversable cell within 0.2 m,
         # exactly as the simulation controllers do; the real pose / goal stay the first / last waypoint
         snap = AStarNavigationController._nearest_trav
@@ -213,11 +236,17 @@ class PathFollower:
             p, why = self._pose("before step %d" % i, t_motion_end)
             if p is None:
                 return end("failed", f"pose: {why}", last)  # never move without a fresh real pose
-            prob = self._pose_problem(p)
+            if cfg.no_abort:
+                bp = self.grid.bp
+                cx, cy = min(max(p.x_m, 0.01), bp.width_m - 0.01), min(max(p.y_m, 0.01), bp.height_m - 0.01)
+                if (cx, cy) != (p.x_m, p.y_m):
+                    p = PoseSample(p.robot_id, cx, cy, p.yaw_rad, p.stamp, p.source, p.valid, p.position_std_m,
+                                   p.heading_std_rad)
+            prob = None if cfg.no_abort else self._pose_problem(p)
             if prob:
                 return end("failed", prob, p)
             # judge the previous motion against the measured pose (not against what was commanded)
-            if last is not None and last_cmd is not None:
+            if last is not None and last_cmd is not None and not cfg.no_abort:
                 moved = math.dist((last.x_m, last.y_m), (p.x_m, p.y_m))
                 res.steps[-1].pose_after = p.to_dict()
                 if last_cmd["kind"] == "forward":
@@ -252,7 +281,7 @@ class PathFollower:
             if replan:
                 if plan is not None:
                     res.replans += 1
-                    if res.replans > cfg.max_replans:
+                    if res.replans > cfg.max_replans and not cfg.no_abort:
                         return end("failed", f"max_replans ({replan})", p)
                 plan = self._plan(p, goal)
                 res.plans.append({k: v for k, v in plan.items() if k != "_wps"} | {"why": replan})
@@ -269,7 +298,9 @@ class PathFollower:
             err = math.degrees(wrap(math.atan2(tgt[1] - p.y_m, tgt[0] - p.x_m) - p.yaw_rad))
             if abs(err) > cfg.heading_tol_deg:
                 deg = max(cfg.min_turn_deg, min(cfg.max_turn_deg, abs(err)))
-                if turn_clearance(self.exact, self.body, p.x_m, p.y_m) <= min(0.0, -cfg.turn_overlap_ok_m):
+                wall_ok = cfg.wall_contact_ok and self._no_obstacles()
+                if not wall_ok and turn_clearance(self.exact, self.body, p.x_m, p.y_m) <= min(0.0,
+                                                                                            -cfg.turn_overlap_ok_m):
                     return end("failed", "turn_in_place_unsafe_here", p)
                 cmd = {"kind": "turn", "deg": deg if err > 0 else -deg, "waypoint": list(tgt),
                        "bearing_err_deg": round(err, 1)}
