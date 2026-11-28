@@ -74,6 +74,12 @@ class LivePipeline:
         self.last_detection: dict | None = None
         self.last_solve: dict | None = None
         self.last_fix_result: dict | None = None
+        # 11-28 (H-4): marker fixes only from still frames. None = a motion is running; else the time it ended
+        self.still_only = False
+        self.settle_s = 0.5
+        self.still_since: float | None = 0.0
+        self.recent: list = []                 # recent still TagFix objects (gate input), oldest first
+        self.prior: tuple | None = None        # external pose prior (dead reckoning) for the ambiguity choice
         self.log = None
         if log_path is not None:
             self.log = SessionLogger(log_path, {"robot_id": robot_id, "track": "camera",
@@ -120,8 +126,14 @@ class LivePipeline:
         for u in fd.unregistered:
             if u.marker_id not in self.stats["unregistered_ids"]:
                 self.stats["unregistered_ids"].append(u.marker_id)
+        if self.still_only and (self.still_since is None or stamp < self.still_since + self.settle_s):
+            self.stats["moving_frames_skipped"] = self.stats.get("moving_frames_skipped", 0) + 1
+            if self.log is not None and fd.detections:
+                self.log.write({"type": "detection", "t": stamp, "seq": seq, "ids": fd.ids, "unregistered": [],
+                                "status": "skipped_moving", "reason": "frame during / right after a motion (H-4)"})
+            return None
         cur = self.loc.pose()
-        res = self.est.solve(fd, cur.base)
+        res = self.est.solve(fd, self.prior if self.prior is not None else cur.base)
         self.stats["solve_status"][res.status] = self.stats["solve_status"].get(res.status, 0) + 1
         if fd.detections or fd.unregistered:
             self.last_detection = fd.to_dict()
@@ -133,6 +145,9 @@ class LivePipeline:
         if res.fix is None:
             return None
         self.stats["fixes"] += 1
+        with self.lock:
+            self.recent.append(res.fix)
+            self.recent = self.recent[-60:]
         if defer:
             with self.lock:
                 self.fixes[seq] = res.fix
@@ -179,12 +194,40 @@ class LivePipeline:
             if on_step:
                 on_step(self)
 
+    # ------------------------------------------------------------------ marker-only gate (11-28)
+    def set_moving(self, moving: bool) -> None:
+        """Called around every robot motion: frames while moving and settle_s after it give no fix (H-4)."""
+        import time as _t
+        self.still_since = None if moving else _t.time()
+
+    def gated_pose(self, prior, after: float, wait_s: float, cfg=None):
+        """Still fixes stamped after `after` through gate.gate_fixes, waiting up to wait_s for an accepted pose.
+        Returns GateResult (pose None = keep dead reckoning). Logged as a "gate" record."""
+        import time as _t
+
+        from localization.apriltag.gate import gate_fixes
+        t_end = _t.time() + wait_s
+        while True:
+            with self.lock:
+                fixes = [f for f in self.recent if f.stamp > after]
+            g = gate_fixes(prior, fixes, cfg)
+            if g.pose is not None or _t.time() >= t_end:
+                break
+            _t.sleep(0.2)
+        self.stats.setdefault("gate", {})[g.verdict] = self.stats.setdefault("gate", {}).get(g.verdict, 0) + 1
+        self.last_gate = {"t": _t.time(), "prior": None if prior is None else [round(v, 4) for v in prior],
+                          "n_fixes": len(fixes), **g.to_dict()}
+        if self.log is not None:
+            self.log.write({"type": "gate", **self.last_gate})
+        return g
+
     # ------------------------------------------------------------------ output
     def snapshot(self) -> dict:
         p = self.loc.pose()
         return {"robot_id": self.rid, "pose": p.to_dict(), "stats": self.stats,
                 "last_detection": self.last_detection, "last_solve": self.last_solve,
-                "last_fix_result": self.last_fix_result, "suspect_markers": sorted(self.loc.suspect),
+                "last_fix_result": self.last_fix_result, "last_gate": getattr(self, "last_gate", None),
+                "suspect_markers": sorted(self.loc.suspect),
                 "events": self.loc.events[-15:], "counts": dict(self.loc.counts)}
 
     def absolute_map(self, rows: list, epoch, wall_max_cm: float = 80.0) -> dict | None:

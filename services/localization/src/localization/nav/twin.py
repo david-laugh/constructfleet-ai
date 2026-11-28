@@ -165,9 +165,24 @@ def main(argv=None) -> int:
                     help="wall AprilTags (markers/marker_layout.yaml): corrected pose + absolute mission map")
     ap.add_argument("--marker-only", action="store_true",
                     help="with --apriltag: no exploration, field map + marker fixes / dead reckoning (11-27)")
+    ap.add_argument("--allow-wall-contact", action="store_true",
+                    help="marker-only: the body may touch the walls (no edge clearance, turns next to a wall, straight "
+                         "plan in the empty field). Goals outside the field are still refused (11-27 H-5)")
+    ap.add_argument("--gate-yaw-deg", type=float, default=15.0,
+                    help="marker-only: reject a marker fix this far from the gyro heading (11-27 H-2)")
+    ap.add_argument("--gate-jump-cm", type=float, default=30.0,
+                    help="marker-only: a fix this far from dead reckoning needs 2 markers or 2 agreeing still fixes "
+                         "(11-27 H-3)")
+    ap.add_argument("--heading-only", action="store_true",
+                    help="marker-only, 11-28 operator: marker heights differ, so a recognised marker is used when its "
+                         "heading agrees with the gyro (no reprojection / geometry / jump limits), and the follower "
+                         "has no stop rules (no motion-mismatch / no-progress / overlap abort)")
     ap.add_argument("--apriltag-layout", default=None)
     ap.add_argument("--apriltag-robots", default=None)
     a = ap.parse_args(argv)
+    if a.heading_only and not a.marker_only:
+        print("refused: --heading-only needs --marker-only")
+        return 2
     if a.marker_only and not a.apriltag:
         print("refused: --marker-only needs --apriltag")
         return 2
@@ -186,11 +201,14 @@ def main(argv=None) -> int:
     live.set(map={"name": "twin (exploring)", "w": 1.0, "h": 1.0, "obstacles": []})
     goals: queue.Queue = queue.Queue()
     busy = threading.Event()
-    state = {"ready": False}
+    state = {"ready": False, "field": None}
 
     def on_goal(x, y):
         if not state["ready"]:
             return "탐색 중: 지도가 아직 없습니다"
+        fw = state["field"]
+        if fw is not None and not (0.0 <= x <= fw[0] and 0.0 <= y <= fw[1]):
+            return "실험장 밖 목표는 받지 않습니다"
         if busy.is_set():
             return "이동 중: 끝난 뒤 다시 클릭하세요"
         goals.put((x, y))
@@ -229,10 +247,17 @@ def main(argv=None) -> int:
             if not lay.usable_markers():
                 live.log("refused: --apriltag but no measured marker in the layout (markers/README.md)")
                 return 2
-            tagpipe = LivePipeline(link.robot_id, lay, load_rig(link.robot_id, a.apriltag_robots),
+            pose_cfg = None
+            if a.heading_only:
+                from localization.apriltag.pose import PoseConfig
+                pose_cfg = PoseConfig(max_reproj_px=40.0, planar_vs_free_px=40.0, max_pos_std_m=2.0)
+                record["pose_cfg"] = vars(pose_cfg)
+            tagpipe = LivePipeline(link.robot_id, lay, load_rig(link.robot_id, a.apriltag_robots), pose_cfg=pose_cfg,
                                    log_path=OUT / f"{t0}_apriltag_session.jsonl")
             tagpipe.attach(feed.run)
             tagpipe.attach_link(link)
+            if a.marker_only:
+                tagpipe.still_only = True  # 11-27 H-4: no marker fix from frames taken while walking / turning
             live.log(f"apriltag: markers {sorted(lay.usable_markers())}, log {tagpipe.log.path}")
         sonar_max_cm = a.sonar_max_cm
         if sonar_max_cm is None:
@@ -281,8 +306,16 @@ def main(argv=None) -> int:
         rows = [still("start")]
         scales = []
 
+        def moving(flag):
+            if tagpipe is not None:
+                tagpipe.set_moving(flag)
+
         def turn(deg, label):
-            r = link.turn_left(deg)
+            moving(True)
+            try:
+                r = link.turn_left(deg)
+            finally:
+                moving(False)
             time.sleep(a.pause)
             dr["est"] = dead_reckon(dr["est"], "turn", r.status, r.run_ms, r.yaw_deg, a.v)
             rows.append(still(label, {"status": r.status, "reason": r.reason, "gyro_deg": r.yaw_deg}))
@@ -295,8 +328,12 @@ def main(argv=None) -> int:
             pulse_ms = max(100, round(a.init_forward_ms / n))  # firmware accepts >= 100 ms
             pulses, run_ms, r = [], 0, None
             for k in range(n):
-                r = link.move_forward(50, pulse_ms)
-                link.stop()
+                moving(True)
+                try:
+                    r = link.move_forward(50, pulse_ms)
+                    link.stop()
+                finally:
+                    moving(False)
                 dr["est"] = dead_reckon(dr["est"], "forward", r.status, r.run_ms, r.yaw_deg, a.v)
                 run_ms += r.run_ms or 0
                 pulses.append({"status": r.status, "reason": r.reason, "run_ms": r.run_ms,
@@ -324,28 +361,28 @@ def main(argv=None) -> int:
             return r
 
         used = 0
+        gate_cfg = None
         if a.marker_only:
+            from localization.apriltag.gate import GateConfig
+            gate_cfg = GateConfig(yaw_gate_deg=a.gate_yaw_deg, jump_m=a.gate_jump_cm / 100,
+                                  heading_only=a.heading_only)
+            record["gate"] = vars(gate_cfg)
             # 11-27: skip exploration; wait for a marker fix and go straight to the marker-only map
             live.set(phase="marker-only: looking for a marker (turning in place, no exploration)")
-
-            def tag_ok(wait_s):
-                t_w = time.time() + wait_s
-                while True:
-                    fp = tagpipe.loc.pose()
-                    if fp.base is not None and fp.motion_allowed:
-                        return True
-                    if time.time() >= t_w:
-                        return False
-                    time.sleep(0.2)
-
+            # 11-28: the start pose needs >= 2 markers in one frame or 2 agreeing still fixes (no prior yet, H-3)
             searched = 0.0
-            while not tag_ok(4.0) and searched < 360.0:
+            g0 = tagpipe.gated_pose(None, 0.0, 5.0, gate_cfg)
+            while g0.pose is None and searched < 360.0:
+                live.log(f"  no start fix ({g0.reason})")
                 r = turn(a.step_deg, f"marker search {searched + a.step_deg:.0f}")
+                t_still = time.time() - a.pause  # turn() waited a.pause after the motion
                 searched += abs(r.yaw_deg or 0.0)
                 if r.status != "completed" or not r.yaw_deg:
                     live.log(f"  marker search turn {r.status}/{r.reason}: stop")
                     break
-            live.log(f"  marker search: {'fix' if tag_ok(0.5) else 'no fix'} after {searched:.0f} deg")
+                g0 = tagpipe.gated_pose(None, t_still, 4.0, gate_cfg)
+            record["start_gate"] = g0.to_dict()
+            live.log(f"  marker search: {'fix ' + g0.verdict if g0.pose else 'no fix'} after {searched:.0f} deg")
         else:
             live.set(phase="explore: turning until SLAM starts tracking")
             turned = 0.0
@@ -395,7 +432,16 @@ def main(argv=None) -> int:
                     break
         link.stop()
         fp0 = tagpipe.loc.pose() if tagpipe is not None else None
-        marker_only = (a.marker_only or not scales) and fp0 is not None and fp0.base is not None and fp0.motion_allowed
+        start_base = None
+        if a.marker_only:
+            start_base = g0.pose
+        elif fp0 is not None and fp0.base is not None and fp0.motion_allowed:
+            start_base = fp0.base
+        marker_only = (a.marker_only or not scales) and start_base is not None
+        if a.marker_only and not marker_only:
+            live.set(status="failed", phase="marker-only: no trusted start fix")
+            live.log(f"marker-only: no trusted start fix ({g0.reason})")
+            return 3
         if not scales and not marker_only:
             live.set(status="failed", phase="no metric scale (SLAM did not track over a straight step)")
             live.log(f"no scale: SLAM states {feed.run.status_dict().get('state_counts')}")
@@ -404,7 +450,8 @@ def main(argv=None) -> int:
             # 11-27 run 3: SLAM lost on every straight step, but the wall markers give the absolute pose. Use the
             # measured field as the map; the pose = marker fixes while a marker is seen, dead reckoning between them.
             W, H = tagpipe.layout.site.width_m, tagpipe.layout.site.height_m
-            cx, cy, cyaw = fp0.base
+            cx, cy, cyaw = start_base
+            state["field"] = (W, H)
             bp = blueprint(W, H, (cx, cy))
             bp["map_id"] = f"apriltag-{tagpipe.layout.site.site_id}-marker-only"
             grid = nav.build_occupancy_map(nav.load_blueprint(bp))
@@ -413,7 +460,8 @@ def main(argv=None) -> int:
                           "h": H, "obstacles": []}, walls=[], kf=[], trail=[], clickable=True)
             state["ready"] = True
             live.log(f"apriltag: {'--marker-only' if a.marker_only else 'no SLAM scale'} -> marker-only map {W * 100:.0f} x {H * 100:.0f} cm, robot at "
-                     f"({cx * 100:.0f}, {cy * 100:.0f}) cm from marker(s) {fp0.last_marker_ids}: click a goal on the map")
+                     f"({cx * 100:.0f}, {cy * 100:.0f}) cm {math.degrees(cyaw):.0f} deg from marker(s) "
+                     f"{g0.markers if a.marker_only else fp0.last_marker_ids}: click a goal on the map")
         else:
             scale = sorted(scales)[len(scales) // 2]
             epoch = rows[-1]["epoch"] if rows[-1]["slam"] else next(r for r in reversed(rows) if r["slam"])["epoch"]
@@ -467,13 +515,20 @@ def main(argv=None) -> int:
                      f"{len(scales)} scale samples, {used} explore steps: click a goal on the map")
 
         # --- goals from the dashboard
-        pose = DeadReckoningPose(link.robot_id, (cx, cy, cyaw), live, a.v, nav=nav, tag=tagpipe)  # robot now
-        sp, _ = pose.slam_pose(0.0, 3.0)
-        if sp:
-            pose.est = sp
+        pose = DeadReckoningPose(link.robot_id, (cx, cy, cyaw), live, a.v, nav=None if marker_only else nav,
+                                 tag=tagpipe, gate=gate_cfg if marker_only else None)  # robot now
+        if marker_only and tagpipe is not None:
+            tagpipe.prior = (cx, cy, cyaw)
+        else:
+            sp, _ = pose.slam_pose(0.0, 3.0)
+            if sp:
+                pose.est = sp
         live.pose(pose.est)
         robot = EstimatingRobot(link, pose, live)
-        cfg = FollowerConfig(max_steps=25)
+        cfg = FollowerConfig(max_steps=25, wall_contact_ok=bool(a.allow_wall_contact and marker_only),
+                             no_abort=bool(a.heading_only and marker_only))
+        record["no_abort"] = cfg.no_abort
+        record["wall_contact_ok"] = cfg.wall_contact_ok
 
         def on_event(e):
             if e["status"] == "planned" and isinstance(e.get("plan"), dict):
@@ -488,6 +543,10 @@ def main(argv=None) -> int:
             try:
                 gx, gy = goals.get(timeout=0.5)
             except queue.Empty:
+                if marker_only:
+                    if tagpipe is not None:
+                        live.set(apriltag=tagpipe.snapshot())
+                    continue
                 sp, why = pose.slam_pose(time.time() - 1.0, 0.0)
                 if tagpipe is not None:
                     live.set(apriltag=tagpipe.snapshot())
@@ -505,7 +564,9 @@ def main(argv=None) -> int:
             finally:
                 link.stop()
                 busy.clear()
-            record["goals"].append({"goal_m": [gx, gy], "result": res.to_dict(), "final": pose.trace[-1]})
+            record["goals"].append({"goal_m": [gx, gy], "result": res.to_dict(), "final": pose.trace[-1],
+                                    "gate": list(pose.gate_log)})
+            pose.gate_log.clear()
             live.set(status=f"{res.status} (twin map)", phase="click a goal on the map")
         return 0
     except KeyboardInterrupt:

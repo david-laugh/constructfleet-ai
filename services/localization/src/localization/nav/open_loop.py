@@ -193,6 +193,8 @@ class DeadReckoningPose:
     src: str = SRC
     tag: object = None                  # apriltag LivePipeline (None = no markers): corrected pose preferred
     tag_wait_s: float = 2.5
+    gate: object = None                 # apriltag.gate.GateConfig: marker-only gate against dead reckoning (11-28)
+    gate_log: list = field(default_factory=list)
     hold_until_motion = True
 
     def __post_init__(self):
@@ -253,7 +255,20 @@ class DeadReckoningPose:
                 self.est, used = sp, "slam"
             else:
                 self.live.log(f"  no slam pose ({why}): dead reckoning kept")
-        if self.tag is not None:
+        if self.tag is not None and self.gate is not None:
+            g = self.tag.gated_pose(self.est, t_end, self.tag_wait_s, self.gate)
+            self.gate_log.append({"kind": kind, "dr": [round(v, 4) for v in self.est], **g.to_dict()})
+            if g.pose is not None:
+                dx, dy = (g.pose[0] - self.est[0]) * 100, (g.pose[1] - self.est[1]) * 100
+                dyaw = math.degrees(math.atan2(math.sin(g.pose[2] - self.est[2]), math.cos(g.pose[2] - self.est[2])))
+                self.live.log(f"  marker pose ({g.pose[0] * 100:.1f}, {g.pose[1] * 100:.1f}) "
+                              f"{math.degrees(g.pose[2]):.1f} deg [{g.verdict}, markers {g.markers}] "
+                              f"({used} was off by {dx:+.1f}, {dy:+.1f} cm, {dyaw:+.1f} deg)")
+                self.est, used = g.pose, "apriltag_fused"
+            else:
+                self.live.log(f"  marker gate: {g.reason}: {used} kept")
+            self.tag.prior = self.est
+        elif self.tag is not None:
             tp, why = self.tag_pose(t_end + 0.2, self.tag_wait_s)
             if tp is not None:
                 dx, dy = (tp[0] - self.est[0]) * 100, (tp[1] - self.est[1]) * 100
@@ -292,7 +307,14 @@ class EstimatingRobot:
 
     def _go(self, kind, label, fn):
         self.live.set(cmd=label, phase="moving")
-        r = fn()
+        tag = getattr(self.p, "tag", None)
+        if tag is not None and hasattr(tag, "set_moving"):
+            tag.set_moving(True)
+        try:
+            r = fn()
+        finally:
+            if tag is not None and hasattr(tag, "set_moving"):
+                tag.set_moving(False)
         self.live.set(cmd=None, phase="pose / plan")
         self.p.update(kind, r)
         return r
