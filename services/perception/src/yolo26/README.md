@@ -6,12 +6,13 @@ Edge Impulse 프로젝트(1164947)의 라벨을 PC로 받아서 아래 순서로
 2. YOLO11n과 YOLO26n을 GPU로 학습한다. 박스 모델과 세그멘테이션 모델 둘 다 학습한다.
 3. 실제 시험 사진으로 채점한다.
 
-blade는 제외하고 `ball doll robot material cone box` 6클래스만 쓴다.
+기본은 blade를 제외한 `ball doll robot material cone box` 6클래스다. 환경변수 `DG_WITH_BLADE=1`을 주면 blade를 넣은 7클래스로 학습한다. 이때 데이터셋과 결과 이름에 `_blade`가 붙는다.
 
 결과와 판단 근거는 두 보고서에 있다.
 
 - 전처리 비교: [`2026-11-30-prep16-and-yolo26n-training.md`](../../../../docs/reports/member-03/2026-11-30-prep16-and-yolo26n-training.md)
 - 4개 모델 비교: [`2026-12-01-yolo11n-yolo26n-box-and-seg.md`](../../../../docs/reports/member-03/2026-12-01-yolo11n-yolo26n-box-and-seg.md)
+- blade 포함 7클래스: [`2026-12-01-yolo-7class-with-blade.md`](../../../../docs/reports/member-03/2026-12-01-yolo-7class-with-blade.md)
 
 | 파일 | 하는 일 |
 |---|---|

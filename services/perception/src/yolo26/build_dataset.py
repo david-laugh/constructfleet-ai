@@ -1,4 +1,4 @@
-"""ei-dataset -> YOLO 데이터셋 (전처리 1가지 적용, blade 제외 6클래스).
+"""ei-dataset -> YOLO 데이터셋 (전처리 1가지 적용, blade 제외 6클래스 — DG_WITH_BLADE=1 이면 blade 포함 7클래스).
 
     python services/perception/src/yolo26/build_dataset.py --method "Original" [--synthetic] [--val 0.15]
     -> data/vision/yolo-ds/<tag>/{images,labels}/{train,val,test}, data.yaml, split.json
@@ -22,12 +22,12 @@ from pathlib import Path
 import cv2
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import CLASSES, DS_DIR, EI_DIR  # noqa: E402
+from common import CLASSES, CLS_TAG, DS_DIR, EI_DIR  # noqa: E402
 from prep16 import METHODS  # noqa: E402
 
 
 def tag_of(method: str, synthetic: bool) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", method.lower()).strip("-") + ("_syn" if synthetic else "")
+    return re.sub(r"[^a-z0-9]+", "-", method.lower()).strip("-") + ("_syn" if synthetic else "") + CLS_TAG
 
 
 def build(method: str = "Original", synthetic: bool = False, val_ratio: float = 0.15) -> Path:

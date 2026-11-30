@@ -17,8 +17,11 @@ DS_DIR = VISION / "yolo-ds"         # 전처리별 YOLO 데이터셋
 RUNS_DIR = VISION / "yolo-runs"     # 학습 결과, summary.json
 STUDY_DIR = VISION / "prep-study"   # 16가지 전처리 비교 결과
 
-# blade 는 제외 (팀장님 결정: 마커로 대체 예정)
-CLASSES = ["ball", "doll", "robot", "material", "cone", "box"]
+# 기본은 blade 제외 6클래스 (11/27 팀장님 결정: 마커로 대체 예정).
+# DG_WITH_BLADE=1 이면 blade 를 넣은 7클래스 — 데이터셋/결과 이름에 "_blade" 가 붙어 6클래스 결과와 섞이지 않는다.
+WITH_BLADE = os.environ.get("DG_WITH_BLADE") == "1"
+CLASSES = ["ball", "doll", "robot", "material", "cone", "box"] + (["blade"] if WITH_BLADE else [])
+CLS_TAG = "_blade" if WITH_BLADE else ""
 
 EI_PROJECT = 1164947
 EI_BASE = "https://studio.edgeimpulse.com/v1"
