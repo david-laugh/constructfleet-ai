@@ -207,6 +207,20 @@ void cmd_on_message(const char *data, int len, bool retain) {
                         gait_state());
         }
         send = false;
+      } else if (c.act == Act::POSTURE) {  // 11-29: body height, parameters height_mm, duration_ms. LEGS MOVE
+        CtrlSnap sn;
+        int h = num(p, "height_mm", v) ? (int)lround(v) : 0;
+        int ms = num(p, "duration_ms", v) ? (int)v : 500;
+        if (control_snap(sn) && sn.estop) {
+          result(cid, c.has_seq, c.seq, "rejected", "estop");
+        } else if (!gait_ready()) {
+          result(cid, c.has_seq, c.seq, "rejected", "gait_not_ready");
+        } else if (!gait_set_posture(h, ms)) {
+          result(cid, c.has_seq, c.seq, "rejected", "height_range");
+        } else {
+          result(cid, c.has_seq, c.seq, "completed", "posture_set");
+        }
+        send = false;
       } else if (c.act == Act::PING) {
         result(cid, c.has_seq, c.seq, "completed", "pong");
         send = false;

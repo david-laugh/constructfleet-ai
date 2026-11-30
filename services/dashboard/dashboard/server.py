@@ -27,6 +27,7 @@ from aiohttp import WSMsgType, web
 from dashboard.fall import FALL_DEG, RECOVER_DEG, FallWatch
 from dashboard import scenario as scn
 from dashboard.maps import MapStore, to_message, validate
+from dashboard.planner import GeminiPlanner, decode_image
 from dashboard.voice import LABELS, interpret, make_llm
 
 HERE = Path(__file__).resolve().parent
@@ -66,6 +67,7 @@ class Dashboard:
         self.seq = itertools.count(1)
         self.acks: dict[str, tuple[str, float]] = {}   # command_id → (음성 측정 uid, 보낸 시각) — 지연 측정용
         self.llm = None if args.no_llm else make_llm(args.llm)
+        self.planner: GeminiPlanner | None = None   # 도면 자재 배치 — 처음 요청할 때 만든다
         # 시험 동작 모드 (--scenario): 시작·멈춤·재개·짧은 동작을 로봇 1대의 동작 순서로 보낸다
         self.scn: scn.Runner | None = None
         if getattr(args, "scenario", None):
@@ -195,6 +197,14 @@ class Dashboard:
                "timestamp": now_iso(), "order": order, "source": source, "text": text}
         if robots:   # 일부 로봇만 (없으면 현장 전체)
             msg["robot_ids"] = robots
+        if order == "start":
+            # 11-29: 어떤 지도로 시작하는지 같이 보낸다 → 공정 엔진은 이 blueprint_id 의 site/blueprint
+            # (지도 편집·Gemini 배치로 정한 목적지) 로 공정을 짠다. 지도는 '현재 지도로 적용' 때 retained 로 나가 있다.
+            act = self.maps.active()
+            if act:
+                msg.update(blueprint_id=f"{act['map_id']}@v{act['v']}", map_id=act["map_id"], map_version=act["v"])
+            else:
+                self.note("warn", "작업 시작: 적용된 지도가 없습니다 — 지도 편집에서 '현재 지도로 적용' 을 먼저 하세요")
         return self.publish(T_ORDER, msg)
 
     def name(self, rid: str) -> str:
@@ -466,6 +476,33 @@ class Dashboard:
     async def api_active(self, _r: web.Request) -> web.Response:
         return web.json_response({"map": self.active_map()})
 
+    async def api_plan(self, r: web.Request) -> web.Response:
+        """건물 도면 → 자재 배치 초안 (planner.py, Gemini). 저장·적용은 하지 않는다 (편집기에서 사람이 확인)."""
+        b = await r.json()
+        try:
+            if b.get("image"):
+                image, mime = decode_image(str(b["image"]))
+            else:  # 저장된 배경 PNG
+                image, mime = self.maps.background(str(b["map_id"]), str(b["background"])).read_bytes(), "image/png"
+            W, H = float(b["width_m"]), float(b["height_m"])
+            items = list(b.get("items") or [])
+        except (KeyError, ValueError, TypeError, OSError) as e:
+            return web.json_response({"ok": False, "error": f"도면 없음/형식 오류: {e}"}, status=400)
+        if self.planner is None:
+            self.planner = GeminiPlanner()
+        if not self.planner.available:
+            return web.json_response({"ok": False, "error": self.planner.error}, status=503)
+        t0 = time.monotonic()
+        try:
+            got = await self.planner.plan(image, mime, W, H, items)
+        except RuntimeError as e:
+            self.note("warn", f"도면 자재 배치 실패: {e}")
+            return web.json_response({"ok": False, "error": str(e)}, status=502)
+        got["elapsed_s"] = round(time.monotonic() - t0, 1)
+        self.note("info", f"도면 자재 배치 초안 ({got['model']}, {got['elapsed_s']} s): "
+                          + ", ".join(n["name"] for n in got["notes"]))
+        return web.json_response({"ok": True, **got})
+
     # ------------------------------------------------------------ 시작
     async def on_startup(self, _app):
         self.loop = asyncio.get_running_loop()
@@ -511,6 +548,7 @@ def make_app(args) -> web.Application:
     app.router.add_post("/api/maps/{map_id}/apply", dash.api_map_apply)
     app.router.add_get("/api/maps/{map_id}/bg/{name}", dash.api_map_bg)
     app.router.add_get("/api/active", dash.api_active)
+    app.router.add_post("/api/plan", dash.api_plan)
     app.on_startup.append(dash.on_startup)
     app.on_cleanup.append(dash.on_cleanup)
     return app

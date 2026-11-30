@@ -151,6 +151,35 @@
   };
   $("bgClear").onclick = () => { if (!cur.doc.background && !imgData) return; mutate(() => { cur.doc.background = null; }); imgData = null; bgNote(); };
   $("bgShow").onchange = () => draw();
+
+  // ---------------------------------------------------------------- 도면 → 자재 배치 초안 (planner.py, Gemini)
+  $("planAi").onclick = async () => {
+    if (!cur) return;
+    const body = { width_m: cur.doc.width_m, height_m: cur.doc.height_m, items: cur.doc.items };
+    if (imgData) body.image = imgData;
+    else if (cur.doc.background) { body.map_id = cur.map_id; body.background = cur.doc.background; }
+    else { status("먼저 '배경 PNG' 로 건물 도면을 올려 주세요", "bad"); return; }
+    const btn = $("planAi"); btn.disabled = true;
+    status("Gemini 가 도면을 읽는 중… (1~2분 걸릴 수 있습니다)");
+    try {
+      const r = await fetch("/api/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (!d.ok) { status("자재 배치 실패: " + (d.error || r.status), "bad"); return; }
+      // 이전 AI 초안(id ai-*)만 바꾸고, 사람이 그린 항목은 그대로 둔다
+      mutate(() => { cur.doc.items = cur.doc.items.filter((i) => !String(i.id).startsWith("ai-")).concat(d.items); });
+      renderPlan(d);
+      status(`자재 배치 초안 ${d.items.length}개 (${d.model}, ${d.elapsed_s} s) — 확인·수정한 뒤 저장하세요`, "ok");
+    } catch (e) {
+      status("자재 배치 실패: " + e, "bad");
+    } finally { btn.disabled = false; }
+  };
+  function renderPlan(d) {
+    const box = $("planNote"); box.innerHTML = "";
+    const add = (t, cls) => { const p = document.createElement("div"); p.textContent = t; if (cls) p.className = cls; box.appendChild(p); };
+    if (d.summary) add(d.summary);
+    d.notes.forEach((n) => add(`• ${n.name}: ${n.reason}`));
+    d.warnings.forEach((w) => add(`! ${w}`, "warn"));
+  }
   function bgURL() {
     if (!$("bgShow").checked) return null;
     return imgData || (cur.doc.background ? `/api/maps/${cur.map_id}/bg/${cur.doc.background}` : null);
@@ -362,11 +391,16 @@
       ex.innerHTML = `<label>로봇 <select data-f="robot_id">${robotIds.map((r) => `<option value="${r}">${r}</option>`).join("")}</select></label>`;
       ex.querySelector("select").value = it.robot_id;
     }
+    if (it.kind === "target") {   // 이 자리에 가져다 둘 자재 (도면 자재 배치)
+      ex.innerHTML = `<label>가져다 둘 자재 <select data-f="material_type"><option value="">없음</option>
+        <option value="wood">나무 자재</option><option value="box">나무 자재 박스</option></select></label>`;
+      ex.querySelector("select").value = it.material_type || "";
+    }
     box.querySelectorAll("[data-f]").forEach((inp) => inp.onchange = () => {
       const f = inp.dataset.f; let v = inp.value;
       if (inp.type === "number") { v = parseFloat(v); if (!isFinite(v)) { renderProps(); return; } v = r3(v); }
       if (["w", "h", "r", "width_m", "thickness"].includes(f) && v <= 0) { renderProps(); return; }
-      mutate(() => { it[f] = v; });
+      mutate(() => { if (f === "material_type" && !v) delete it[f]; else it[f] = v; });
     });
     box.querySelector("[data-del]").onclick = () => { const id = it.id; sel = null; mutate(() => cur.doc.items = cur.doc.items.filter((i) => i.id !== id)); };
   }

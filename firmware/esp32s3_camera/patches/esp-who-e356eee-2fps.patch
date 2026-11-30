@@ -1,0 +1,123 @@
+diff --git a/components/modules/camera/who_camera.c b/components/modules/camera/who_camera.c
+index e070cf8..0d5fc5a 100644
+--- a/components/modules/camera/who_camera.c
++++ b/components/modules/camera/who_camera.c
+@@ -2,17 +2,59 @@
+ 
+ #include "esp_log.h"
+ #include "esp_system.h"
++#include "freertos/task.h"
++
++/* Dogistics 2026-11-30: fixed 2 fps.
++ * The capture task fetches ONE frame per 500 ms slot (vTaskDelayUntil, no busy wait). When a slot is missed (slow
++ * sensor / slow consumer) the schedule is re-anchored instead of catching up, so missed slots never turn into a
++ * burst. The frame is handed over without blocking: if the consumer still holds the previous frame, the new one is
++ * returned to the driver at once (no stale frames queue up). With CAMERA_GRAB_LATEST the driver keeps capturing
++ * into its DMA buffers and esp_camera_fb_get() returns the newest completed frame, i.e. the sensor/DMA still runs
++ * at the sensor rate internally, but only <= 2 frames per second are fetched, encoded and sent. */
++#ifndef WHO_CAMERA_FRAME_INTERVAL_MS
++#define WHO_CAMERA_FRAME_INTERVAL_MS 500
++#endif
+ 
+ static const char *TAG = "who_camera";
+ static QueueHandle_t xQueueFrameO = NULL;
+ 
+ static void task_process_handler(void *arg)
+ {
++    const TickType_t period = pdMS_TO_TICKS(WHO_CAMERA_FRAME_INTERVAL_MS);
++    TickType_t last_wake = xTaskGetTickCount();
++    uint32_t fails = 0;
++    if (WHO_CAMERA_FRAME_INTERVAL_MS == 0)
++    {
++        /* no rate limit (build option): factory loop */
++        while (true)
++        {
++            camera_fb_t *frame = esp_camera_fb_get();
++            if (frame)
++                xQueueSend(xQueueFrameO, &frame, portMAX_DELAY);
++        }
++    }
+     while (true)
+     {
++        TickType_t now = xTaskGetTickCount();
++        if ((TickType_t)(now - last_wake) >= period)
++            last_wake = now;                      /* late: start a new slot now, do not catch up */
++        else
++            vTaskDelayUntil(&last_wake, period);  /* wait for the next 500 ms slot */
++
++        /* consumer still has an unsent frame queued (slow link / no client): skip this slot instead of blocking in
++         * esp_camera_fb_get() with both frame buffers in use; the stream handler drops frames older than 1 s */
++        if (uxQueueMessagesWaiting(xQueueFrameO) > 0)
++            continue;
++
+         camera_fb_t *frame = esp_camera_fb_get();
+-        if (frame)
+-            xQueueSend(xQueueFrameO, &frame, portMAX_DELAY);
++        if (!frame)
++        {
++            if ((++fails % 10) == 1)
++                ESP_LOGW(TAG, "esp_camera_fb_get failed (%lu), retry next slot", (unsigned long)fails);
++            continue;
++        }
++        if (xQueueSend(xQueueFrameO, &frame, 0) != pdTRUE)
++            esp_camera_fb_return(frame);          /* consumer busy: drop, never queue an old frame */
+     }
+ }
+ 
+@@ -63,7 +105,8 @@ void register_camera(const pixformat_t pixel_fromat,
+     config.jpeg_quality = 12;
+     config.fb_count = fb_count;
+     config.fb_location = CAMERA_FB_IN_PSRAM;
+-    config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
++    /* Dogistics: newest frame at each 500 ms slot (fb_count >= 2); factory mode when the limit is off */
++    config.grab_mode = WHO_CAMERA_FRAME_INTERVAL_MS ? CAMERA_GRAB_LATEST : CAMERA_GRAB_WHEN_EMPTY;
+ 
+     // camera init
+     esp_err_t err = esp_camera_init(&config);
+diff --git a/components/modules/web/app_httpd.cpp b/components/modules/web/app_httpd.cpp
+index 7ec150c..ac209a4 100644
+--- a/components/modules/web/app_httpd.cpp
++++ b/components/modules/web/app_httpd.cpp
+@@ -137,12 +137,41 @@ static esp_err_t stream_handler(httpd_req_t *req)
+     }
+ 
+     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+-    httpd_resp_set_hdr(req, "X-Framerate", "60");
++#ifndef WHO_CAMERA_FRAME_INTERVAL_MS
++#define WHO_CAMERA_FRAME_INTERVAL_MS 500
++#endif
++    httpd_resp_set_hdr(req, "X-Framerate", WHO_CAMERA_FRAME_INTERVAL_MS ? "2" : "60");
++
++    /* Dogistics 2026-11-30: at most one frame per 500 ms on this connection (the capture task is already paced;
++     * this keeps the limit even if the capture side changes), and never a frame older than 1 s (e.g. one that sat in
++     * the queue while no client was connected). Waiting uses vTaskDelay, no busy loop. */
++    const int64_t min_interval_us = (int64_t)WHO_CAMERA_FRAME_INTERVAL_MS * 1000;
++    const int64_t max_age_us = 1000 * 1000;
++    int64_t last_sent_us = 0;
+ 
+     while (true)
+     {
+         if (xQueueReceive(xQueueFrameI, &frame, portMAX_DELAY))
+         {
++            int64_t now_us = esp_timer_get_time();
++            int64_t cap_us = (int64_t)frame->timestamp.tv_sec * 1000000LL + frame->timestamp.tv_usec;
++            if (cap_us > 0 && now_us - cap_us > max_age_us)
++            {
++                if (xQueueFrameO)
++                    xQueueSend(xQueueFrameO, &frame, portMAX_DELAY);
++                else if (gReturnFB)
++                    esp_camera_fb_return(frame);
++                else
++                    free(frame);
++                continue;                         /* stale: drop, wait for a fresh one */
++            }
++            if (last_sent_us && min_interval_us > 0)
++            {
++                int64_t wait_us = last_sent_us + min_interval_us - now_us;
++                if (wait_us > 0)
++                    vTaskDelay(pdMS_TO_TICKS((wait_us + 999) / 1000) + 1);
++            }
++            last_sent_us = esp_timer_get_time();
+             _timestamp.tv_sec = frame->timestamp.tv_sec;
+             _timestamp.tv_usec = frame->timestamp.tv_usec;
+ 

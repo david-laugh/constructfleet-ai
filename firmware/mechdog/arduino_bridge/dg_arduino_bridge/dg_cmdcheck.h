@@ -15,7 +15,7 @@
 
 enum class Act : uint8_t {
   UNKNOWN, STOP, ESTOP, HEARTBEAT, FORWARD, BACKWARD, TURN_LEFT, TURN_RIGHT, CLEAR_ESTOP, CALIBRATE, STATUS,
-  TELEMETRY, PING, GAIT_ON
+  TELEMETRY, PING, GAIT_ON, POSTURE
 };
 Act act_parse(const char *upper);  // exact dgmqtt names; EMERGENCY_STOP -> ESTOP
 bool act_is_motion(Act a);

@@ -293,3 +293,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .scn li.cur { color: var(--text); font-weight: 700; }
 .scn.paused li.cur { color: #ffd88a; }
 .scn.failed li.cur { color: #ff8a8a; }
+.plan-note { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow-y: auto; }
+.plan-note .warn { color: var(--warn); }
+#planAi { margin-top: 6px; }

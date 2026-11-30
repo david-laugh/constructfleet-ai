@@ -1,0 +1,3 @@
+# Raspberry Pi OS (bookworm): prefer apt packages, they match the libcamera stack
+#   sudo apt install -y python3-paho-mqtt python3-opencv v4l-utils usbutils   (python3-picamera2 is preinstalled on Pi OS)
+paho-mqtt>=1.6

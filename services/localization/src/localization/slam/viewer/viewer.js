@@ -71,12 +71,25 @@ $("btnStart").onclick = async () => {
   showErr("");
   const body = { source: $("srcSel").value, speed: parseFloat($("speed").value || "1") };
   const h = parseFloat($("hfov").value); if (!Number.isNaN(h)) body.hfov_deg = h;
+  const m = $("mapSel").value;
+  if (m) { body.map_in = m; body.localize_only = $("locOnly").checked; }
+  const mo = $("mapOut").value.trim(); if (mo) body.map_out = mo.endsWith(".msg") ? mo : `${mo}.msg`;
   try {
     await api("/api/slam/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     savedRun = null; mapData = null; lastMapVersion = -1; lastTrackedPose = null; needFit = true;
   } catch (e) { showErr(`시작 실패: ${e.message}`); }
 };
 $("btnStop").onclick = () => api("/api/slam/stop", { method: "POST" }).catch((e) => showErr(e.message));
+
+// 11-30: prior maps for relocalisation / localisation-only runs
+api("/api/slam/maps").then((maps) => {
+  for (const m of maps) {
+    const o = document.createElement("option");
+    o.value = m.name;
+    o.textContent = `${m.name}${m.keyframes != null ? ` (KF ${m.keyframes}, LM ${m.landmarks})` : ""}${m.valid === false ? " [invalid]" : ""}`;
+    $("mapSel").appendChild(o);
+  }
+}).catch((e) => showErr(`지도 목록: ${e.message}`));
 
 // ------------------------------------------------------------------ status panels
 function kv(rows) { return rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join(""); }

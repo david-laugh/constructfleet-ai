@@ -93,6 +93,9 @@ STATES = [
     ("P5-02a", "레이버러 경로 생성"), ("P5-02b", "자재로 이동"), ("P5-02c", "자재 주변 정렬"),
     ("P5-03", "작업 승인 신호 발행"), ("P5-04", "레이버러 승인 확인"), ("P5-05a", "공동 이송 구간 이동"),
     ("P5-05b", "목표 구역 도착"), ("P5-06", "도착 확인"), ("P5-07", "역할 해제·구역 완료"),
+    ("P7-01", "다음 호퍼 작업 선정"), ("P7-02", "호퍼 역할 배정 (스포터·레이버러)"),
+    ("P7-03", "호퍼 위치로 이동 (관찰 위치·출발점)"), ("P7-04", "호퍼 작업 실행 (작업 로봇 controller)"),
+    ("P7-05", "호퍼 결과 확인·역할 해제"),
     ("P6-01a", "최종 점검 관측"), ("P6-01b", "결과 확정"), ("P6-02a", "로봇 종료 상태"),
     ("P6-02b", "결과 저장"),
 ]
@@ -102,6 +105,44 @@ PLANK_ONLY = {"P1-05a", "P3-02", "P3-03a", "P3-03b"}   # 긴 판 방식에서만
 
 def dist(a, b) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+# 호퍼 로컬 좌표 (services/localization/src/localization/robot/hopper_local.py 와 같은 정의, 같은 값):
+#   원점 = 입구 가운데 (지도 hopper 항목의 x, y 로 가정), +u = heading_deg (로봇이 지나가는 방향)
+HOPPER_STAGING_M = 0.45        # 작업 로봇 출발점: 축 위 입구 앞
+HOPPER_SPOTTER_BACK_M = 1.05   # 관찰 로봇: 축 위 입구 뒤 (11-30 시야 계산: 옆으로 비키면 다리 8 이 가려짐)
+HOPPER_SPOTTER_BACKS = (1.05, 0.95, 0.90)   # 지도 안에 안 들어가면 차례로 (0.9 m 미만은 1호기가 다리를 가림)
+FIELD_MARGIN_M = 0.15          # 로봇 중심이 벽에서 이만큼 안쪽이어야 (몸 반폭 + 여유)
+
+
+def hopper_site(h: dict, field: tuple[float, float] | None = None) -> dict:
+    """지도 hopper {id, x, y, heading_deg, width_m?} → 출발점·관찰 위치 (지도 좌표, 호퍼 기준 상대 위치로만 계산).
+    field (W, H) 가 있으면 지도 밖 위치를 거른다: 관찰 위치는 HOPPER_SPOTTER_BACKS 차례로, 다 밖이면 spotter=None
+    (11-30 E2E: 300x270 지도 가장자리 호퍼에서 1.05 m 뒤가 지도 밖 → 관찰 로봇이 못 가고 관리자 알림)."""
+    a = math.radians(float(h["heading_deg"]))
+    ux, uy = math.cos(a), math.sin(a)
+    x, y = float(h["x"]), float(h["y"])
+
+    def inside(p):
+        if field is None:
+            return True
+        return FIELD_MARGIN_M <= p[0] <= field[0] - FIELD_MARGIN_M and FIELD_MARGIN_M <= p[1] <= field[1] - FIELD_MARGIN_M
+
+    staging = (x - HOPPER_STAGING_M * ux, y - HOPPER_STAGING_M * uy)
+    spotter, back = None, None
+    for b in HOPPER_SPOTTER_BACKS:
+        p = (x - b * ux, y - b * uy)
+        if inside(p):
+            spotter, back = p, b
+            break
+    problems = []
+    if not inside(staging):
+        problems.append("작업 로봇 출발점이 지도 밖")
+    if spotter is None:
+        problems.append(f"관찰 위치(축 위 {HOPPER_SPOTTER_BACKS[-1]}~{HOPPER_SPOTTER_BACKS[0]} m 뒤)가 지도 밖")
+    return {**h, "staging": staging, "staging_heading_deg": float(h["heading_deg"]),
+            "spotter": spotter, "spotter_back_m": back, "spotter_heading_deg": float(h["heading_deg"]),
+            "problems": problems}
 
 
 # ---------------------------------------------------------------- 가짜 현장
@@ -166,6 +207,11 @@ class World:
     materials: dict[str, Material]
     dolls: list[tuple[float, float]]
     blueprint_ok: bool = True
+    # 2026-11-30 호퍼 작업 (site_link.apply_blueprint 가 지도의 hoppers[] 로 채움). 각 항목:
+    #   {id, x, y, heading_deg, width_m, staging: (x, y), staging_heading_deg, spotter: (x, y), spotter_heading_deg}
+    #   staging / spotter 는 호퍼 기준 상대 위치 (localization/robot/hopper_local.py 와 같은 정의) → 샘플맵 좌표 없음
+    hoppers: list = field(default_factory=list)
+    mission: str = "full"             # full: 토공 → 자재 → 호퍼 | hopper: 호퍼만 (지도에 호퍼만 있을 때)
 
 
 def make_world() -> World:
@@ -199,6 +245,9 @@ SCENARIOS = {
     "low_battery": "시작 전 1대 배터리 부족 → P0-03b 관리자 알림",
     "dropout_p5_return": "구역 A 이송 중 레이버러 1대 끊김 → 200초 뒤 다시 연결 → 구역 C 는 관리자 알림 후 기다렸다 출발",
     "material_hidden": "구역 A 첫 관측 위치에서 자재가 안 보임 → 다른 관측 위치에서 다시 봄",
+    "hopper": "자재 구역 다 끝난 뒤 호퍼 1개: 스포터·레이버러 배정 → 이동 → 호퍼 작업 → 완료",
+    "hopper_only": "지도에 호퍼만 (토공·자재 없음): 바로 호퍼 작업",
+    "hopper_fail": "호퍼 작업이 RECOVERY_REQUIRED 로 끝남 → 관리자 알림 (재시도 안 함)",
 }
 
 # 기대 결과: (끝 상태 status, 끝 state, 꼭 지나야 하는 상태들, 지나면 안 되는 상태들)
@@ -213,6 +262,9 @@ EXPECT = {
     "dropout_p5": ("waiting_robots", "P4-05", ["P4-03"], []),
     "dropout_p5_return": ("done", "P6-02b", ["P4-05"], []),
     "material_hidden": ("done", "P6-02b", ["P4-02"], []),
+    "hopper": ("done", "P6-02b", ["P5-07", "P7-01", "P7-02", "P7-03", "P7-04", "P7-05"], []),
+    "hopper_only": ("done", "P6-02b", ["P7-04", "P7-05"], ["P1-02", "P2-02", "P4-03"]),
+    "hopper_fail": ("waiting_operator", "P7-05", ["P7-04"], ["P6-01a"]),
     "dropout_p2": ("waiting_operator", "P2-02", [], ["P3-01"]),
     "low_battery": ("waiting_operator", "P0-03b", [], ["P0-04"]),
 }
@@ -238,6 +290,14 @@ class Engine:
         self.blocked: set[str] = set()      # 자재까지 못 간 레이버러 (이번 구역에서 다시 안 고름)
         self._extra_push = False
         self.sc = scenario
+        self.hopper_queue: list | None = None   # P4-01 에서 처음 채움 (지도 적용 뒤)
+        if scenario.startswith("hopper"):        # 시험용 현장: 자재 구역 위쪽에 호퍼 1개 (지나가는 방향 +y)
+            self.w.hoppers = [hopper_site({"id": "hopper-01", "x": 1.5, "y": 1.6, "heading_deg": 90.0, "width_m": 0.38})]
+            if scenario == "hopper_only":
+                self.w.mission, self.w.zones, self.w.materials = "hopper", {}, {}
+        self.hopper = None
+        self.hopper_result: dict | None = None
+        self.hoppers_done: list[str] = []
         self.rng = random.Random(seed)
         self.verbose = verbose
         self.drift = drift
@@ -367,7 +427,7 @@ class Engine:
         return (not missing, missing, waited)
 
     def move(self, rids: list[str], goals: dict[str, tuple[float, float]], backward: bool = False,
-             noise: str | None = None) -> list[str]:
+             noise: str | None = None, headings: dict | None = None) -> list[str]:
         """여러 대를 목표로 보낸다. 통신 끊긴 로봇은 움직이지 않음. 못 간 로봇 목록을 돌려준다.
         backward=True 면 돌지 않고 뒷걸음 (판대기에서 물러나기, 판대기 끌고 복귀).
         noise (오차 모드에서만): "nav" 경로 이동 끝 오차, "fine" 짧은 보정 이동,
@@ -570,6 +630,9 @@ class Engine:
 
     # ---------- P1 판대기 회수
     def s_P1_01(self):
+        if self.w.mission == "hopper":
+            self.go("P4-01", "호퍼 임무: 토공·자재 단계 없음")
+            return
         if self.blade:
             bad = [r.rid for r in self.w.robots.values() if not r.blade_ok]
             if bad:
@@ -868,7 +931,12 @@ class Engine:
     def s_P4_01(self):
         if not self.zone_queue:
             self.zone = None
-            self.go("P6-01a", f"남은 구역 없음 (완료 {self.zones_done})")
+            if self.hopper_queue is None:
+                self.hopper_queue = list(self.w.hoppers)
+            if self.hopper_queue:
+                self.go("P7-01", f"자재 구역 끝 (완료 {self.zones_done}) → 호퍼 {len(self.hopper_queue)}개")
+                return
+            self.go("P6-01a", f"남은 구역 없음 (완료 {self.zones_done}, 호퍼 {self.hoppers_done})")
             return
         self.zone = self.zone_queue.pop(0)
         self.no_spotter, self.blocked, self._extra_push = set(), set(), False
@@ -1202,6 +1270,73 @@ class Engine:
         self.go("P4-01", f"구역 {self.zone} 완료, 역할 해제")
 
     # ---------- P6 종료
+    # ---------- P7 호퍼 (2026-11-30): 전역 이동은 각 로봇 자기 위치로 (move = 실물에선 nav/request),
+    #            호퍼 앞 정밀 작업은 작업 로봇의 task controller (hopper_run) 가 한다. 코디네이터는 결과만 받는다.
+    def s_P7_01(self):
+        self.hopper = self.hopper_queue.pop(0)
+        self.no_spotter, self.blocked = set(), set()
+        def fmt(p):
+            return None if p is None else tuple(round(v, 2) for v in p)
+
+        self.go("P7-02", f"호퍼 {self.hopper['id']} (출발점 {fmt(self.hopper['staging'])}, "
+                         f"관찰 위치 {fmt(self.hopper['spotter'])})")
+
+    def s_P7_02(self):
+        h = self.hopper
+        if h.get("problems"):
+            self.operator(f"호퍼 {h['id']}: {', '.join(h['problems'])} — 지도에서 호퍼 위치·방향 확인 (출발점·관찰 위치를 "
+                          f"만들 수 없음, 로봇을 보내지 않음)")
+        cands = [r for r in self.avail() if r.rid not in self.no_spotter]
+        if len(cands) < 2:
+            self.operator(f"호퍼 {h['id']}: 작업 로봇 + 관찰 로봇 2대 필요, 가능한 로봇 {[r.rid for r in cands]}")
+        sp = min(cands, key=lambda r: (dist(r.pos, h["spotter"]), r.rid))
+        lab = min((r for r in cands if r.rid != sp.rid and r.rid not in self.blocked),
+                  key=lambda r: (dist(r.pos, h["staging"]), r.rid), default=None)
+        if lab is None:
+            self.operator(f"호퍼 {h['id']}: 작업 로봇 없음 (출발점에 못 간 로봇 {sorted(self.blocked)})")
+        sp.role, lab.role = "spotter", "laborer"
+        self.spotter, self.laborers = sp.rid, [lab.rid]
+        self.go("P7-03", f"스포터 {sp.rid} (관찰 위치에 가장 가까움), 레이버러 {lab.rid} (출발점에 가장 가까움)")
+
+    def s_P7_03(self):
+        h, sp, lab = self.hopper, self.spotter, self.laborers[0]
+        goals = {sp: h["spotter"], lab: h["staging"]}
+        heads = {sp: h["spotter_heading_deg"], lab: h["staging_heading_deg"]}
+        self.move([sp, lab], goals, noise="nav", headings=heads)
+        off = self._arrive([sp, lab], goals)
+        if sp in off:
+            self.no_spotter.add(sp)
+            self._release_roles()
+            self.go("P7-02", f"스포터 {sp} 관찰 위치 도착 실패 → 다시 고름")
+            return
+        if lab in off:
+            self.blocked.add(lab)
+            self._release_roles()
+            self.go("P7-02", f"레이버러 {lab} 출발점 도착 실패 → 다시 고름")
+            return
+        self.go("P7-04", f"스포터·레이버러 도착 (전역 위치 기준, 정밀 정렬은 호퍼 controller 가 마커로)")
+
+    def hopper_task(self, laborer: str, spotter: str, hopper: dict) -> dict:
+        """시뮬레이터: 호퍼 작업을 성공으로 가정 (simulated). 실물은 process_mqtt.MqttEngine 이 task 토픽으로 보냄."""
+        self.t += 60.0
+        if self.sc == "hopper_fail":
+            return {"status": "failed", "reason": "alignment failed (RECOVERY_REQUIRED)", "exit_code": 7,
+                    "simulated": True}
+        return {"status": "done", "actuation": "unverified", "simulated": True}
+
+    def s_P7_04(self):
+        self.hopper_result = self.hopper_task(self.laborers[0], self.spotter, self.hopper)
+        self.go("P7-05", f"호퍼 작업 결과 {self.hopper_result.get('status')} ({self.hopper_result.get('reason', '')})")
+
+    def s_P7_05(self):
+        res, hid = self.hopper_result or {}, self.hopper["id"]
+        if res.get("status") != "done":
+            # 실패를 그대로 반복하지 않음: 관리자가 판단 (같은 로봇·같은 자리로 다시 보내는 루프 금지)
+            self.operator(f"호퍼 {hid} 작업 실패: {res.get('reason')} (exit {res.get('exit_code')})")
+        self.hoppers_done.append(hid)
+        self._release_roles()
+        self.go("P4-01", f"호퍼 {hid} 완료 (실제 작동 여부: {res.get('actuation', 'unverified')})")
+
     def s_P6_01a(self):
         left = sum(1 for d in self.w.debris if self.w.earthwork.contains((d[0], d[1])))
         missing = [z for z in self.w.zones if not any(
@@ -1307,7 +1442,7 @@ def cmd_check(args):
         for pr in problems:
             print(f"{'':20s}! {pr}")
         # 정상 흐름은 재작업(P2-05a·b) 빼고 모든 상태를 지나야 한다 (블레이드 방식은 판 전용 상태도 뺌)
-        skip = {"P2-05a", "P2-05b"} | (PLANK_ONLY if P["earthwork"] == "blade" else set())
+        skip = {"P2-05a", "P2-05b"} | (PLANK_ONLY if P["earthwork"] == "blade" else set()) | {s for s, _ in STATES if s.startswith("P7")}
         unvisited = [sid for sid, _ in STATES if sid not in s["visits"] and sid not in skip] if sc == "normal" else []
         if unvisited:
             print(f"{'':20s}! normal 에서 안 지난 상태: {unvisited}")

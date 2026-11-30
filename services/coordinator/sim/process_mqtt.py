@@ -11,14 +11,19 @@ process_flow.py 는 로봇을 한 프로세스 안에서 흉내 냈다. 여기�
   하트비트 5 Hz. 후진은 로봇이 1번에 1초까지만 받음 → 여러 번 나눠 보냄. 전진은 1번에 3초까지.
 공정 상태는 `dogistics/process/state` (마지막 값 유지) 로 바뀔 때마다 보냄 (MQTT 초안 6장 형식).
 
-MQTT 로 안 바꾼 것 (아직 흉내): 비전 판정(vision/check), 경로 생성(nav), 관리자 지시(site/order), 배터리 값.
+MQTT 로 안 바꾼 것 (아직 흉내): 비전 판정(vision/check), 경로 생성(nav), 배터리 값.
+--wait-orders (2026-11-29): 대시보드와 연결. 지도·목적지는 site/blueprint 로 받고 (site_link.apply_blueprint),
+  P0-06 은 site/order start (음성 "작업 시작" 등), P1-05b 는 site/order approve 가 올 때까지 기다린다.
+  pause 가 오면 다음 상태로 넘어가기 전에 멈춰 기다리고, resume 이 오면 그 상태부터 이어서 한다.
+  없으면 예전처럼 흉내 (1~2 s 뒤 저절로 넘어감).
 현장 시험용 토픽 `dogistics/sim/...` 은 시뮬레이터 전용 (실제 시스템에 없음).
 
 사용 (Mosquitto 설치 필요, 브로커·로봇 4대는 자동으로 띄우고 끝나면 닫음):
   python process_mqtt.py run normal                       지금 브리지 규칙 그대로
   python process_mqtt.py run normal --bridge-cfg '{"stop_cm": -100, "near_cm": 0}'
                                                            밀기용으로 초음파 거절을 끈다고 가정 (팀장님 확인 필요)
-  옵션: --speed 5 (배속), --port 18831, --no-spawn (브로커·로봇을 따로 띄운 경우)
+  python process_mqtt.py --wait-orders run normal          대시보드 지도·음성 지시를 기다림
+  옵션: --speed 5 (배속), --host 127.0.0.1 --port 18831, --no-spawn (브로커·로봇을 따로 띄운 경우)
 """
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ import paho.mqtt.client as mqtt
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import process_flow as pf  # noqa: E402
+from site_link import T_BLUEPRINT, T_ORDER, SiteInbox, apply_blueprint  # noqa: E402
 
 PREFIX = "dogistics/robots"
 SESSION = "sim-session"
@@ -82,6 +88,7 @@ class Fleet:
         self.n = 0
         self.sent = 0
         self.rejected: list[dict] = []
+        self.inbox = SiteInbox()      # 대시보드 site/blueprint · site/order
         self.c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="dogistics-coordinator-sim")
         self.c.on_message = self._on_msg
         ok = threading.Event()
@@ -90,6 +97,8 @@ class Fleet:
             for s in ("telemetry", "status", "command_result"):
                 c.subscribe(f"{PREFIX}/+/{s}", 0)
             c.subscribe("dogistics/sim/robots/+/pose", 0)
+            c.subscribe(T_BLUEPRINT, 1)
+            c.subscribe(T_ORDER, 1)
             ok.set()
 
         self.c.on_connect = on_conn
@@ -101,6 +110,8 @@ class Fleet:
         threading.Thread(target=self._hb_loop, daemon=True).start()
 
     def _on_msg(self, c, u, m):
+        if self.inbox.on_message(m.topic, m.payload):
+            return
         try:
             d = json.loads(m.payload)
         except Exception:
@@ -188,9 +199,14 @@ class Fleet:
 class MqttEngine(pf.Engine):
     """process_flow.Engine 그대로, 로봇 이동·응답 확인·연결 확인·비상정지만 MQTT 로."""
 
-    def __init__(self, scenario, seed, verbose, fleet: Fleet):
+    def __init__(self, scenario, seed, verbose, fleet: Fleet, wait_orders: bool = False):
         super().__init__(scenario, seed, verbose, drift=False)
         self.f = fleet
+        self.wait_orders = wait_orders
+        self.paused = False
+        self.pending: dict[str, dict | None] = {"start": None, "approve": None}
+        self.site: dict | None = None        # 대시보드 지도의 목적지 (자재 구역·투하 구역·호퍼)
+        self.blueprint_id: str | None = None
         self.killed: set[str] = set()
         self.cmd_log: list[dict] = []
         self.publish_world()
@@ -223,12 +239,114 @@ class MqttEngine(pf.Engine):
     def go(self, nxt, why):
         prev = self.state
         super().go(nxt, why)
+        self._publish_state(nxt, prev, self.status, why)
+
+    def _publish_state(self, state, prev, status, why):
         msg = {"schema_version": "process-state.v1", "message_id": f"ps-{len(self.log):04d}", "timestamp": now_iso(),
-               "process_id": "sim", "state_id": nxt, "previous_state_id": prev, "zone_id": self.zone,
-               "status": self.status, "reason": why,
+               "process_id": "sim", "state_id": state, "previous_state_id": prev, "zone_id": self.zone,
+               "status": status, "reason": why,
                "roles": {r.rid: r.role for r in self.w.robots.values() if r.role},
                "zones_done": self.zones_done, "retry_count": self.retries}
+        if self.blueprint_id:
+            msg["blueprint_id"] = self.blueprint_id
         self.f.c.publish("dogistics/process/state", json.dumps(msg, ensure_ascii=False), qos=1, retain=True)
+
+    # ---------- 대시보드 지시 (site/order) · 지도 (site/blueprint) — --wait-orders 일 때만
+    def _drain_orders(self):
+        while True:
+            try:
+                o = self.f.inbox.orders.get_nowait()
+            except Exception:
+                return
+            who = f"{o.get('source', '?')}" + (f" \"{o['text']}\"" if o.get("text") else "")
+            if o.get("robot_ids") and o["order"] in ("pause", "resume"):
+                self.note(f"site/order {o['order']} ({who}) 로봇 {o['robot_ids']} — 그 로봇만 (대시보드가 정지/해제를 직접 보냄)")
+                continue
+            if o["order"] == "pause":
+                if not self.paused:
+                    self.paused = True
+                    self.note(f"site/order pause ({who}) → 이 상태 앞에서 멈춤")
+                    self._publish_state(self.state, self.state, "paused", f"관리자 일시정지 ({who})")
+            elif o["order"] == "resume":
+                if self.paused:
+                    self.paused = False
+                    self.note(f"site/order resume ({who}) → 이어서")
+                    self._publish_state(self.state, self.state, "running", f"관리자 재개 ({who})")
+            else:
+                self.pending[o["order"]] = o
+                self.note(f"site/order {o['order']} 받음 ({who})")
+
+    def _wait(self, cond, what, every_s=10.0):
+        """cond() 가 참이 될 때까지 실제 시간으로 기다린다 (지시는 계속 받음). 기다린 만큼 흉내 시간도 흐름."""
+        t0 = time.monotonic()
+        last = -every_s
+        self._publish_state(self.state, self.state, "waiting_order", what)
+        was_paused = self.paused
+        while True:
+            self._drain_orders()
+            if not self.paused and cond():
+                break
+            if was_paused and not self.paused:          # 기다리는 중에 재개됨 → 다시 '지시 기다림' 으로 알림
+                self._publish_state(self.state, self.state, "waiting_order", what)
+            was_paused = self.paused
+            el = time.monotonic() - t0
+            if el - last >= every_s:
+                last = el
+                self.note(f"{what} — 기다리는 중 ({el:.0f} s)")
+            time.sleep(0.1)
+        self.t += time.monotonic() - t0
+
+    def tick(self):
+        super().tick()
+        if self.wait_orders:
+            self._drain_orders()
+            if self.paused:
+                self._wait(lambda: True, "일시정지 중 — site/order resume 기다림")
+
+    def _apply(self, bp):
+        res = apply_blueprint(self.w, bp, pf)
+        self.site, self.blueprint_id = res["site"], bp.get("blueprint_id")
+        self.blueprint_mats = {m.mid: m.pos for m in self.w.materials.values()}
+        for n in res["notes"]:
+            self.note("도면: " + n)
+        for w in res["warnings"]:
+            self.warnings.append(f"{self.state}: {w}")
+            self.note("도면 경고: " + w)
+        self.publish_world()
+
+    def s_P0_01(self):
+        if not self.wait_orders:
+            return super().s_P0_01()
+        self._wait(lambda: self.f.inbox.latest_blueprint() is not None,
+                   "site/blueprint 기다림 (대시보드 지도 편집에서 '현재 지도로 적용')")
+        bp = self.f.inbox.latest_blueprint()
+        self._apply(bp)
+        self.go("P0-02a", f"site/blueprint 수신 ({bp.get('blueprint_id')})")
+
+    def s_P0_06(self):
+        if not self.wait_orders:
+            return super().s_P0_06()
+        self._wait(lambda: self.pending["start"] is not None, "시작 지시 기다림 (음성 \"작업 시작\" 또는 버튼)")
+        o = self.pending["start"]
+        want = o.get("blueprint_id")
+        if want and want != self.blueprint_id:
+            bp = self.f.inbox.latest_blueprint()
+            if bp and bp.get("blueprint_id") == want:
+                self.note(f"시작 지시의 지도 {want} ≠ 지금 공정 지도 {self.blueprint_id} → 새 지도로 다시 검사")
+                self._apply(bp)
+                self.go("P0-02a", f"site/order start 의 지도 {want}")   # pending start 는 남겨 둠 → P0-06 에서 바로 통과
+                return
+            self.operator(f"시작 지시의 지도 {want} 를 받지 못함 (지금 {self.blueprint_id}) — 지도를 다시 적용하세요")
+        self.pending["start"] = None
+        self.go("P1-01", f"site/order start 수신 ({o.get('source')}: {o.get('text') or '-'})")
+
+    def s_P1_05b(self):
+        if not self.wait_orders:
+            return super().s_P1_05b()
+        self._wait(lambda: self.pending["approve"] is not None, "작업 승인 기다림 (음성 \"승인\" 또는 버튼)")
+        o = self.pending["approve"]
+        self.pending["approve"] = None
+        self.go("P2-01", f"관리자 승인 site/order approve ({o.get('source')}: {o.get('text') or '-'})")
 
     # ---------- 연결·응답 (PING)
     def _check_links(self, rids):
@@ -362,7 +480,7 @@ def cmd_run(args):
     procs = spawn(args, world0, logdir) if not args.no_spawn else []
     fleet = None
     try:
-        fleet = Fleet("127.0.0.1", args.port, sorted(world0.robots), args.speed)
+        fleet = Fleet(args.host, args.port, sorted(world0.robots), args.speed)
         end = time.monotonic() + 15
         while time.monotonic() < end and not all(fleet.fresh(r) and r in fleet.pose for r in fleet.rids):
             time.sleep(0.1)
@@ -372,7 +490,7 @@ def cmd_run(args):
         up = [r for r in fleet.rids if fleet.fresh(r)]
         print(f"[{args.scenario}] {pf.SCENARIOS[args.scenario]} — MQTT, 로봇 {len(up)}/4 연결, 배속 {args.speed}, "
               f"브리지 설정 {args.bridge_cfg}")
-        eng = MqttEngine(args.scenario, args.seed, verbose=True, fleet=fleet)
+        eng = MqttEngine(args.scenario, args.seed, verbose=True, fleet=fleet, wait_orders=args.wait_orders)
         t0 = time.monotonic()
         s = eng.run()
         wall = time.monotonic() - t0
@@ -411,7 +529,10 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", default="data/process_sim_mqtt")
     ap.add_argument("--no-save", action="store_true")
+    ap.add_argument("--host", default="127.0.0.1", help="브로커 주소 (--no-spawn 으로 대시보드와 같은 브로커를 쓸 때)")
     ap.add_argument("--port", type=int, default=18831)
+    ap.add_argument("--wait-orders", action="store_true",
+                    help="대시보드 site/blueprint 로 지도를 받고 site/order start·approve·pause·resume 을 기다림")
     ap.add_argument("--speed", type=float, default=5.0, help="배속 (로봇 시계와 하트비트 주기)")
     ap.add_argument("--bridge-cfg", default="{}", help="가짜 로봇의 dgbridge CFG 바꿀 값 (JSON)")
     ap.add_argument("--no-spawn", action="store_true", help="브로커·로봇을 따로 띄운 경우")

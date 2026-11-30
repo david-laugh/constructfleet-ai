@@ -74,6 +74,18 @@
         <label title="보정 파일이 없을 때만 사용. 가정값이다">HFOV(가정) <input type="text" id="hfov" placeholder="기본" size="4"></label>
       </div>
       <div class="row">
+        <label style="width:100%" title="저장된 사전 지도 (data/slam_maps). 비우면 새 지도를 만든다">사전 지도
+          <select id="mapSel"><option value="">없음 (새 지도 만들기)</option></select></label>
+      </div>
+      <div class="row">
+        <label style="width:100%" title="정지할 때 지도를 data/slam_maps/<이름> 으로 저장 (비우면 저장 안 함)">지도 저장 이름
+          <input type="text" id="mapOut" placeholder="예: practice_mechdog-01.msg" size="24"></label>
+      </div>
+      <div class="row">
+        <label title="사전 지도를 늘리지 않고 그 지도 위에서 위치만 추정 (시연 방식)">
+          <input type="checkbox" id="locOnly" checked> 위치만 추정 (지도 고정)</label>
+      </div>
+      <div class="row">
         <button id="btnStart">SLAM 시작</button>
         <button id="btnStop" class="danger">정지</button>
       </div>

@@ -1,0 +1,58 @@
+{
+  "family": "tag36h11",
+  "ids": [
+    6
+  ],
+  "tag_size_m": 0.084,
+  "size_definition": "outer edge of the black square (8x8 modules); white margin excluded",
+  "png": [
+    {
+      "file": "tag36h11_id_06.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 6,
+      "family": "tag36h11",
+      "detected_ids": [
+        6
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    }
+  ],
+  "pdf": {
+    "file": "apriltags_print.pdf",
+    "page_size_pt": [
+      595.276,
+      841.89
+    ],
+    "tags": [
+      {
+        "id": 6,
+        "page": 1,
+        "x_mm": 63.0,
+        "y_mm": 156.5,
+        "size_mm": 84.0,
+        "quiet_mm": 10.5
+      }
+    ],
+    "checks": [
+      {
+        "id": 6,
+        "size_mm": 84.0,
+        "ok": true
+      }
+    ]
+  },
+  "unique_patterns": true,
+  "ok": true
+}
