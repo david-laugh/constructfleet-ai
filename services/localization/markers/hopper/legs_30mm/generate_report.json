@@ -1,0 +1,94 @@
+{
+  "family": "tag36h11",
+  "ids": [
+    8,
+    9
+  ],
+  "tag_size_m": 0.03,
+  "size_definition": "outer edge of the black square (8x8 modules); white margin excluded",
+  "png": [
+    {
+      "file": "tag36h11_id_08.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 8,
+      "family": "tag36h11",
+      "detected_ids": [
+        8
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    },
+    {
+      "file": "tag36h11_id_09.png",
+      "shape": [
+        544,
+        480
+      ],
+      "module_px": 40,
+      "expected_id": 9,
+      "family": "tag36h11",
+      "detected_ids": [
+        9
+      ],
+      "ok": true,
+      "side_px": [
+        320.0,
+        320.0,
+        320.0,
+        320.0
+      ],
+      "square": true,
+      "pattern_ok": true
+    }
+  ],
+  "pdf": {
+    "file": "apriltags_print.pdf",
+    "page_size_pt": [
+      595.276,
+      841.89
+    ],
+    "tags": [
+      {
+        "id": 8,
+        "page": 1,
+        "x_mm": 21.75,
+        "y_mm": 217.25,
+        "size_mm": 30.0,
+        "quiet_mm": 3.75
+      },
+      {
+        "id": 9,
+        "page": 1,
+        "x_mm": 67.25,
+        "y_mm": 217.25,
+        "size_mm": 30.0,
+        "quiet_mm": 3.75
+      }
+    ],
+    "checks": [
+      {
+        "id": 8,
+        "size_mm": 30.0,
+        "ok": true
+      },
+      {
+        "id": 9,
+        "size_mm": 30.0,
+        "ok": true
+      }
+    ]
+  },
+  "unique_patterns": true,
+  "ok": true
+}

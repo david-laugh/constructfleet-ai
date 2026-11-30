@@ -11,7 +11,7 @@
            "haul_plan": [{"task", "material", "from", "to", "to_items": [항목 id], "note"}] — 작업 계획 (임의 기본값, 바꿀 수 있음)
 좌표는 m, 원점은 지도 왼쪽 아래, x 오른쪽·y 위쪽 (RobotPose 와 같은 방향). 방향(heading_deg)은 +x 기준 반시계.
 item 공통: {"id", "kind", "name", "shape", ...}
-    kind  : work(작업구역) material(자재) obstacle(장애물) target(목표 시공 구역) wall(벽·경계선) bucket(블레이드: I 자 날, heading = 미는 방향) robot_start(로봇 출발)
+    kind  : work(작업구역) material(자재) obstacle(장애물) target(목표 시공 구역, material_type wood|box 가 있으면 그 자재를 가져다 둘 자리) wall(벽·경계선) bucket(블레이드: I 자 날, heading = 미는 방향) robot_start(로봇 출발)
             hopper(호퍼 적재소: 양옆 상자 + 병, heading = 로봇이 지나가는 방향, width_m = 상자 안쪽 간격)
             storage(Stockpile Area: ㄷ 자, 실어 온 재료를 붓는 곳, heading = 터진 쪽(입구), width_m = 입구 폭, 깊이 0.75W)
     shape : rect {x,y,w,h} | polygon {points:[[x,y],...]} | circle {cx,cy,r} | polyline {points, thickness}
@@ -34,6 +34,7 @@ POSE_KINDS = ("bucket", "robot_start", "hopper", "storage")
 POSE_WIDTH = {"bucket": 0.3, "hopper": 0.24, "storage": 0.4}   # width_m 기본값
 AREA_KINDS = ("work", "material", "obstacle", "target")
 SHAPES = {"rect", "polygon", "circle", "polyline", "pose"}
+MATERIAL_TYPES = ("wood", "box")   # target 에 가져다 둘 자재: 나무 자재 · 나무 자재 박스
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
@@ -78,6 +79,8 @@ def clean_item(i: dict) -> dict:
                 raise ValueError("폭이 0")
         if kind == "robot_start":
             out["robot_id"] = str(i.get("robot_id") or "")[:20]
+    if kind == "target" and i.get("material_type") in MATERIAL_TYPES:   # 이 자리에 가져다 둘 자재 (planner.py)
+        out["material_type"] = i["material_type"]
     if (kind in ("wall",) and shape != "polyline") or (kind in POSE_KINDS and shape != "pose") \
             or (kind in AREA_KINDS and shape not in ("rect", "polygon", "circle")):
         raise ValueError(f"{KINDS[kind]} 에 쓸 수 없는 모양: {shape}")
@@ -248,7 +251,10 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
     for i in doc["items"]:
         k = i["kind"]
         if k in ("work", "target"):
-            out["zones"].append({"zone_id": i["id"], "kind": k, **area(i)})
+            z = {"zone_id": i["id"], "kind": k, **area(i)}
+            if i.get("material_type"):
+                z["material_type"] = i["material_type"]
+            out["zones"].append(z)
         elif k == "material":
             out["materials"].append({"object_id": i["id"], **area(i)})
         elif k == "obstacle":

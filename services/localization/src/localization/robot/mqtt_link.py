@@ -368,6 +368,17 @@ class MechDogMqttLink(_BridgeAPI):
             time.sleep(0.1)
         return (self.tel or {}).get("gait_state") or "unknown"
 
+    def set_posture(self, height_mm: int, duration_ms: int = 500) -> dict:
+        """Arduino SET_POSTURE (11-29): body height in mm, negative = lower, 0 = default stance, range -25..15.
+        LEGS MOVE. The height is kept while walking. Returns the command_result (status completed / rejected)."""
+        self.wait_telemetry(2.0)
+        cid = self._send("SET_POSTURE", {"height_mm": int(height_mm), "duration_ms": int(duration_ms)})
+        r = self._wait(cid, lambda r: True, 2.0)
+        if r is None:
+            raise BridgeError("no reply to SET_POSTURE")
+        time.sleep(duration_ms / 1000 + 0.2)
+        return r
+
     def ping(self) -> float | None:
         self.wait_telemetry(2.0)
         cid = self._send("PING")

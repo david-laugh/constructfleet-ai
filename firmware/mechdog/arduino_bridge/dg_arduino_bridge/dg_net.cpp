@@ -114,8 +114,8 @@ static int build_status(char *buf, int cap, const CtrlSnap &c) {  // dgmqtt._sta
   cmd_session(sess, sizeof(sess));
   Buf b{buf, cap, 0, true};
   b.add("{\"robot_id\":\"%s\",\"connection\":\"online\",\"node\":\"%s\",\"bridge\":\"%s\",\"src\":\"arduino\","
-        "\"gait\":\"%s\",\"gait_state\":\"%s\",\"boot_id\":\"%s\",\"session_id\":",
-        DGA_ROBOT_ID, DGA_VERSION, DGA_VERSION, gait_name(), gait_state(), g_boot);
+        "\"gait\":\"%s\",\"gait_state\":\"%s\",\"posture_mm\":%d,\"boot_id\":\"%s\",\"session_id\":",
+        DGA_ROBOT_ID, DGA_VERSION, DGA_VERSION, gait_name(), gait_state(), gait_posture_mm(), g_boot);
   b.str(sess);
   b.add(",\"ip\":");
   b.str(wifi_ip());
@@ -200,6 +200,11 @@ static void serial_cmd(const char *s) {
     gait_request_start();
     Serial.printf("DGA EV cmd_gait_on t=%lu backend=%s state=%s\n", (unsigned long)millis(), gait_name(),
                   gait_state());
+  } else if (!strncmp(s, "posture ", 8)) {  // 11-29: body height mm (negative = lower), same as MQTT SET_POSTURE
+    int h = atoi(s + 8);
+    bool ok = gait_ready() && gait_set_posture(h, 500);
+    Serial.printf("DGA EV cmd_posture t=%lu height_mm=%d ok=%d state=%s\n", (unsigned long)millis(), h, (int)ok,
+                  gait_state());
   } else if (!strcmp(s, "offsets")) {
     int8_t o[9];
     servo_offsets_read(o);
@@ -234,7 +239,7 @@ static void serial_cmd(const char *s) {
     Serial.flush();
     esp_restart();
   } else if (*s) {
-    Serial.printf("DGA EV cmd_unknown '%s' (session [hex] | stop | estop | selftest | gait on | offsets [set a,..] | wifi drop | mqtt stop | "
+    Serial.printf("DGA EV cmd_unknown '%s' (session [hex] | stop | estop | selftest | gait on | posture <mm> | offsets [set a,..] | wifi drop | mqtt stop | "
                   "mqtt start | heap | reboot)\n", s);
   }
 }

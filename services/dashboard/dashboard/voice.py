@@ -1,7 +1,9 @@
-"""음성 문장 → 대시보드 명령 해석 (규칙 먼저, 규칙에 안 맞으면 LLM).
+"""음성 문장 → 대시보드 명령 해석 (2026-11-29: LLM 먼저, 규칙은 정지 빠른 길과 LLM 실패 때 대신).
 
 명령은 COMMANDS 6개뿐이다. LLM 도 이 중 하나 또는 "none" 만 낼 수 있다 (structured output).
-"정지" 계열은 LLM 을 거치지 않고 규칙으로 바로 잡는다.
+LLM 이 비슷한 말·돌려 말하기·음성 인식 오타("작업 시자캐", "1억이")까지 명령으로 바꾸고, 말한 로봇 번호도 낸다.
+"정지" 계열("멈", "정지", "스톱" …)은 안전 때문에 LLM 을 기다리지 않고 규칙으로 바로 잡는다 (LLM 은 ~1 s 걸림).
+LLM 이 꺼져 있거나 실패하면 (키 없음·시간 초과·오류) 예전처럼 규칙으로 해석한다.
 """
 from __future__ import annotations
 
@@ -128,31 +130,68 @@ def find_robots(text: str, robot_ids: list[str]) -> list[str]:
 
 # ------------------------------------------------------------------ LLM
 LLM_SYSTEM = """너는 건설현장 로봇 관제 대시보드의 음성 명령 분류기다.
-현장 관리자가 한국어로 말한 문장(음성 인식 결과라 오타가 있을 수 있다)을 아래 명령 중 하나로 분류한다.
+현장 관리자가 한국어로 말한 문장을 아래 명령 중 하나로 분류한다. 문장은 음성 인식 결과라 띄어쓰기·받침이 틀리거나
+비슷한 소리의 다른 단어로 적혀 있을 수 있다 ("시작해" → "시자캐"·"시작 해", "1호기" → "1억이"·"일호기"·"1번").
+글자가 아니라 말한 사람의 뜻으로 고른다. 명령어를 그대로 말하지 않아도 뜻이 같으면 그 명령이다.
 
-- start: 전체 작업(공정)을 처음 시작하라는 지시
-- approve: 로봇이 기다리는 단계를 승인·허가하는 지시
-- pause: 작업을 잠시 멈추고 기다리라는 지시
-- resume: 멈춘 작업을 다시 이어서 하라는 지시
-- stop: 로봇을 당장 멈추라는 지시 (위험, 비상)
-- status: 로봇 상태·배터리를 알려 달라는 질문
-- none: 위 어느 것도 아니거나, 잡담이거나, 확실하지 않음
+- start: 전체 작업(공정)을 처음 시작하라는 지시.
+  예) 작업 시작, 시작하자, 일 시작해, 작업 개시, 출발해, 가동해, 돌려, 투입해, 이제 해 보자, 고고, 스타트, 레츠 고
+- approve: 로봇이 기다리는 단계를 승인·허가하는 지시 (이미 시작된 작업에서 "해도 된다").
+  예) 승인, 허가, 오케이 진행, 좋아 해, 그래 진행해, 확인했어 가, 통과, 괜찮아 들어가, 진행시켜
+- pause: 작업을 잠시 멈추고 그 자리에서 기다리라는 지시 (위험하지 않음, 곧 이어서 함).
+  예) 일시정지, 잠시 대기, 대기해, 홀드, 기다려 봐, 잠깐 쉬어, 숨 좀 돌려, 애들 좀 쉬게 해
+- resume: 멈춘 작업을 다시 이어서 하라는 지시.
+  예) 재개, 다시 해, 계속해, 이어서 해, 하던 거 마저 해, 다시 가, 다시 움직여
+- stop: 로봇을 당장 멈추라는 지시 (위험, 비상, 사람이 다가감, 부딪칠 것 같음).
+  예) 멈춰, 정지, 스톱, 그만, 서, 위험해, 브레이크, 비상, 사람 있어, 부딪힌다
+- status: 로봇 상태·배터리·진행 상황을 알려 달라는 질문.
+  예) 상태 어때, 배터리 몇이야, 잘 되고 있어, 어디까지 했어, 다들 괜찮아
+- none: 위 어느 것도 아님 (잡담, 혼잣말, 다른 사람과의 대화, 뜻을 알 수 없음).
 
-확실하지 않으면 none 을 고른다. 단, 멈추라는 뜻이 조금이라도 있으면 stop 을 고른다."""
+규칙:
+- 멈추라는 뜻이 조금이라도 있으면 stop 을 고른다 (pause 와 헷갈리면 stop).
+- start 와 resume 이 헷갈리면: "다시"·"계속"·"이어서" 가 있으면 resume, 처음 시작이면 start.
+- 확실하지 않으면 none 을 고른다. 잡담을 명령으로 만들지 마라.
+- robots: 문장에서 특정 로봇을 말했으면 그 번호(정수) 목록, 말하지 않았거나 "다들"·"전부" 면 빈 목록.
+  "2호기"·"이호기"·"2번"·"두 번째 로봇"·"로봇 2" 는 2. 모르는 번호는 넣지 않는다.
+- reason 에 왜 그 명령인지 한국어 한 문장."""
 
 LLM_SCHEMA = {
     "type": "object",
     "properties": {
         "command": {"type": "string", "enum": [*COMMANDS, "none"]},
+        "robots": {"type": "array", "items": {"type": "integer"}},
         "reason": {"type": "string"},
     },
-    "required": ["command", "reason"],
+    "required": ["command", "robots", "reason"],
     "additionalProperties": False,
 }
 
 
+@dataclass
+class LlmResult:
+    ok: bool                         # LLM 이 답했음 (False = 키 없음·시간 초과·오류 → 규칙으로 대신)
+    command: str | None = None       # COMMANDS 중 하나, 또는 None ("none" = 명령 아님)
+    robots: list[int] = field(default_factory=list)
+    reason: str = ""
+
+
+def _llm_user(text: str, robots: dict[str, str] | None) -> str:
+    if not robots:
+        return text
+    names = ", ".join(f"{i}번={name}" for i, name in enumerate(robots.values(), 1))
+    return f"현장 로봇: {names}\n문장: {text}"
+
+
+def _parse_llm(data: dict) -> LlmResult:
+    cmd = data.get("command")
+    nums = [int(n) for n in (data.get("robots") or []) if isinstance(n, (int, float)) and 0 < int(n) < 100]
+    reason = str(data.get("reason", ""))[:120]
+    return LlmResult(True, cmd if cmd in COMMANDS else None, nums, reason or ("" if cmd in COMMANDS else "명령 아님"))
+
+
 class LlmInterpreter:
-    """규칙에 안 맞는 문장만 Claude 로 분류한다. 키가 없거나 실패하면 None."""
+    """문장을 Claude 로 분류한다. 키가 없거나 실패하면 LlmResult(ok=False) → 규칙으로 대신."""
 
     def __init__(self, model: str | None = None, timeout_s: float = 8.0):
         self.model = model or os.environ.get("DASHBOARD_LLM_MODEL", "claude-opus-5-5")
@@ -173,9 +212,9 @@ class LlmInterpreter:
     def available(self) -> bool:
         return self.client is not None
 
-    async def classify(self, text: str) -> tuple[str | None, str]:
+    async def classify(self, text: str, robots: dict[str, str] | None = None) -> LlmResult:
         if not self.client:
-            return None, self.error or "LLM 없음"
+            return LlmResult(False, reason=self.error or "LLM 없음")
         import json
         anthropic = self._anthropic
         try:
@@ -183,38 +222,34 @@ class LlmInterpreter:
                 model=self.model,
                 max_tokens=1024,
                 system=LLM_SYSTEM,
-                messages=[{"role": "user", "content": text}],
+                messages=[{"role": "user", "content": _llm_user(text, robots)}],
                 output_config={"effort": "low",
                                "format": {"type": "json_schema", "schema": LLM_SCHEMA}},
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             )
         except anthropic.AuthenticationError:
-            return None, "LLM 키 없음/틀림 (ANTHROPIC_API_KEY)"
+            return LlmResult(False, reason="LLM 키 없음/틀림 (ANTHROPIC_API_KEY)")
         except anthropic.RateLimitError:
-            return None, "LLM 요청 한도 초과"
+            return LlmResult(False, reason="LLM 요청 한도 초과")
         except anthropic.APIStatusError as e:
-            return None, f"LLM 오류 {e.status_code}"
+            return LlmResult(False, reason=f"LLM 오류 {e.status_code}")
         except anthropic.APIConnectionError:
-            return None, "LLM 연결 실패 (인터넷 확인)"
+            return LlmResult(False, reason="LLM 연결 실패 (인터넷 확인)")
         except Exception as e:  # 인증 정보 형식 오류 등 — 음성 해석 실패가 서버를 멈추지 않게
-            return None, f"LLM 실패 ({type(e).__name__})"
+            return LlmResult(False, reason=f"LLM 실패 ({type(e).__name__})")
         if resp.stop_reason == "refusal":
-            return None, "LLM 이 분류를 거절함"
+            return LlmResult(False, reason="LLM 이 분류를 거절함")
         try:
             body = next(b.text for b in resp.content if b.type == "text")
             data = json.loads(body)
         except (StopIteration, ValueError):
-            return None, "LLM 응답 해석 실패"
-        cmd = data.get("command")
-        reason = str(data.get("reason", ""))[:120]
-        if cmd not in COMMANDS:
-            return None, reason or "명령 아님"
-        return cmd, reason
+            return LlmResult(False, reason="LLM 응답 해석 실패")
+        return _parse_llm(data)
 
 
 class GeminiInterpreter:
-    """규칙에 안 맞는 문장만 Gemini 로 분류한다 (LlmInterpreter 와 같은 모양). 키가 없거나 실패하면 None.
+    """문장을 Gemini 로 분류한다 (LlmInterpreter 와 같은 모양). 키가 없거나 실패하면 LlmResult(ok=False).
 
     키: 환경변수 GEMINI_API_KEY (또는 GOOGLE_API_KEY), 없으면 data/secrets/gemini.json {"api_key": "..."}
     (data/ 는 git 에 안 올라감). 모델: DASHBOARD_LLM_MODEL, 기본 gemini-3.5-flash-lite (2026-11 실측: flash 계열은 기한 초과·503, lite 는 0.8~1.7 s).
@@ -245,15 +280,25 @@ class GeminiInterpreter:
     def available(self) -> bool:
         return self.client is not None
 
-    async def classify(self, text: str) -> tuple[str | None, str]:
+    async def classify(self, text: str, robots: dict[str, str] | None = None) -> LlmResult:
+        """503 (서버 혼잡) 이면 0.3 s 뒤 한 번 더 묻는다 (2026-11-29 실측: 12번 중 1번 503)."""
+        r = await self._classify(text, robots)
+        if not r.ok and ("503" in r.reason or "429" in r.reason or "한도" in r.reason):
+            await asyncio.sleep(0.3)
+            r2 = await self._classify(text, robots)
+            if r2.ok:
+                return r2
+        return r
+
+    async def _classify(self, text: str, robots: dict[str, str] | None = None) -> LlmResult:
         if not self.client:
-            return None, self.error or "LLM 없음"
+            return LlmResult(False, reason=self.error or "LLM 없음")
         import json
         errors, types = self._errors, self._types
         try:
             resp = await asyncio.wait_for(self.client.aio.models.generate_content(
                 model=self.model,
-                contents=text,
+                contents=_llm_user(text, robots),
                 config=types.GenerateContentConfig(
                     system_instruction=LLM_SYSTEM,
                     temperature=0,
@@ -265,25 +310,21 @@ class GeminiInterpreter:
             ), self.timeout_s)
         except errors.ClientError as e:
             if e.code in (401, 403) or "API_KEY" in str(e).upper():
-                return None, "LLM 키 없음/틀림 (GEMINI_API_KEY)"
+                return LlmResult(False, reason="LLM 키 없음/틀림 (GEMINI_API_KEY)")
             if e.code == 429:
-                return None, "LLM 요청 한도 초과"
-            return None, f"LLM 오류 {e.code}: {str(getattr(e, 'message', '') or '')[:80]}"
+                return LlmResult(False, reason="LLM 요청 한도 초과")
+            return LlmResult(False, reason=f"LLM 오류 {e.code}: {str(getattr(e, 'message', '') or '')[:80]}")
         except asyncio.TimeoutError:
-            return None, f"LLM 시간 초과 ({self.timeout_s:.0f} s)"
+            return LlmResult(False, reason=f"LLM 시간 초과 ({self.timeout_s:.0f} s)")
         except errors.APIError as e:
-            return None, f"LLM 오류 {e.code}"
+            return LlmResult(False, reason=f"LLM 오류 {e.code}")
         except Exception as e:  # 연결 실패·시간 초과 등 — 음성 해석 실패가 서버를 멈추지 않게
-            return None, f"LLM 실패 ({type(e).__name__})"
+            return LlmResult(False, reason=f"LLM 실패 ({type(e).__name__})")
         try:
             data = json.loads(resp.text or "")
         except ValueError:
-            return None, "LLM 응답 해석 실패"
-        cmd = data.get("command")
-        reason = str(data.get("reason", ""))[:120]
-        if cmd not in COMMANDS:
-            return None, reason or "명령 아님"
-        return cmd, reason
+            return LlmResult(False, reason="LLM 응답 해석 실패")
+        return _parse_llm(data)
 
 
 def gemini_key(key_file: Path) -> str:
@@ -315,17 +356,34 @@ def match_quick(text: str) -> str | None:
 async def interpret(text: str, llm: LlmInterpreter | GeminiInterpreter | None, robots: dict[str, str] | None = None,
                     quick: bool = False) -> Interpretation:
     """robots: {robot_id: 이름}. 주면 "2호기 멈춰" 처럼 말한 로봇만 대상으로 잡는다.
-    quick: 시험 동작 모드 — 규칙에 없으면 짧은 동작 규칙(QUICK_RULES)도 본다 (LLM 은 짧은 동작을 내지 않는다)."""
+    quick: 시험 동작 모드 — 짧은 동작 규칙(QUICK_RULES)도 본다 (LLM 은 짧은 동작을 내지 않는다).
+
+    순서: ① 정지 규칙이 맞으면 LLM 없이 바로 stop (안전) ② LLM 이 뜻으로 분류 (비슷한 말·오타·로봇 번호)
+          ③ LLM 이 없거나 실패하면 규칙. 시험 동작 모드에서 LLM 이 none 이면 짧은 동작 규칙을 한 번 더 본다."""
     text = (text or "").strip()
-    cmd, via, note = match_rules(text), "rule", ""
-    if not cmd and quick:
-        cmd = match_quick(text)
-    if not cmd:
-        if llm is None or not llm.available:
-            return Interpretation(text, None, "none", "규칙에 없는 말 (LLM 꺼짐)")
-        cmd, note = await llm.classify(text)
-        via = "llm" if cmd else "none"
-    it = Interpretation(text, cmd, via, note, names=dict(robots or {}))
-    if cmd in PER_ROBOT and robots:
-        it.robots = find_robots(text, list(robots))
+    names = dict(robots or {})
+    rule = match_rules(text)
+    robot_list: list[str] | None = None
+    if rule == "stop":
+        cmd, via, note = "stop", "rule", "정지는 LLM 없이 바로"
+    elif llm is not None and llm.available and text:
+        r = await llm.classify(text, names or None)
+        if r.ok:
+            cmd, via, note = r.command, ("llm" if r.command else "none"), r.reason
+            if r.command and r.robots and names:
+                ids = list(names)
+                robot_list = [ids[n - 1] for n in r.robots if 0 < n <= len(ids)]
+            if not cmd and quick:
+                cmd = match_quick(text)
+                via = "rule" if cmd else "none"
+        else:   # LLM 실패 → 규칙
+            cmd = rule or (match_quick(text) if quick else None)
+            via, note = ("rule" if cmd else "none"), f"{r.reason} → 규칙으로 해석"
+    else:
+        cmd = rule or (match_quick(text) if quick else None)
+        via = "rule" if cmd else "none"
+        note = "" if cmd else "규칙에 없는 말 (LLM 꺼짐)"
+    it = Interpretation(text, cmd, via, note, names=names)
+    if cmd in PER_ROBOT and names:
+        it.robots = robot_list if robot_list else find_robots(text, list(names))
     return it

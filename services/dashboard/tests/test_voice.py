@@ -91,8 +91,55 @@ def test_gemini_selected_and_parsed(monkeypatch):
 
     async def fake_generate(**kw):   # 네트워크 없이 응답 모양만 흉내
         assert kw["config"].response_mime_type == "application/json"
-        return SimpleNamespace(text='{"command": "pause", "reason": "쉬게 하라는 말"}')
+        return SimpleNamespace(text='{"command": "pause", "robots": [], "reason": "쉬게 하라는 말"}')
     llm.client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=fake_generate)))
     it = asyncio.run(interpret("애들 좀 쉬게 해", llm))
     assert (it.command, it.via) == ("pause", "llm")
     assert asyncio.run(interpret("2호기 멈춰", llm)).via == "rule"   # 정지는 LLM 을 거치지 않음
+
+
+class FakeLlm:
+    """classify 를 흉내: 정해 둔 답을 돌려주고, 받은 문장을 기록."""
+    available = True
+
+    def __init__(self, result):
+        from dashboard.voice import LlmResult
+        self.result = result if isinstance(result, LlmResult) else LlmResult(*result)
+        self.calls = []
+
+    async def classify(self, text, robots=None):
+        self.calls.append((text, robots))
+        return self.result
+
+
+def test_llm_first_even_when_rule_matches():
+    """11-29: 규칙에 맞는 말도 LLM 이 먼저 본다 (비슷한 말을 같은 명령으로)."""
+    llm = FakeLlm((True, "start", [], "작업을 시작하라는 말"))
+    it = asyncio.run(interpret("자 이제 일 시작해 보자", llm))
+    assert (it.command, it.via) == ("start", "llm") and llm.calls
+    llm = FakeLlm((True, None, [], "잡담"))
+    it = asyncio.run(interpret("시작이 반이라던데", llm))   # 규칙은 start 로 잡지만 LLM 이 잡담으로 봄
+    assert (it.command, it.via) == (None, "none")
+
+
+def test_stop_skips_llm():
+    llm = FakeLlm((True, "status", [], "틀린 답"))
+    it = asyncio.run(interpret("잠깐 멈춰", llm))
+    assert (it.command, it.via) == ("stop", "rule") and not llm.calls and it.immediate
+
+
+def test_llm_failure_falls_back_to_rules():
+    llm = FakeLlm((False, None, [], "LLM 시간 초과 (8 s)"))
+    it = asyncio.run(interpret("작업 시작", llm))
+    assert (it.command, it.via) == ("start", "rule") and "규칙" in it.note
+    it = asyncio.run(interpret("오늘 점심 뭐 먹지", llm))
+    assert it.command is None
+
+
+def test_llm_robot_numbers():
+    llm = FakeLlm((True, "pause", [2, 9], "2호기를 잠시 세우라는 말"))
+    it = asyncio.run(interpret("두 번째 녀석 잠깐 쉬게 해", llm, NAMES))
+    assert it.robots == ["mechdog-02"]          # 없는 9번은 버림
+    assert llm.calls[0][1] == NAMES             # LLM 에 로봇 이름표를 같이 줌
+    llm = FakeLlm((True, "start", [2], "시작"))
+    assert asyncio.run(interpret("2호기 작업 시작", llm, NAMES)).robots == []   # 시작은 공정 전체

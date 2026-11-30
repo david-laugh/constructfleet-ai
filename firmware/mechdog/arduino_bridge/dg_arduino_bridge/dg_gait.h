@@ -20,6 +20,18 @@ const char *gait_state();             // "dry" | "off" | "starting" | "ready" | 
 bool gait_request_start();            // serial `gait on`; false if refused (DRY: no-op true)
 void gait_move(int step_mm, int turn_deg);  // control task
 void gait_stop_now();                 // any task: move(0, 0) as soon as possible
+// SET_POSTURE body height range [mm] = the factory MicroPython set_posture limits (control_timing ct_config).
+// Defined here so the build does not depend on the local config.h (which is not committed); config.h may override.
+#ifndef DGA_POSTURE_MIN_MM
+#define DGA_POSTURE_MIN_MM -25
+#endif
+#ifndef DGA_POSTURE_MAX_MM
+#define DGA_POSTURE_MAX_MM 15
+#endif
+// 11-29: body height in mm (negative = lower, 0 = default stance), range DGA_POSTURE_MIN/MAX_MM above.
+// Any task; the GAIT task applies it (only when ready). Kept while walking. false = out of range.
+bool gait_set_posture(int height_mm, int duration_ms);
+int gait_posture_mm();                // last applied height (0 after `gait on`)
 
 struct GaitStats {
   uint32_t applied;                   // backend calls

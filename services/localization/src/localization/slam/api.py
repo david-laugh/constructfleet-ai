@@ -92,6 +92,9 @@ class StartReq(BaseModel):
     max_frames: int | None = None
     hfov_deg: float | None = None
     loop_detector: bool = True
+    map_in: str | None = None        # 11-30: prior map in data/slam_maps (relocalisation)
+    localize_only: bool = False      # with map_in: do not extend the map (demo mode)
+    map_out: str | None = None       # save the final map to data/slam_maps/<name> when the run ends (stop)
 
 
 def make_router(settings) -> tuple[APIRouter, SlamManager]:
@@ -118,6 +121,20 @@ def make_router(settings) -> tuple[APIRouter, SlamManager]:
     def sources():
         return frames.list_sources(Path(settings.data_dir))
 
+    @r.get("/api/slam/maps")
+    def maps():
+        """Saved prior maps (data/slam_maps/*.msg) with their build metadata when present."""
+        import json as _json
+        d = Path(settings.data_dir) / "slam_maps"
+        out = []
+        for f in sorted(d.glob("*.msg")) if d.is_dir() else []:
+            meta = d / (f.name + ".json")
+            m = _json.loads(meta.read_text(encoding="utf-8")) if meta.is_file() else {}
+            out.append({"name": f.name, "size": f.stat().st_size, "valid": m.get("valid"),
+                        "keyframes": (m.get("final_map") or {}).get("keyframes"),
+                        "landmarks": (m.get("final_map") or {}).get("landmarks"), "source": m.get("source")})
+        return out
+
     @r.get("/api/slam/engine")
     def engine():
         return probe_engine(engine_address())
@@ -125,8 +142,12 @@ def make_router(settings) -> tuple[APIRouter, SlamManager]:
     @r.post("/api/slam/start")
     def start(req: StartReq):
         try:
+            if req.localize_only and not req.map_in:
+                raise RuntimeError("localize_only needs map_in (a prior map)")
             run = mgr.start(RunOptions(source=req.source, speed=req.speed, max_frames=req.max_frames,
-                                       hfov_deg=req.hfov_deg, loop_detector=req.loop_detector))
+                                       hfov_deg=req.hfov_deg, loop_detector=req.loop_detector,
+                                       map_in=req.map_in or None, mapping=not req.localize_only,
+                                       map_out=req.map_out or None))
         except RuntimeError as exc:
             raise HTTPException(409, str(exc))
         return {"run_id": run.run_id}

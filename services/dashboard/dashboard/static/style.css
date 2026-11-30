@@ -293,66 +293,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .scn li.cur { color: var(--text); font-weight: 700; }
 .scn.paused li.cur { color: #ffd88a; }
 .scn.failed li.cur { color: #ff8a8a; }
-
-/* 도면에서 새 지도 · 작업 계획 */
-.concepts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
-.dwg-up { display: inline-block; margin-bottom: 4px; }
-.plan .plan-row { border-top: 1px solid var(--line, rgba(255,255,255,.08)); padding: 6px 0; display: grid; gap: 4px; }
-.plan .plan-row:first-child { border-top: 0; }
-.plan .plan-task { font-weight: 700; }
-.plan .plan-ids { font-size: 11px; }
-
-/* ================================================================ 모바일 (좁은 화면, app.js fit() 이 body.mobile 을 붙임)
-   한 화면 세로 배치: 정지 + 음성(위에 고정) → 로봇 4대 → 도면 + 로봇 위치 → 명령·시험 동작 → 작업 진척 → 알림 기록.
-   지도 편집은 PC 에서만. */
-#mbar { display: none; }
-body.mobile { overflow-x: hidden; overflow-y: auto; height: auto; }
-body.mobile #stage { position: static; width: auto; height: auto; transform: none !important; padding: 8px 12px 28px; gap: 10px; }
-body.mobile header { order: 0; flex-wrap: wrap; gap: 6px; }
-body.mobile h1 { font-size: 18px; }
-body.mobile .modes, body.mobile #editor { display: none !important; }
-body.mobile .badges { gap: 4px; flex-wrap: wrap; }
-body.mobile .badge { padding: 3px 8px; font-size: 11px; }
-body.mobile #mbar { order: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: sticky; top: 0; z-index: 30;
-  margin: 0 -12px; padding: 8px 12px; background: rgba(11, 13, 17, .94); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
-body.mobile #mbar .stop { margin: 0; padding: 14px 6px; font-size: 20px; letter-spacing: .15em; }
-body.mobile #mbar .mic { margin: 0; padding: 14px 6px; font-size: 16px; }
-body.mobile #mbar small { display: none; }
-body.mobile main.grid { display: contents; }          /* 카드들을 #stage 한 줄로 꺼내 순서를 정한다 */
-body.mobile .stages { order: 6; }
-body.mobile .card { padding: 12px; }
-body.mobile h2 { margin-bottom: 8px; }
-/* 로봇 4대: 2 × 2 */
-body.mobile main.grid > .card:first-child { order: 3; }
-body.mobile .robots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; overflow: visible; }
-body.mobile .robot { padding: 8px 10px 8px 14px; min-width: 0; }
-body.mobile .robot .top { font-size: 13px; }
-body.mobile .robot .top .muted { display: none; }
-body.mobile .robot .volt { font-size: 19px; }
-body.mobile .robot .meta { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* 도면 + 로봇 위치 */
-body.mobile .view-card { order: 4; }
-body.mobile .view-card h2 { flex-wrap: wrap; }
-body.mobile .twin-wrap { flex: none; aspect-ratio: 1.06; }
-body.mobile .twin-info { flex-basis: 100%; margin-left: 0; }
-body.mobile .cam-view { flex: none; aspect-ratio: 1; }
-/* 명령 (정지·음성은 위 막대로 옮김) */
-body.mobile .controls { order: 5; overflow: visible; }
-body.mobile .controls > h2 { display: none; }
-body.mobile .cmds { margin-top: 0; }
-body.mobile .cmds .secondary, body.mobile #latency { display: none; }
-body.mobile .heard { margin-top: 8px; }
-/* 작업 진척 · 알림 */
-body.mobile .stage-row { grid-template-columns: repeat(4, 1fr); }
-body.mobile .logcard { order: 7; }
-body.mobile .log { max-height: 240px; }
-body.mobile .log li { gap: 8px; }
-body.mobile .fall-alert { position: fixed; top: 8px; left: 8px; right: 8px; transform: none; width: auto; }
-.m-only { display: none; }
-body.mobile .m-only { display: block; }
-body.mobile .logcard h2::after { content: " · 알림"; }
-.plan-view { margin: 10px 0 0; padding-left: 20px; font-size: 13px; }
-.plan-view li { padding: 3px 0; border-top: 1px solid var(--line); }
-.plan-view li:first-child { border-top: 0; }
-.plan-view b { margin-right: 6px; }
-.plan-view .muted { font-size: 12px; }
+.plan-note { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow-y: auto; }
+.plan-note .warn { color: var(--warn); }
+#planAi { margin-top: 6px; }

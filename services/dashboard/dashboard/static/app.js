@@ -118,12 +118,16 @@ $("fallAck").onclick = () => {
 };
 
 // ---------------------------------------------------------------- 공정 단계
+// 공정 엔진 status (process_mqtt --wait-orders 는 waiting_order·paused 도 보냄, 11-29)
+const PROC_STATUS = { running: "진행 중", waiting_order: "지시 기다림", paused: "일시정지", waiting_operator: "관리자 판단 대기",
+  waiting_robots: "로봇 기다림", done: "끝", stuck: "멈춤(진행 안 됨)" };
 function showProcess(p) {
   const cur = p && p.state_id ? p.state_id.slice(0, 2) : null;
   const idx = STAGES.indexOf(cur);
   $("stages").innerHTML = STAGES.map((s, i) =>
     `<div class="stage ${i < idx ? "done" : i === idx ? "now" : ""}">${s}</div>`).join("");
-  $("stageText").textContent = p ? `${p.state_id} · ${p.status || ""} ${p.reason ? "· " + p.reason : ""}` : "공정 상태 없음";
+  const st = p ? (PROC_STATUS[p.status] || p.status || "") : "";
+  $("stageText").textContent = p ? `${p.state_id} · ${st} ${p.reason ? "· " + p.reason : ""}` : "공정 상태 없음";
 }
 
 // ---------------------------------------------------------------- 카메라

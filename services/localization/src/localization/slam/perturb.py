@@ -4,6 +4,7 @@
 
 control   re-encoded with the same JPEG quality as the other variants, nothing else changed
 half_fps  every 2nd frame dropped (inter-frame motion x2, frame interval x2)
+fps_div3 / fps_div4  keep every 3rd / 4th frame (~2.7 / ~2 fps: what the PC hotspot delivered on 11-30)
 shake     gait-like camera rotation added per frame: roll (about the optical axis) and pitch (vertical image shift),
           2 Hz sinusoid + noise, sized so that the frame-to-frame roll / pitch p90 match the walking recording
           (C: roll p90 2.7 deg, pitch p90 1.5 deg). A rotation about the camera centre is exactly a homography
@@ -46,6 +47,8 @@ def derive(settings, rec: str, kind: str, seed: int = 0) -> Path:
     idx = [json.loads(x) for x in (src / "frames.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     if kind == "half_fps":
         idx = idx[::2]
+    elif kind in ("fps_div3", "fps_div4"):   # 11-30: hotspot camera delivers ~2.5 fps instead of ~8 fps
+        idx = idx[::int(kind[-1])]
     cam = CameraModel.load(settings.resolved_calibration_file())
     K = cam.K
     rng = np.random.default_rng(seed)
@@ -88,7 +91,7 @@ def derive(settings, rec: str, kind: str, seed: int = 0) -> Path:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("recording")
-    ap.add_argument("--kind", required=True, choices=["control", "half_fps", "shake", "blur"])
+    ap.add_argument("--kind", required=True, choices=["control", "half_fps", "fps_div3", "fps_div4", "shake", "blur"])
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     print(derive(Settings.from_env(), a.recording, a.kind, a.seed))

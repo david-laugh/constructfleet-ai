@@ -7,7 +7,10 @@
       "role_in_fleet": "reference",
       "mqtt": {"user": "mechdog-01", "client_id": "mechdog-01", "secret_ref": "data/secrets/mqtt.json#robot"},
       "network": {"main_board_ip": null, "main_board_ip_note": "DHCP on the lab router (e.g. 172.30.1.32 on 2026-11-11); not fixed"},
-      "camera": {"url": "http://192.168.5.1:81/stream", "ap_ssid": "HW_ESP32S3CAM", "ap_bssid": null, "pc_interface": null},
+      "camera": {"url": "http://192.168.5.1:81/stream", "ap_ssid": "HW_ESP32S3CAM", "ap_bssid": "a0-85-e3-f6-05-a9", "pc_interface": null,
+                 "sta": {"ssid": "HiwonderESP", "mac": "a0:85:e3:f6:05:a8", "mdns_host": "esp-s3-eye-unknown-f605a8.local",
+                         "url": "http://esp-s3-eye-unknown-f605a8.local:81/stream",
+                         "note": "factory firmware joins SSID HiwonderESP as STA (PC Windows hotspot, 2.4 GHz, WPA2); IP is DHCP and changes, use the mDNS host. Verified 2026-11-30"}},
       "calibration": {
         "camera_intrinsics": {"file": "data/calibrations/mechdog-01.json", "provenance": "measured", "note": "principal point assumed at the image centre"},
         "sonar": {"a": 0.9438, "b": 5.21, "provenance": "measured", "source": "dgbridge.CFG sonar_a / sonar_b (mechdog-01, 10-76.2 cm)"},
@@ -20,11 +23,19 @@
       "role_in_fleet": "member",
       "mqtt": {"user": "mechdog-02", "client_id": "mechdog-02", "secret_ref": "data/secrets/mqtt.json#mechdog-02"},
       "network": {"main_board_ip": null},
-      "camera": {"url": null, "ap_ssid": null, "ap_bssid": null, "pc_interface": null},
+      "camera": {"url": "http://esp-s3-eye-unknown-860a1c.local:81/stream", "ap_ssid": "HW_ESP32S3CAM", "ap_bssid": null, "pc_interface": null,
+                 "url_note": "STA via the PC hotspot (its own AP is also 192.168.5.1, same as mechdog-01, so the AP URL cannot tell them apart)",
+                 "sta": {"ssid": "HiwonderESP", "mac": "8c:bf:ea:86:0a:1c", "mdns_host": "esp-s3-eye-unknown-860a1c.local",
+                         "url": "http://esp-s3-eye-unknown-860a1c.local:81/stream",
+                         "note": "identified by the user on 2026-11-30 (hotspot IP 192.168.137.228 at that time); IP is DHCP and changes"}},
       "calibration": {
-        "camera_intrinsics": {"file": null, "provenance": "missing"},
+        "camera_intrinsics": {"file": "data/calibrations/mechdog-01.json", "inherits_from": "mechdog-01", "provenance": "copied_not_measured",
+                              "note": "same camera model; the user chose to reuse mechdog-01 values (2026-11-30). Measure before precision use"},
         "sonar": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
         "motion": {"inherits_from": "mechdog-01", "provenance": "copied_not_measured"},
+        "servo_offsets": {"values_us": [-2, 9, -59, 20, -14, 5, 58, 2, -45], "order": "steer, servo1..servo8 (firmware `offsets set`)",
+                          "inherits_from": "mechdog-01", "provenance": "copied_not_measured",
+                          "note": "written to NVS over USB on 2026-11-30 at the user's request (board had none); check the standing pose"},
         "camera_extrinsics": {"provenance": "assumed"}
       }
     },

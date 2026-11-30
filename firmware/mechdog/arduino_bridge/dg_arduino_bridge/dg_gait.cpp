@@ -40,12 +40,22 @@ static bool backend_begin() {
 static void backend_move(int step, int turn) {
   g_kin.move(step * DGA_GAIT_STEP_SCALE, turn * DGA_GAIT_TURN_SCALE * 3.14159265f / 180.0f);
 }
+// 11-29: body height (vendor MicroPython set_posture -> quad_kinematics set_pose, position.z in mm, 0 = default
+// stance). Member 03 measured on 11-11 (MicroPython) that a lowered body is kept while walking.
+static void backend_posture(int height_mm, int ms) {
+  mech_pose_t p = {};
+  p.position.z = (float)height_mm;
+  g_kin.set_pose(p, ms);
+}
 static const char *BACKEND = "hiwonder";
 static const bool AUTO_START = false;
 #else
 static bool backend_begin() { return true; }
 static void backend_move(int step, int turn) {
   Serial.printf("DGA EV gait t=%lu dry step=%d turn=%d\n", (unsigned long)millis(), step, turn);
+}
+static void backend_posture(int height_mm, int ms) {
+  Serial.printf("DGA EV gait t=%lu dry posture=%d ms=%d\n", (unsigned long)millis(), height_mm, ms);
 }
 static const char *BACKEND = "dry";
 static const bool AUTO_START = true;
@@ -57,6 +67,10 @@ static std::atomic<uint32_t> g_ver{0};
 static std::atomic<int64_t> g_t_want{0};
 static GaitStats g_gs{};
 static portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
+// posture request: bits 0..15 height (int16), 16..31 duration ms; g_pver marks a new request
+static std::atomic<uint32_t> g_pwant{0};
+static std::atomic<uint32_t> g_pver{0};
+static std::atomic<int> g_height{0};
 
 static inline uint32_t pack(int step, int turn) {
   return (uint32_t)(uint16_t)(int16_t)step | ((uint32_t)(uint16_t)(int16_t)turn << 16);
@@ -96,6 +110,16 @@ bool gait_request_start() {
   return true;
 }
 
+bool gait_set_posture(int height_mm, int duration_ms) {
+  if (height_mm < DGA_POSTURE_MIN_MM || height_mm > DGA_POSTURE_MAX_MM) return false;
+  if (duration_ms < 100) duration_ms = 100;
+  if (duration_ms > 3000) duration_ms = 3000;
+  g_pwant.store((uint32_t)(uint16_t)(int16_t)height_mm | ((uint32_t)(uint16_t)duration_ms << 16));
+  g_pver.fetch_add(1);
+  return true;
+}
+int gait_posture_mm() { return g_height.load(); }
+
 GaitStats gait_stats() {
   portENTER_CRITICAL(&g_mux);
   GaitStats s = g_gs;
@@ -106,6 +130,7 @@ GaitStats gait_stats() {
 static void gait_task(void *) {
   if (AUTO_START) g_state.store(backend_begin() ? G_DRY : G_OFF);
   uint32_t seen = g_ver.load();
+  uint32_t pseen = g_pver.load();
   for (;;) {
     if (g_start_req.exchange(false) && g_state.load() != G_READY) {
       g_state.store(G_STARTING);
@@ -115,6 +140,8 @@ static void gait_task(void *) {
       g_state.store(ok ? G_READY : G_NO_OFFSETS);
       seen = g_ver.load();  // anything wanted before the start is discarded: the robot starts standing still
       g_want.store(pack(0, 0));
+      g_height.store(0);       // backend_begin() stands in the default pose
+      pseen = g_pver.load();   // a posture wanted before the start is discarded too
       Serial.printf("DGA EV gait_state t=%lu state=%s\n", (unsigned long)millis(), gait_state());
     }
     uint32_t ver = g_ver.load();
@@ -136,6 +163,17 @@ static void gait_task(void *) {
       portEXIT_CRITICAL(&g_mux);
     } else if (ver != seen) {
       seen = ver;  // not ready: nothing is driven; the value is dropped (never replayed after `gait on`)
+    }
+    uint32_t pv = g_pver.load();
+    if (pv != pseen) {
+      pseen = pv;
+      uint32_t w = g_pwant.load();
+      int h = (int16_t)(w & 0xFFFF), ms = (int)(w >> 16);
+      if (gait_ready()) {
+        backend_posture(h, ms);
+        g_height.store(h);
+        Serial.printf("DGA EV gait_posture t=%lu height_mm=%d ms=%d\n", (unsigned long)millis(), h, ms);
+      }
     }
     vTaskDelay(pdMS_TO_TICKS(DGA_GAIT_POLL_MS));
   }
