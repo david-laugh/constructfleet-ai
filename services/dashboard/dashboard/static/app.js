@@ -306,10 +306,24 @@ function addLog(m) {
   while ($("log").children.length > 200) $("log").lastChild.remove();
 }
 
-// 1280×880 기준 화면을 창에 꽉 맞춤 (스크롤 없음, 가운데 정렬)
+// PC: 1280×880 기준 화면을 창에 꽉 맞춤 (스크롤 없음, 가운데 정렬)
+// 모바일(좁은 화면·세로 태블릿): 한 줄 세로 배치(style.css body.mobile), 정지·음성 버튼은 위 막대(#mbar)로 옮김
+const isMobile = () => innerWidth < 760 || (innerWidth < 1000 && innerHeight > innerWidth * 1.2);
+const mbarHome = { btnStop: null, mic: null };
+function mobileBar(on) {
+  ["btnStop", "mic"].forEach((id) => {
+    const b = $(id);
+    if (on && b.parentElement.id !== "mbar") { mbarHome[id] = [b.parentElement, b.nextSibling]; $("mbar").appendChild(b); }
+    if (!on && b.parentElement.id === "mbar" && mbarHome[id]) mbarHome[id][0].insertBefore(b, mbarHome[id][1]);
+  });
+}
 function fit() {
+  const mob = isMobile(), st = $("stage");
+  if (mob && document.body.dataset.mode === "editor") document.querySelector('.mode[data-mode="monitor"]').click();
+  document.body.classList.toggle("mobile", mob);
+  mobileBar(mob);
+  if (mob) { st.style.transform = ""; return; }
   const W = 1280, H = 880, s = Math.min(innerWidth / W, innerHeight / H);
-  const st = $("stage");
   st.style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(innerHeight - H * s) / 2}px) scale(${s})`;
 }
 addEventListener("resize", fit); fit();

@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3050" height="2730" viewBox="0 0 3050 2730" data-field-mm="3050x2730">
+<title>파빌리온 도면 (3050×2730 mm)</title>
+<style>
+  text { font-family: 'Malgun Gothic','Noto Sans KR','Apple SD Gothic Neo',sans-serif; fill: #111; paint-order: stroke; stroke: #fff; stroke-width: 10px; stroke-linejoin: round; }
+  .muted { fill: #555; }
+  .border { fill: none; stroke: #000; stroke-width: 14; }
+  .frame { fill: #fff; stroke: #000; stroke-width: 6; }
+  .thin { fill: none; stroke: #222; stroke-width: 3; }
+  .thick { fill: none; stroke: #000; stroke-width: 9; }
+  .solid { fill: #111; stroke: #111; stroke-width: 2; }
+  .wall { fill: none; stroke: #000; stroke-width: 12; }
+  .grid { stroke: #777; stroke-width: 3; stroke-dasharray: 60 14 8 14; }
+  .bubble { fill: #fff; stroke: #000; stroke-width: 4; }
+  .dim { stroke: #333; stroke-width: 2.5; }
+  .dimtick { stroke: #000; stroke-width: 4; }
+  .hidden { fill: none; stroke: #444; stroke-width: 4; stroke-dasharray: 30 18; }
+  .zone { fill: none; stroke: #666; stroke-width: 4; stroke-dasharray: 12 12; }
+  .slot { fill: #fafafa; stroke: #444; stroke-width: 3; }
+  .box { fill: url(#cross); stroke: #000; stroke-width: 5; }
+  .grade { fill: url(#dots); stroke: #999; stroke-width: 3; stroke-dasharray: 4 10; }
+  .dots { fill: url(#dots); }
+  .pour { fill: url(#hatch); stroke: #000; stroke-width: 6; }
+  .pour.light { stroke-width: 4; }
+  .pour.rack { fill: url(#cross); }
+  .survey { fill: none; stroke: #000; stroke-width: 3; }
+  .flow { stroke: #000; stroke-width: 5; }
+  .timber { stroke: #8a6a3a; stroke-width: 9; stroke-linecap: round; }
+  .drop { fill: #fff; stroke: #000; stroke-width: 4; stroke-dasharray: 16 8; }
+</style>
+<defs>
+  <pattern id="hatch" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="40" height="40" fill="#fff"/><line x1="0" y1="0" x2="0" y2="40" stroke="#555" stroke-width="4"/></pattern>
+  <pattern id="cross" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="40" height="40" fill="#fff"/><path d="M0 0V40M0 0H40" stroke="#777" stroke-width="3"/></pattern>
+  <pattern id="dots" width="40" height="40" patternUnits="userSpaceOnUse">
+    <circle cx="20" cy="20" r="3.2" fill="#bbb"/></pattern>
+  <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+    <path d="M0,0 L10,5 L0,10 Z" fill="#000"/></marker>
+</defs>
+<rect width="3050" height="2730" fill="#fff"/>
+<rect class="grade" x="800" y="430" width="1800" height="1400" />
+<rect class="wall" x="1000" y="630" width="1400" height="1000" />
+<rect class="hidden" x="750" y="380" width="1900" height="1500" />
+<text class="muted" x="1700" y="340" font-size="32" text-anchor="middle" font-weight="400" dominant-baseline="middle">지붕선 (ROOF LINE, 처마 250)</text>
+<rect class="pour" x="850" y="1480" width="300" height="300" />
+<rect class="solid" x="940" y="1570" width="120" height="120" />
+<text class="txt" x="770" y="1840" font-size="40" text-anchor="middle" font-weight="700" dominant-baseline="middle">F1</text>
+<rect class="pour" x="2250" y="1480" width="300" height="300" />
+<rect class="solid" x="2340" y="1570" width="120" height="120" />
+<text class="txt" x="2630" y="1840" font-size="40" text-anchor="middle" font-weight="700" dominant-baseline="middle">F2</text>
+<rect class="pour" x="2250" y="480" width="300" height="300" />
+<rect class="solid" x="2340" y="570" width="120" height="120" />
+<text class="txt" x="2630" y="420" font-size="40" text-anchor="middle" font-weight="700" dominant-baseline="middle">F3</text>
+<rect class="pour" x="850" y="480" width="300" height="300" />
+<rect class="solid" x="940" y="570" width="120" height="120" />
+<text class="txt" x="770" y="420" font-size="40" text-anchor="middle" font-weight="700" dominant-baseline="middle">F4</text>
+<text class="txt" x="1700" y="1050" font-size="64" text-anchor="middle" font-weight="700" dominant-baseline="middle">파빌리온 (PAVILION)</text>
+<text class="muted" x="1700" y="1150" font-size="38" text-anchor="middle" font-weight="400" dominant-baseline="middle">목조 데크 1,400 × 1,000 · 기둥 4</text>
+<circle class="survey" cx="1000" cy="1630" r="26"/>
+<line class="survey" x1="960" y1="1630" x2="1040" y2="1630"/>
+<line class="survey" x1="1000" y1="1670" x2="1000" y2="1590"/>
+<circle class="survey" cx="1000" cy="630" r="26"/>
+<line class="survey" x1="960" y1="630" x2="1040" y2="630"/>
+<line class="survey" x1="1000" y1="670" x2="1000" y2="590"/>
+<circle class="survey" cx="2400" cy="1630" r="26"/>
+<line class="survey" x1="2360" y1="1630" x2="2440" y2="1630"/>
+<line class="survey" x1="2400" y1="1670" x2="2400" y2="1590"/>
+<circle class="survey" cx="2400" cy="630" r="26"/>
+<line class="survey" x1="2360" y1="630" x2="2440" y2="630"/>
+<line class="survey" x1="2400" y1="670" x2="2400" y2="590"/>
+<text class="muted" x="1150" y="1970" font-size="34" text-anchor="start" font-weight="400" dominant-baseline="middle">F1–F4 독립기초 300 × 300 · ⊕ 측량·촬영 지점</text>
+<rect class="drop" x="1550" y="1350" width="300" height="180" />
+<line class="timber" x1="1580" y1="1465" x2="1820" y2="1465"/>
+<line class="timber" x1="1580" y1="1440" x2="1820" y2="1440"/>
+<line class="timber" x1="1580" y1="1415" x2="1820" y2="1415"/>
+<text class="txt" x="1700" y="1315" font-size="30" text-anchor="middle" font-weight="700" dominant-baseline="middle">목재 하역 (데크)</text>
+<line class="grid" x1="1000" y1="1970" x2="1000" y2="210"/>
+<circle class="bubble" cx="1000" cy="150" r="55"/>
+<text class="txt" x="1000" y="150" font-size="50" text-anchor="middle" font-weight="700" dominant-baseline="middle">X1</text>
+<line class="grid" x1="2400" y1="1970" x2="2400" y2="210"/>
+<circle class="bubble" cx="2400" cy="150" r="55"/>
+<text class="txt" x="2400" y="150" font-size="50" text-anchor="middle" font-weight="700" dominant-baseline="middle">X2</text>
+<line class="grid" x1="210" y1="1630" x2="2930" y2="1630"/>
+<circle class="bubble" cx="150" cy="1630" r="55"/>
+<text class="txt" x="150" y="1630" font-size="50" text-anchor="middle" font-weight="700" dominant-baseline="middle">Y1</text>
+<line class="grid" x1="210" y1="630" x2="2930" y2="630"/>
+<circle class="bubble" cx="150" cy="630" r="55"/>
+<text class="txt" x="150" y="630" font-size="50" text-anchor="middle" font-weight="700" dominant-baseline="middle">Y2</text>
+<line class="dim" x1="1000" y1="270" x2="2400" y2="270"/>
+<line class="dimtick" x1="978" y1="292" x2="1022" y2="248"/>
+<line class="dimtick" x1="2378" y1="292" x2="2422" y2="248"/>
+<text class="txt" x="1700" y="232" font-size="40" text-anchor="middle" font-weight="400" dominant-baseline="middle">1,400</text>
+<line class="dim" x1="270" y1="1630" x2="270" y2="630"/>
+<line class="dimtick" x1="248" y1="1652" x2="292" y2="1608"/>
+<line class="dimtick" x1="248" y1="652" x2="292" y2="608"/>
+<text class="txt" x="232" y="1130" font-size="40" text-anchor="middle" font-weight="400" dominant-baseline="middle" transform="rotate(-90 232 1130)">1,000</text>
+<line class="dim" x1="0" y1="45" x2="3050" y2="45"/>
+<line class="dimtick" x1="-22" y1="67" x2="22" y2="23"/>
+<line class="dimtick" x1="3028" y1="67" x2="3072" y2="23"/>
+<text class="txt" x="1525" y="83" font-size="40" text-anchor="middle" font-weight="400" dominant-baseline="middle">현장 3,050</text>
+<line class="dim" x1="45" y1="2730" x2="45" y2="0"/>
+<line class="dimtick" x1="23" y1="2752" x2="67" y2="2708"/>
+<line class="dimtick" x1="23" y1="22" x2="67" y2="-22"/>
+<text class="txt" x="83" y="1365" font-size="40" text-anchor="middle" font-weight="400" dominant-baseline="middle" transform="rotate(-90 83 1365)">현장 2,730</text>
+<rect class="border" x="0" y="0" width="3050" height="2730" />
+<circle class="thin" cx="2900" cy="470" r="70"/>
+<path class="solid" d="M2900,375 L2868,510 L2900,480 Z"/>
+<path class="thin" fill="none" d="M2900,375 L2932,510 L2900,480"/>
+<text class="txt" x="2900" y="335" font-size="48" text-anchor="middle" font-weight="700" dominant-baseline="middle">N</text>
+<rect class="frame" x="2280" y="2420" width="760" height="300" />
+<text class="muted" x="2300" y="2457.5" font-size="30" text-anchor="start" font-weight="400" dominant-baseline="middle">공사명</text>
+<text class="txt" x="2450" y="2457.5" font-size="36" text-anchor="start" font-weight="400" dominant-baseline="middle">Dogistics 현장 시공 시연</text>
+<line class="thin" x1="2280" y1="2495" x2="3040" y2="2495"/>
+<text class="muted" x="2300" y="2532.5" font-size="30" text-anchor="start" font-weight="400" dominant-baseline="middle">도면명</text>
+<text class="txt" x="2450" y="2532.5" font-size="42" text-anchor="start" font-weight="700" dominant-baseline="middle">파빌리온 배치·기초 평면도</text>
+<line class="thin" x1="2280" y1="2570" x2="3040" y2="2570"/>
+<text class="muted" x="2300" y="2607.5" font-size="30" text-anchor="start" font-weight="400" dominant-baseline="middle">축척</text>
+<text class="txt" x="2450" y="2607.5" font-size="36" text-anchor="start" font-weight="400" dominant-baseline="middle">1 : 1 (현장)  ·  모형 1 : 20  ·  단위 mm</text>
+<line class="thin" x1="2280" y1="2645" x2="3040" y2="2645"/>
+<text class="muted" x="2300" y="2682.5" font-size="30" text-anchor="start" font-weight="400" dominant-baseline="middle">도면번호</text>
+<text class="txt" x="2450" y="2682.5" font-size="36" text-anchor="start" font-weight="400" dominant-baseline="middle">A-101    2026-11-27    Part A</text>
+<line class="thin" x1="2430" y1="2720" x2="2430" y2="2420"/>
+<rect class="solid" x="2290" y="2366" width="100" height="24" />
+<rect class="thin" x="2390" y="2366" width="100" height="24" />
+<rect class="solid" x="2490" y="2366" width="100" height="24" />
+<rect class="thin" x="2590" y="2366" width="100" height="24" />
+<rect class="solid" x="2690" y="2366" width="100" height="24" />
+<text class="txt" x="2290" y="2332" font-size="32" text-anchor="middle" font-weight="400" dominant-baseline="middle">0</text>
+<text class="txt" x="2490" y="2332" font-size="32" text-anchor="middle" font-weight="400" dominant-baseline="middle">200</text>
+<text class="txt" x="2790" y="2332" font-size="32" text-anchor="start" font-weight="400" dominant-baseline="middle">500 mm</text>
+<rect class="frame" x="2280" y="2010" width="760" height="290" />
+<text class="txt" x="2280" y="1972" font-size="36" text-anchor="start" font-weight="700" dominant-baseline="middle">작업 계획</text>
+<text class="muted" x="2325" y="2039" font-size="28" text-anchor="middle" font-weight="400" dominant-baseline="middle">순서</text>
+<text class="muted" x="2385" y="2039" font-size="29" text-anchor="start" font-weight="400" dominant-baseline="middle">작업</text>
+<text class="muted" x="2570" y="2039" font-size="28" text-anchor="start" font-weight="400" dominant-baseline="middle">내용</text>
+<line class="thin" x1="2280" y1="2068" x2="3040" y2="2068"/>
+<text class="txt" x="2325" y="2097" font-size="28" text-anchor="middle" font-weight="400" dominant-baseline="middle">1</text>
+<text class="txt" x="2385" y="2097" font-size="29" text-anchor="start" font-weight="700" dominant-baseline="middle">버켓 운반</text>
+<text class="txt" x="2570" y="2097" font-size="28" text-anchor="start" font-weight="400" dominant-baseline="middle">탑소일 → Stockpile</text>
+<line class="thin" x1="2280" y1="2126" x2="3040" y2="2126"/>
+<text class="txt" x="2325" y="2155" font-size="28" text-anchor="middle" font-weight="400" dominant-baseline="middle">2</text>
+<text class="txt" x="2385" y="2155" font-size="29" text-anchor="start" font-weight="700" dominant-baseline="middle">협동 정리</text>
+<text class="txt" x="2570" y="2155" font-size="28" text-anchor="start" font-weight="400" dominant-baseline="middle">덤핑 후 블레이드로 밀기</text>
+<line class="thin" x1="2280" y1="2184" x2="3040" y2="2184"/>
+<text class="txt" x="2325" y="2213" font-size="28" text-anchor="middle" font-weight="400" dominant-baseline="middle">3</text>
+<text class="txt" x="2385" y="2213" font-size="29" text-anchor="start" font-weight="700" dominant-baseline="middle">타설</text>
+<text class="txt" x="2570" y="2213" font-size="28" text-anchor="start" font-weight="400" dominant-baseline="middle">콘크리트 → F1–F4</text>
+<line class="thin" x1="2280" y1="2242" x2="3040" y2="2242"/>
+<text class="txt" x="2325" y="2271" font-size="28" text-anchor="middle" font-weight="400" dominant-baseline="middle">4</text>
+<text class="txt" x="2385" y="2271" font-size="29" text-anchor="start" font-weight="700" dominant-baseline="middle">목재 운반</text>
+<text class="txt" x="2570" y="2271" font-size="28" text-anchor="start" font-weight="400" dominant-baseline="middle">나무젓가락 → 하역</text>
+<line class="thin" x1="2370" y1="2300" x2="2370" y2="2010"/>
+<line class="thin" x1="2555" y1="2300" x2="2555" y2="2010"/>
+<rect class="zone" x="150" y="2010" width="2080" height="600" />
+<text class="muted" x="170" y="2040" font-size="36" text-anchor="start" font-weight="400" dominant-baseline="middle">가설 작업장 (TEMPORARY YARD)</text>
+<rect class="slot" x="180" y="2300" width="140" height="260" />
+<text class="txt" x="250" y="2430" font-size="42" text-anchor="middle" font-weight="700" dominant-baseline="middle">R1</text>
+<rect class="slot" x="350" y="2300" width="140" height="260" />
+<text class="txt" x="420" y="2430" font-size="42" text-anchor="middle" font-weight="700" dominant-baseline="middle">R2</text>
+<rect class="slot" x="520" y="2300" width="140" height="260" />
+<text class="txt" x="590" y="2430" font-size="42" text-anchor="middle" font-weight="700" dominant-baseline="middle">R3</text>
+<rect class="slot" x="690" y="2300" width="140" height="260" />
+<text class="txt" x="760" y="2430" font-size="42" text-anchor="middle" font-weight="700" dominant-baseline="middle">R4</text>
+<text class="muted" x="505" y="2260" font-size="32" text-anchor="middle" font-weight="400" dominant-baseline="middle">로봇 대기·충전</text>
+<rect class="slot" x="880" y="2230" width="220" height="330" />
+<line class="timber" x1="905" y1="2520" x2="1075" y2="2520"/>
+<line class="timber" x1="905" y1="2498" x2="1075" y2="2498"/>
+<line class="timber" x1="905" y1="2476" x2="1075" y2="2476"/>
+<line class="timber" x1="905" y1="2454" x2="1075" y2="2454"/>
+<line class="timber" x1="905" y1="2432" x2="1075" y2="2432"/>
+<line class="timber" x1="905" y1="2410" x2="1075" y2="2410"/>
+<line class="timber" x1="905" y1="2388" x2="1075" y2="2388"/>
+<text class="txt" x="990" y="2300" font-size="36" text-anchor="middle" font-weight="700" dominant-baseline="middle">목재</text>
+<text class="muted" x="990" y="2190" font-size="30" text-anchor="middle" font-weight="400" dominant-baseline="middle">목재 야적장</text>
+<rect class="box" x="1350" y="2450" width="200" height="100" />
+<rect class="box" x="1350" y="2110" width="200" height="100" />
+<circle class="thick" cx="1450" cy="2330" r="55"/>
+<line class="thin" x1="1380" y1="2330" x2="1520" y2="2330"/>
+<line class="thin" x1="1450" y1="2400" x2="1450" y2="2260"/>
+<circle class="hidden" cx="1190" cy="2330" r="36"/>
+<text class="muted" x="1190" y="2410" font-size="30" text-anchor="middle" font-weight="400" dominant-baseline="middle">대기</text>
+<line class="flow" x1="1235" y1="2330" x2="1320" y2="2330" marker-end="url(#arr)"/>
+<line class="flow" x1="1600" y1="2330" x2="1780" y2="2330" marker-end="url(#arr)"/>
+<text class="txt" x="1450" y="2075" font-size="38" text-anchor="middle" font-weight="700" dominant-baseline="middle">호퍼 (자재 공급)</text>
+<path class="thick" fill="none" d="M1920,2110 L2220,2110 L2220,2510 L1920,2510"/>
+<rect class="dots" x="1930" y="2120" width="280" height="380" stroke="none"/>
+<text class="txt" x="2070" y="2060" font-size="36" text-anchor="middle" font-weight="700" dominant-baseline="middle">Stockpile Area</text>
+<text class="txt" x="2090" y="2240" font-size="32" text-anchor="middle" font-weight="700" dominant-baseline="middle">탑소일</text>
+<line class="thick" x1="1955" y1="2420" x2="1955" y2="2320"/>
+<line class="flow" x1="1970" y1="2370" x2="2180" y2="2370" marker-end="url(#arr)"/>
+<text class="muted" x="2085" y="2445" font-size="26" text-anchor="middle" font-weight="400" dominant-baseline="middle">블레이드 정리</text>
+</svg>

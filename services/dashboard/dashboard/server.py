@@ -74,6 +74,10 @@ class Dashboard:
             s, self.scn_title, self.scn_steps, self.scn_quick = scn.load(Path(args.scenario))
             self.scn = scn.Runner(s, lambda topic, msg: self.publish(topic, msg),
                                   on_note=self.note, on_state=lambda st: self.broadcast({"type": "scenario", "data": st}))
+            c, crawl, stand = scn.load_clearance(Path(args.scenario))
+            if crawl is not None:
+                self.scn_clearance = scn.clearance_text(scn.clearance(c, crawl, stand))
+                print(("" if "OK" in self.scn_clearance else "[경고] ") + self.scn_clearance, flush=True)
         from .runs import RunStore
         self.runs = RunStore(DATA / "runs.sqlite")
         self.mission: dict = {"state": None, "preflight": None, "world": None, "start_result": None}
@@ -580,10 +584,19 @@ class Dashboard:
         self.mqtt.disconnect()
 
 
+@web.middleware
+async def no_stale(request: web.Request, handler):
+    """화면 파일(/, /static)은 브라우저가 매번 바뀌었는지 확인하게 한다 — 휴대폰이 옛 app.js 를 계속 쓰는 것 방지."""
+    resp = await handler(request)
+    if request.path == "/" or request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 def make_app(args) -> web.Application:
     cfg = json.loads(Path(args.robots).read_text(encoding="utf-8"))
     dash = Dashboard(cfg, args)
-    app = web.Application(client_max_size=20 * 1024 * 1024)  # 도면 PNG 업로드
+    app = web.Application(client_max_size=20 * 1024 * 1024, middlewares=[no_stale])  # 도면 PNG 업로드
     app["dash"] = dash
     app.router.add_get("/ws", dash.ws_handler)
     app.router.add_get("/", lambda _r: web.FileResponse(STATIC / "index.html"))

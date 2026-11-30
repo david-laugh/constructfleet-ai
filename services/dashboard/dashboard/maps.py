@@ -7,6 +7,8 @@
     active.json                   {"map_id", "v", "applied_at"} — 팀에 보낸 "현재 지도"
 
 지도 문서: {"name", "width_m", "height_m", "background": "bg-....png" | null, "items": [...]}
+    (선택) 도면 지도: "background_kind": "drawing" (배경 = 도면, 테두리 = 현장 경계), "concept": "pavilion" 등,
+           "haul_plan": [{"task", "material", "from", "to", "to_items": [항목 id], "note"}] — 작업 계획 (임의 기본값, 바꿀 수 있음)
 좌표는 m, 원점은 지도 왼쪽 아래, x 오른쪽·y 위쪽 (RobotPose 와 같은 방향). 방향(heading_deg)은 +x 기준 반시계.
 item 공통: {"id", "kind", "name", "shape", ...}
     kind  : work(작업구역) material(자재) obstacle(장애물) target(목표 시공 구역, material_type wood|box 가 있으면 그 자재를 가져다 둘 자리) wall(벽·경계선) bucket(블레이드: I 자 날, heading = 미는 방향) robot_start(로봇 출발)
@@ -83,6 +85,39 @@ def clean_item(i: dict) -> dict:
             or (kind in AREA_KINDS and shape not in ("rect", "polygon", "circle")):
         raise ValueError(f"{KINDS[kind]} 에 쓸 수 없는 모양: {shape}")
     return out
+
+
+PLAN_KEYS = ("task", "material", "from", "to", "note")
+CONCEPT_RE = re.compile(r"^[a-z0-9-]{1,20}$")
+
+
+def clean_plan(plan) -> list[dict]:
+    """작업 계획 (도면 지도). 글자만 정리한다. 형식이 틀리면 ValueError."""
+    if not isinstance(plan, list):
+        raise ValueError("haul_plan 은 목록")
+    out = []
+    for h in plan[:20]:
+        if not isinstance(h, dict):
+            raise ValueError("haul_plan 항목 형식")
+        d = {k: str(h.get(k) or "")[:60] for k in PLAN_KEYS}
+        d["to_items"] = [str(x)[:40] for x in (h.get("to_items") or [])][:20]
+        out.append(d)
+    return out
+
+
+def doc_extras(doc: dict) -> dict:
+    """도면 지도용 선택 필드 (background_kind, concept, haul_plan)."""
+    ex = {}
+    if doc.get("background_kind") == "drawing":
+        ex["background_kind"] = "drawing"
+    if doc.get("concept"):
+        c = str(doc["concept"])
+        if not CONCEPT_RE.match(c):
+            raise ValueError("concept 형식")
+        ex["concept"] = c
+    if doc.get("haul_plan"):
+        ex["haul_plan"] = clean_plan(doc["haul_plan"])
+    return ex
 
 
 def polygon_of(i: dict, n: int = 24) -> list[list[float]] | None:
@@ -191,6 +226,11 @@ def validate(doc: dict) -> dict:
         warnings.append("블레이드 위치가 없음 (P1 에서 씀)")
     if len(starts) < 4:
         warnings.append(f"로봇 출발 위치 {len(starts)}/4 대")
+    ids = {i["id"] for i in items}
+    for h in doc.get("haul_plan") or []:
+        miss = [x for x in h.get("to_items", []) if x not in ids]
+        if miss:
+            warnings.append(f"작업 계획 '{h.get('task')}' 의 지점 {', '.join(miss)} 이(가) 지도에 없음")
     return {"ok": not errors, "errors": errors, "warnings": warnings}
 
 
@@ -231,6 +271,9 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
         elif k == "robot_start":
             out["robot_starts"].append({"robot_id": i["robot_id"], "x_m": i["x"], "y_m": i["y"],
                                         "heading_rad": round(math.radians(i["heading_deg"]), 4)})
+    if doc.get("haul_plan"):              # 도면 지도의 작업 계획 (추가 필드, 기존 필드는 그대로)
+        out["concept"] = doc.get("concept")
+        out["work_plan"] = doc["haul_plan"]
     return out
 
 
@@ -312,7 +355,7 @@ class MapStore:
         if bg and not (self._dir(map_id) / str(bg)).is_file():
             bg = None
         name = str(doc.get("name") or meta["name"])[:40]
-        clean = {"name": name, "width_m": W, "height_m": H, "background": bg, "items": items}
+        clean = {"name": name, "width_m": W, "height_m": H, "background": bg, "items": items, **doc_extras(doc)}
         v = (meta["versions"][-1]["v"] if meta["versions"] else 0) + 1
         self._write(self._dir(map_id) / f"v{v:03d}.json", clean)
         meta["versions"].append({"v": v, "saved_at": now_iso(), "note": str(note)[:80], "items": len(items)})

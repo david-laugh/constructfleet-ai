@@ -35,7 +35,7 @@ def fake_robot(runner_box, speed=50.0, reject=()):
 
 def test_load_shipped_scenario():
     s, title, steps, quick = scn.load(HERE / "scenario.json")
-    assert s.robot_id == "mechdog-01" and len(steps) == 11 and steps[-2]["preset"] == "stand_two_legs"
+    assert s.robot_id == "mechdog-01" and len(steps) == 16 and steps[-4]["preset"] == "stand_two_legs"
     assert set(quick) >= {"crouch", "standup", "forward", "back", "left", "right", "dump", "sit", "greet"}
 
 
@@ -58,14 +58,16 @@ def test_full_run_pause_resume():
         r = scn.Runner(scn.Settings(), pub, on_note=lambda lv, tx: notes.append(tx))
         box[0] = r
         _, title, steps, _ = scn.load(HERE / "scenario.json")
-        steps[3] = {**steps[3], "s": 0.2}                      # 재료 받기 대기 짧게
+        crawl = next(i for i, x in enumerate(steps) if x.get("crouched"))
+        wait = next(i for i, x in enumerate(steps) if x["do"] == "wait")
+        steps[wait] = {**steps[wait], "s": 0.2}                # 재료 받기 대기 짧게
         r.start(title, steps)
         await asyncio.sleep(0.05)
-        while r.index < 1:                                     # 기어가기 중에 멈춤
+        while r.index < crawl:                                 # 기어가기 중에 멈춤
             await asyncio.sleep(0.005)
         await asyncio.sleep(0.03)
         assert r.pause("음성 정지")
-        assert r.state == "paused" and r.index == 1 and 0 < r.remaining < 0.40
+        assert r.state == "paused" and r.index == crawl and 0 < r.remaining < steps[crawl]["distance_m"]
         assert sent[-1]["action"] == "stop"
         left = r.remaining
         assert r.resume()
@@ -78,7 +80,7 @@ def test_full_run_pause_resume():
             await asyncio.sleep(0.01)
         assert r.state == "done", notes
         acts = [m["action"] for m in sent]
-        assert acts[0] == "set_posture" and acts[-1] == "run_preset_action"
+        assert acts[0] == {"move": "move", "posture": "set_posture"}.get(steps[0]["do"]) and acts[-1] == "move"
         assert [m["parameters"]["preset_name"] for m in sent if m["action"] == "run_preset_action"] == ["stand_two_legs", "stand_four_legs"]
         seqs = [m["sequence"] for m in sent]
         assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
@@ -142,3 +144,16 @@ def test_link_lost_pauses_then_resumes():
             await asyncio.sleep(0.01)
         assert r.state == "done", notes
     asyncio.run(go())
+
+
+def test_clearance_rule():
+    """기어갈 때 최고점 < 막대 끝 < 일어섰을 때 버켓 바닥."""
+    c = scn.Clearance(stand_top_cm=14.8, stand_bucket_cm=11.5, bounce_cm=0.0, margin_cm=0.5, push_cm=0.5)
+    r = scn.clearance(c, -15)
+    assert r["crawl_top_cm"] == 13.3 and not r["ok"] and r["raise_bucket_cm"] == 2.8
+    c.stand_bucket_cm = 14.8                   # 버켓 바닥을 카메라 꼭대기 높이까지 올림
+    assert scn.clearance(c, -15)["ok"] and scn.clearance(c, -15)["bounce_allowed_cm"] == 0.5
+    c.stand_bucket_cm = 17.0                   # 더 올려도 버켓이 최고점이 될 뿐 여유는 그대로
+    assert scn.clearance(c, -15)["bounce_allowed_cm"] == 0.5
+    c.bounce_cm = 1.5
+    assert not scn.clearance(c, -15)["ok"] and scn.clearance(c, -15, 15)["ok"]   # 일어설 때 +15 mm 면 통과

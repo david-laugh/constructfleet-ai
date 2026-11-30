@@ -75,3 +75,35 @@ def test_hopper_and_storage(tmp_path):
     assert "장애물" in " ".join(c["errors"]) and "지도 밖" in " ".join(c["errors"])
     with pytest.raises(ValueError):
         st.save(mid, doc([{**sto, "shape": "rect", "x": 0, "y": 0, "w": 1, "h": 1}]))
+
+
+def test_drawing_concepts(tmp_path):
+    """도면 컨셉 3개: 기본 작업 지점이 검사를 통과하고, 도면 필드(작업 계획)가 저장·메시지에 남는다."""
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "dashboard" / "static" / "drawings"
+    st = MapStore(tmp_path)
+    for cid in ("pavilion", "warehouse", "datacenter"):
+        spec = json.loads((root / f"{cid}.map.json").read_text(encoding="utf-8"))
+        assert (root / f"{cid}.png").is_file()
+        assert [h["task"] for h in spec["haul_plan"]] == ["버켓 운반", "협동 정리", "타설", "목재 운반"]
+        m = st.create(spec["name"], 3.05, 2.73)
+        got = st.save(m["map_id"], {"name": spec["name"], "width_m": 3.05, "height_m": 2.73, "background": None,
+                                    "background_kind": "drawing", "concept": cid, "items": spec["items"],
+                                    "haul_plan": spec["haul_plan"]})
+        assert got["check"]["ok"], got["check"]
+        assert not [w for w in got["check"]["warnings"] if "작업 계획" in w]      # 계획이 가리키는 지점이 모두 있음
+        doc = st.get(m["map_id"])["doc"]
+        assert doc["background_kind"] == "drawing" and doc["concept"] == cid and len(doc["haul_plan"]) == 4
+        msg = to_message(m["map_id"], got["v"], doc)
+        assert msg["concept"] == cid and msg["work_plan"][2]["material"] == "콘크리트"
+        assert len(msg["hoppers"]) == 1 and len(msg["storages"]) == 1 and len(msg["robot_starts"]) == 4
+
+
+def test_drawing_plan_rejects_bad(tmp_path):
+    st = MapStore(tmp_path)
+    m = st.create("x", 3.05, 2.73)
+    with pytest.raises(ValueError):
+        st.save(m["map_id"], {"name": "x", "width_m": 3.05, "height_m": 2.73, "items": [], "concept": "../evil"})
+    with pytest.raises(ValueError):
+        st.save(m["map_id"], {"name": "x", "width_m": 3.05, "height_m": 2.73, "items": [], "haul_plan": "nope"})
