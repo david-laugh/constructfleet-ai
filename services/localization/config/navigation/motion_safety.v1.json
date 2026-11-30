@@ -1,0 +1,12 @@
+{
+  "schema": "dogistics-motion-safety.v1",
+  "note": "Pre-action safety check (nav/motion_safety.py). Speeds come from explore.config.RobotSpec (measured 11-09); speed_factor covers unmeasured variation. loc_sigma_m from the 11-28..12-01 marker / SLAM runs (single-marker fixes 4-6 cm fused). These are planning margins, not guarantees. turn_drift_m_per_30deg is 0 in simulation; LivePolicy sets the measured real value (nav/live_exec.MOTION_BOUND, 12-01 rotation survey).",
+  "loc_sigma_m": 0.04,
+  "speed_factor": 1.2,
+  "pose_max_age_s": 2.0,
+  "teammate_lost_s": 6.0,
+  "latency_allowance_s": 0.5,
+  "overtravel": 0.15,
+  "margin_m": 0.02,
+  "require_sonar_forward": true
+}

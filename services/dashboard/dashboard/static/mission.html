@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission Control</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#1d2330;--muted:#667085;--line:#d9dde5;--ok:#1a7f37;--bad:#c62828;--warn:#b26a00;--real:#b42318;--obs:#175cd3}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#11151c;--panel:#1a202b;--ink:#e6e9ef;--muted:#98a2b3;--line:#2c3442;--ok:#4ac26b;--bad:#f97066;--warn:#fdb022;--real:#f97066;--obs:#84adff}}
+:root[data-theme="dark"]{--bg:#11151c;--panel:#1a202b;--ink:#e6e9ef;--muted:#98a2b3;--line:#2c3442;--ok:#4ac26b;--bad:#f97066;--warn:#fdb022;--real:#f97066;--obs:#84adff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,"Segoe UI","Malgun Gothic",sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:16px;margin:0}.pill{padding:2px 8px;border-radius:10px;border:1px solid var(--line);font-size:12px}
+main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:12px;padding:12px 16px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:12px;min-width:0}
+h2{font-size:13px;margin:0 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+canvas{width:100%;max-width:420px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+table{border-collapse:collapse;width:100%;font-size:12.5px}td,th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.muted{color:var(--muted)}
+.log{max-height:260px;overflow:auto;font:12px/1.4 ui-monospace,Consolas,monospace}
+button{font:inherit;padding:6px 10px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.obs{border-color:var(--obs);color:var(--obs)}button.real{border-color:var(--real);color:var(--real);font-weight:600}
+button.estop{background:var(--real);color:#fff;border-color:var(--real);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0}
+#confirm{display:none;border:2px solid var(--real);padding:10px;border-radius:8px;margin-top:8px}
+select,input{font:inherit;padding:5px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.stage{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-bottom:1px dashed var(--line);font-size:12.5px}
+</style></head>
+<body>
+<header><h1>Mission Control</h1><span class="pill" id="mqtt">MQTT ?</span><span class="pill" id="run">run: -</span>
+<span class="pill" id="lease">lease: -</span><a href="/" class="pill">기존 대시보드</a></header>
+<main>
+<div>
+ <section><h2>Shared World Map (실제 World Pose)</h2><canvas id="map" width="420" height="600"></canvas>
+  <div class="muted" style="font-size:12px">초록 FREE · 빨강 OCCUPIED · 주황 호퍼 · 흰 사각형 마커 · 점선 A* 기준 경로 · 실선 실제 궤적 · ☆ 목표</div></section>
+ <section><h2>Mission Control</h2>
+  <div class="row"><b>미션</b><select id="mission"><option>Hopper Operation</option></select>
+   <span class="muted">Worker <b id="w">-</b> / Spotter <b id="s">-</b></span></div>
+  <div class="row"><button class="obs" data-m="observe">관측 전용 (이동 없음)</button><button class="obs" data-m="dry_run">Dry Run (시뮬레이션)</button>
+   <button id="pf">Preflight 다시 검사</button></div>
+  <div class="row"><select id="realmode"><option value="single_nav">T1 실물 1대 짧은 주행</option><option value="dual_nav">T2 실물 2대 주행</option>
+   <option value="real_nav">실물 Navigation (호퍼 작업 위치까지)</option>
+   <option value="hopper_pre_entry">실물 Hopper Pre-Entry (진입 직전 정지)</option><option value="hopper_full">실물 Hopper Operation</option></select>
+   <button class="real" id="real">실물 실행…</button></div>
+  <div class="row" id="goalrow" style="font-size:12.5px"><b>목표</b> T1 로봇 <select id="t1r"><option>mechdog-01</option><option>mechdog-02</option></select>
+   01 (<input id="g1x" size="3">, <input id="g1y" size="3">) 02 (<input id="g2x" size="3">, <input id="g2y" size="3">)
+   최대 이동 <input id="maxtr" size="3" value="0.40"> m <span class="muted">지도 클릭 = 선택 로봇 목표</span></div>
+  <div id="confirm"><b class="bad">실물 로봇이 움직입니다</b><div id="cinfo" style="font-size:12.5px"></div>
+   <div class="row"><label><input type="checkbox" id="c1"> 현장 감독자 있음 · 주변 사람 없음 · E-STOP 손에 있음</label></div>
+   <div class="row"><button class="real" id="go">확인하고 시작</button><button id="cancel">취소</button></div></div>
+  <div class="row"><button id="stop">미션 중지</button><button class="estop" id="estop">E-STOP</button></div>
+  <div class="row"><input id="ev" placeholder="호퍼 작동 증거 (영상 파일 / 관찰 내용)" style="flex:1"><button id="act">작동 확인 기록</button></div>
+  <div id="startres" class="muted" style="font-size:12px"></div></section>
+ <section><h2>Preflight</h2><div id="preflight" class="muted">-</div></section>
+</div>
+<div>
+ <section><h2>Robots</h2><table id="robots"></table></section>
+ <section><h2>Mission Stages (Coordinator P7)</h2><div id="stages" class="muted">-</div></section>
+ <section><h2>Events</h2><div class="row"><label><input type="checkbox" id="safeonly"> Safety 이벤트만</label></div><div class="log" id="events"></div></section>
+ <section><h2>Run History</h2><table id="runs"></table>
+  <div id="replay" style="display:none"><div class="row"><b id="rtitle"></b><input type="range" id="slider" min="0" max="0" value="0" style="flex:1"><span id="rtime"></span>
+  <a id="rjson" target="_blank">JSON</a><a id="rcsv">CSV</a></div></div></section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id), C=$('map'), X=C.getContext('2d');
+const RC={'mechdog-01':'#2a7de1','mechdog-02':'#d6447f','mechdog-03':'#e3a008','mechdog-04':'#0e9384'};
+let world=null, preflight=null, mstate=null, events=[], trails={}, refs={}, goals={}, replay=null, runId=null;
+const fmt=t=>t?new Date(t*1000).toLocaleTimeString():'';
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+function draw(){
+  const w=replay?replay.world:world; X.clearRect(0,0,C.width,C.height);
+  const m=(w&&w.map)||{w:1.2,h:1.8,res:0.05}; const s=Math.min(C.width/m.w,C.height/m.h); const tx=x=>x*s, ty=y=>m.h*s-y*s;
+  X.strokeStyle=css('--line');X.strokeRect(0,0,m.w*s,m.h*s);
+  if(w&&w.cells)for(const c of w.cells){X.fillStyle=c.s==2?'#e5484d':c.s==3?'#f5a524':'rgba(48,164,108,.35)';X.fillRect(tx(c.ix*m.res),ty((c.iy+1)*m.res),m.res*s,m.res*s)}
+  if(w&&w.markers)for(const k of w.markers){X.fillStyle=css('--ink');X.fillRect(tx(k.x)-3,ty(k.y)-3,6,6);X.fillText('M'+k.id,tx(k.x)+4,ty(k.y)-4)}
+  if(w&&w.hoppers)for(const h of w.hoppers){if(!h||!h.legs)continue;X.fillStyle='#f5a524';for(const p of Object.values(h.legs)){X.beginPath();X.arc(tx(p[0]),ty(p[1]),4,0,7);X.fill()}}
+  const site=preflight&&preflight.site; if(site){for(const [k,p,c] of [['staging',site.staging,RC['mechdog-01']],['spotter',site.spotter,RC['mechdog-02']]]){if(!p)continue;X.strokeStyle=c;X.setLineDash([2,2]);X.beginPath();X.arc(tx(p[0]),ty(p[1]),8,0,7);X.stroke();X.setLineDash([]);X.fillStyle=c;X.fillText(k,tx(p[0])+10,ty(p[1])+4)}}
+  const tr=replay?replay.trails:trails, rf=replay?replay.refs:refs;
+  for(const [rid,pts] of Object.entries(rf)){X.strokeStyle=RC[rid]||'#888';X.setLineDash([5,4]);X.beginPath();pts.forEach((p,i)=>i?X.lineTo(tx(p[0]),ty(p[1])):X.moveTo(tx(p[0]),ty(p[1])));X.stroke();X.setLineDash([])}
+  for(const [rid,pts] of Object.entries(tr)){X.strokeStyle=RC[rid]||'#888';X.lineWidth=2;X.beginPath();pts.forEach((p,i)=>i?X.lineTo(tx(p[0]),ty(p[1])):X.moveTo(tx(p[0]),ty(p[1])));X.stroke();X.lineWidth=1}
+  for(const [rid,g] of Object.entries(goals)){X.fillStyle=RC[rid]||'#888';X.font='16px sans-serif';X.fillText('☆',tx(g[0])-6,ty(g[1])+6);X.font='10px sans-serif'}
+  const robots=replay?replay.robots:((w&&w.robots)||[]);
+  for(const r of robots){if(!r.pose)continue;const [x,y,a]=r.pose;X.fillStyle=RC[r.id]||'#888';X.beginPath();X.arc(tx(x),ty(y),7,0,7);X.fill();
+    X.strokeStyle=X.fillStyle;X.beginPath();X.moveTo(tx(x),ty(y));X.lineTo(tx(x+0.15*Math.cos(a)),ty(y+0.15*Math.sin(a)));X.stroke();X.fillText(r.id,tx(x)+9,ty(y)-9)}
+}
+function robotsTable(){
+  const rs=(world&&world.robots)||[]; const n=(v,d=2)=>v==null?'-':(+v).toFixed(d);
+  const rows=rs.map(r=>{const p=r.panel||{},L=p.localization||{},lc=p.last_command;
+    const role=r.id===$('w').textContent?'Worker':r.id===$('s').textContent?'Spotter':'';
+    return `<tr><td style="color:${RC[r.id]}"><b>${r.id}</b><br><span class="muted">${role}</span><br>제어권 <b>${p.control_owner||(p.executable?'-':'관측 전용')}</b></td>
+    <td>pose <b class="${p.pose_valid?'ok':'bad'}">${p.pose_valid?'유효':'무효'}</b> σ ${n(p.pose_std_m)} m · age ${n(p.pose_age_s,1)} s<br>
+     근거 <b>${{apriltag:'AprilTag',slam:'SLAM',dead_reckoning:'추측항법',none:'없음'}[p.pose_basis]||'-'}</b> · tag ${r.tag_status} · SLAM ${p.slam||r.slam}${p.slam_scale&&p.slam_scale.scale_m_per_unit?' (scale '+(+p.slam_scale.scale_m_per_unit).toFixed(3)+')':' (scale 없음)'}<br>정합 ${(L.registration||{}).mode||'-'} (scale ${(L.registration||{}).scale_status||'-'}, spread ${n((L.registration||{}).spread_m)} m)</td>
+    <td>${r.pose?r.pose.map(v=>v.toFixed(2)).join(', '):'-'}<br>cam ${n(p.camera_fps,1)} fps · tel ${n(p.telemetry_age_s,1)} s<br>sonar ${p.sonar_cm??'-'} cm · batt ${p.battery_mv??'미측정'} · estop ${p.estop??'-'}</td>
+    <td>hybrid ${p.hybrid_mode||'-'}<br>${lc?`${lc.cmd} → ${lc.status||''}`:'명령 없음'}<br>obs ${r.obs_accepted}/${r.obs_rejected}</td></tr>
+    <tr><td></td><td colspan="3" class="${L.ready_for_motion?'ok':'warn'}" style="font-size:12px">위치 상태 <b>${L.stage||'-'}</b>${L.fix?` · 마커 ${L.fix.marker_id} ${n(L.fix.range_m)} m, ${n(L.fix.view_angle_deg,0)}°, σ ${n(L.fix.pos_std_m)} m`:''}<br>${(L.guidance||[]).join('<br>')}</td></tr>`});
+  $('robots').innerHTML='<tr><th>Robot</th><th>Localization</th><th>Pose · 센서</th><th>Nav</th></tr>'+rows.join('');
+}
+function showPreflight(p){preflight=p;if(!p){return}$('w').textContent=p.worker;$('s').textContent=p.spotter;
+  $('preflight').innerHTML=`<div>mode <b>${p.mode}</b> → ${p.ok?'<b class="ok">통과</b>':'<b class="bad">차단: '+p.blockers.join(', ')+'</b>'}</div><table>`+
+  p.checks.map(c=>`<tr><td class="${c.ok?'ok':(c.blocks.length?'bad':'warn')}">${c.ok?'✓':(c.blocks.length?'✗':'!')}</td><td>${c.check}</td><td class="muted">${c.why}</td></tr>`).join('')+'</table>';draw()}
+function showStages(st){mstate=st;if(!st)return;const rid=st.run_id;$('run').textContent='run: '+(rid||'-');
+  const ev=events.filter(e=>e.kind==='stage'&&e.run_id===rid);
+  $('stages').innerHTML=ev.map(e=>`<div class="stage"><span>${fmt(e.t)} <b>${e.data.stage}</b> <span class="muted">${e.data.p7||''}</span></span><span class="${e.data.status==='ok'?'ok':(e.data.status==='failed'||e.data.status==='not_completed'?'bad':'warn')}">${e.data.status}</span></div>`).join('')||'-'}
+function addEvent(e){events.push(e);if(events.length>3000)events.shift();
+  if(e.kind==='nav_decision'&&e.data.reference)refs[e.robot_id]=e.data.reference;
+  if(e.kind==='nav_decision'&&e.data.goal)goals[e.robot_id]=e.data.goal;
+  if(e.kind==='stage'&&e.data.goals)Object.assign(goals,e.data.goals);
+  renderEvents();showStages(mstate||{run_id:e.run_id})}
+function renderEvents(){const only=$('safeonly').checked;$('events').innerHTML=events.filter(e=>!only||e.safety).slice(-300).reverse().map(e=>
+  `<div class="${e.safety?'warn':''}">[${fmt(e.t)}] ${e.robot_id||''} <b>${e.kind}</b> ${JSON.stringify(e.data).slice(0,220)}</div>`).join('')}
+function onTrack(t){const p=t.pose;if(!p)return;(trails[t.robot_id]=trails[t.robot_id]||[]).push([p[0],p[1]]);if(trails[t.robot_id].length>2000)trails[t.robot_id].shift()}
+async function runs(){const r=await (await fetch('/api/runs')).json();$('runs').innerHTML='<tr><th>Run</th><th>Mode</th><th>Result</th><th>Safety</th><th></th></tr>'+
+  r.map(x=>`<tr><td>${x.run_id}<br><span class="muted">${fmt(x.started)}</span></td><td>${x.mode||''}</td><td class="${/completed|navigation_only|pre_entry_done|nav_arrived/.test(x.result||'')?'ok':'bad'}">${x.result||'running'}</td><td>${x.safety_events}</td><td><button data-run="${x.run_id}">재생</button></td></tr>`).join('')}
+async function openRun(id){const d=await (await fetch('/api/runs/'+encodeURIComponent(id))).json();$('replay').style.display='';$('rtitle').textContent=id;
+  $('rjson').href='/api/runs/'+encodeURIComponent(id);$('rcsv').href='/api/runs/'+encodeURIComponent(id)+'/events.csv';
+  const tr=d.track.filter(t=>t.pose);$('slider').max=Math.max(0,tr.length-1);
+  const refsR={};for(const e of d.events)if(e.kind==='nav_decision'&&e.data.reference)refsR[e.robot_id]=e.data.reference;
+  const show=i=>{const t0=tr[i]?tr[i].t:0;const trails={},last={};for(const t of tr){if(t.t>t0)break;(trails[t.robot_id]=trails[t.robot_id]||[]).push(t.pose);last[t.robot_id]={id:t.robot_id,pose:t.pose}}
+    replay={world:world,trails,refs:refsR,robots:Object.values(last)};$('rtime').textContent=fmt(t0);draw()};
+  $('slider').oninput=e=>show(+e.target.value);show(Math.max(0,tr.length-1));
+  events=d.events.map(e=>({...e,run_id:id}));renderEvents();showStages({run_id:id})}
+function params(){const m=$('realmode').value,v=id=>parseFloat($(id).value),g={'mechdog-01':[v('g1x'),v('g1y')],'mechdog-02':[v('g2x'),v('g2y')]};
+  const lim=v('maxtr');if(m==='single_nav'){const r=$('t1r').value;return {robot:r,goal:g[r],max_travel_m:lim}}
+  if(m==='dual_nav')return {goals:g,max_travel_m:lim};return undefined}
+C.onclick=e=>{const w=world;const m=(w&&w.map)||{w:1.2,h:1.8};const s=Math.min(C.width/m.w,C.height/m.h);const b=C.getBoundingClientRect();
+  const x=((e.clientX-b.left)*C.width/b.width)/s, y=m.h-((e.clientY-b.top)*C.height/b.height)/s;const k=$('t1r').value==='mechdog-01'?'1':'2';
+  $('g'+k+'x').value=x.toFixed(2);$('g'+k+'y').value=y.toFixed(2);goals[$('t1r').value]=[x,y];draw()};
+async function ctl(body){const r=await (await fetch('/api/mission/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();$('startres').textContent=JSON.stringify(r).slice(0,300)}
+document.querySelectorAll('button[data-m]').forEach(b=>b.onclick=()=>{replay=null;ctl({cmd:'start',mode:b.dataset.m})});
+$('pf').onclick=()=>ctl({cmd:'preflight',mode:$('realmode').value,params:params()});
+$('real').onclick=()=>{ctl({cmd:'preflight',mode:$('realmode').value,params:params()});$('confirm').style.display='block';$('c1').checked=false;
+  $('cinfo').innerHTML=`미션 <b>${$('mission').value}</b> · 모드 <b>${$('realmode').value}</b> · ${['single_nav','dual_nav'].includes($('realmode').value)?'목표 <b>'+JSON.stringify(params())+'</b>':'Worker <b>'+$('w').textContent+'</b> · Spotter <b>'+$('s').textContent+'</b>'} · 지도 <b>${(world&&world.map&&world.map.id)||'-'}</b><br>Preflight: ${preflight?(preflight.ok?'통과':'차단 '+preflight.blockers.join(', ')):'-'}`};
+$('cancel').onclick=()=>$('confirm').style.display='none';
+$('go').onclick=()=>{if(!$('c1').checked){$('startres').textContent='현장 안전 확인 체크가 필요합니다';return}$('confirm').style.display='none';replay=null;ctl({cmd:'start',mode:$('realmode').value,confirm:true,params:params()})};
+$('stop').onclick=()=>ctl({cmd:'stop',why:'dashboard stop'});$('estop').onclick=()=>ctl({cmd:'estop',why:'dashboard E-STOP'});
+$('act').onclick=()=>{if($('ev').value.trim())ctl({cmd:'confirm_actuation',by:'operator',evidence:$('ev').value.trim()})};
+$('safeonly').onchange=renderEvents;$('runs').onclick=e=>{if(e.target.dataset.run)openRun(e.target.dataset.run)};
+function connect(){const ws=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws');
+  ws.onmessage=m=>{const d=JSON.parse(m.data);
+    if(d.type==='hello'){$('mqtt').textContent='MQTT '+(d.mqtt?'연결':'끊김')}
+    else if(d.type==='mqtt'){$('mqtt').textContent='MQTT '+(d.ok?'연결':'끊김')}
+    else if(d.type==='mission_world'){world=d.data;$('lease').textContent='lease: '+JSON.stringify(d.data.leases||{});robotsTable();if(!replay)draw()}
+    else if(d.type==='mission_preflight')showPreflight(d.data)
+    else if(d.type==='mission_state'){showStages(d.data)}
+    else if(d.type==='mission_start_result'){$('startres').textContent=JSON.stringify(d.data).slice(0,300)}
+    else if(d.type==='run_event'){if(!replay)addEvent(d.data);if(d.data.kind==='run_finished')runs()}
+    else if(d.type==='run_track'){if(!replay){onTrack(d.data);draw()}}
+    else if(d.type==='run_meta'){runs()}};
+  ws.onclose=()=>setTimeout(connect,1500)}
+fetch('/api/mission').then(r=>r.json()).then(d=>{if(d.preflight)showPreflight(d.preflight);if(d.state)showStages(d.state)});
+runs();connect();draw();
+</script></body></html>

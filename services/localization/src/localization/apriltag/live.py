@@ -68,6 +68,7 @@ class LivePipeline:
         self.fixes: OrderedDict[int, object] = OrderedDict()
         self.detect_every = max(1, detect_every)
         self.slam_map_id: str | None = None
+        self.ref_source = "slam"               # "odom": an OdometryRef feeds the reference (nav/odometry_ref.py)
         self.sonar_off_m = sonar_off_m
         self.stats = {"frames": 0, "detected_frames": 0, "fixes": 0, "fix_results": {}, "detect_ms": None,
                       "unregistered_ids": [], "solve_status": {}}
@@ -173,9 +174,11 @@ class LivePipeline:
         if rec.get("state") == "Tracking" and rec.get("pose_wc"):
             p = base_pose_in_slam(rec["pose_wc"], self.ex_cam)
             key = f"{self.slam_map_id or 'session'}#{int(rec.get('epoch', 0))}"
-            self.loc.on_ref(stamp, (p.x, p.y, p.yaw), key)
+            if self.ref_source == "slam":
+                self.loc.on_ref(stamp, (p.x, p.y, p.yaw), key)
             if self.log is not None:
-                self.log.write({"type": "ref", "t": stamp, "x": p.x, "y": p.y, "yaw": p.yaw, "key": key})
+                self.log.write({"type": "ref" if self.ref_source == "slam" else "slam_ref_unused", "t": stamp,
+                                "x": p.x, "y": p.y, "yaw": p.yaw, "key": key})
         if fix is not None:
             self.apply_fix(fix)
         if self.log is not None and seq % 5 == 0:

@@ -11,15 +11,26 @@ robots:
   mechdog-01:
     calibration_file: data/calibrations/mechdog-01.json   # chessboard 2026-11-09, RMS 0.50 px, principal point assumed
     camera_mount:
-      t_base_cam_m: [0.12, 0.0, null]   # 11-28 H-1 trial z=0.204: markers 1-5 (heights not tape-measured) all rejected -> z-free kept
+      t_base_cam_m: [0.12, 0.0, null]   # z-free kept. 2026-11-30 operator: lens ~13 cm above floor, but fixing z=0.13 made single-marker fixes worse (std 63 -> 107 cm at ~1.5 m) -> not used
       pitch_deg: 1.7       # 2026-11-27 estimated: stationary standing robot, marker 0 free 6-DoF IPPE (59 frames, sd 0.2)
       yaw_deg: 0.0
-      roll_deg: 2.3        # 2026-11-27 estimated, same run (sd 0.03)
+      roll_deg: 0.0        # 2026-12-01 re-estimated after the operator re-seated the camera: marker 3 at 0.71 m, 10 frames,
+                           # level-robot residual 0.18 px (roll 0.0) vs 1.71 px (old 2.3 -> every fix rejected); free IPPE
+                           # roll -0.2. Pitch is insensitive here (+1.7..-3 deg -> same pose within 5 mm) -> kept.
       status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
-      note: "x ~12 cm ahead of the body centre: operator estimate 2026-11-25 (twin --cam-x-m), not tape-measured. Measure x, z, pitch (markers/README.md section 5) and set status: measured."
+      note: "z ~13 cm operator estimate 2026-11-30 (not used, see above). x ~12 cm ahead of the body centre: operator estimate 2026-11-25 (twin --cam-x-m), not tape-measured. Measure x, z, pitch (markers/README.md section 5) and set status: measured."
   mechdog-02:
-    calibration_file: null      # not calibrated yet: marker pose is refused for this robot
-    camera_mount: {t_base_cam_m: [null, null, null], status: {x: unmeasured, y: unmeasured, z: unmeasured, pitch: unmeasured, yaw: unmeasured, roll: unmeasured}}
+    # 2026-11-30 operator decision ("2호기도 1호기랑 같은 값을 사용해줘"): same ESP32-S3 module + GC2145 sensor, so the
+    # mechdog-01 intrinsics and mount are USED AS ASSUMED VALUES until mechdog-02 gets its own chessboard calibration.
+    # Positions from this robot carry that extra uncertainty (not measured).
+    calibration_file: data/calibrations/mechdog-01.json   # ASSUMED (copied from mechdog-01, not measured)
+    camera_mount:
+      t_base_cam_m: [0.12, 0.0, null]
+      pitch_deg: 1.7
+      yaw_deg: 0.0
+      roll_deg: 2.3
+      status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
+      note: "copied from mechdog-01 on 2026-11-30 (operator decision); replace after mechdog-02 calibration"
   mechdog-03:
     calibration_file: null
     camera_mount: {t_base_cam_m: [null, null, null], status: {x: unmeasured, y: unmeasured, z: unmeasured, pitch: unmeasured, yaw: unmeasured, roll: unmeasured}}

@@ -163,9 +163,19 @@ class AlignmentEstimator:
         t_end = corrs[-1].stamp
         k = sum(1 for c in corrs if c.stamp >= t_end - self.cfg.window_s)
         k = max(k, min(len(corrs), self.cfg.window_min_points))
-        # extend back in time until the window is spread out enough to constrain rotation / scale
-        while k < len(corrs) and self.spread(corrs[-k:]) < self.cfg.window_min_spread_m:
-            k += 1
+        # extend back in time until the window is spread out enough to constrain rotation / scale.
+        # spread(corrs[-k:]) never decreases with k -> binary search for the smallest k that is spread enough
+        # (same result as stepping k by one; that was O(n^3) per fix for a standing robot -> 4 s/frame live).
+        need = self.cfg.window_min_spread_m
+        if k < len(corrs) and self.spread(corrs[-k:]) < need:
+            lo, hi = k, len(corrs)                      # spread(lo) < need; answer in (lo, hi]
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                if self.spread(corrs[-mid:]) < need:
+                    lo = mid
+                else:
+                    hi = mid
+            k = hi
         return corrs[-k:]
 
     def _residuals(self, sim: Sim2, corrs):
@@ -185,7 +195,8 @@ class AlignmentEstimator:
         b = np.array([c.map[:2] for c in corrs], float)
         if len(b) < 2:
             return 0.0
-        return float(max(np.linalg.norm(b[i] - b[j]) for i in range(len(b)) for j in range(i + 1, len(b))))
+        d = b[:, None, :] - b[None, :, :]
+        return float(np.sqrt((d * d).sum(-1)).max())
 
     def _places(self, corrs) -> int:
         """Number of distinct (time-separated) instants."""

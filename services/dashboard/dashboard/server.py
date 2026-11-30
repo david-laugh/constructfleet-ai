@@ -74,6 +74,9 @@ class Dashboard:
             s, self.scn_title, self.scn_steps, self.scn_quick = scn.load(Path(args.scenario))
             self.scn = scn.Runner(s, lambda topic, msg: self.publish(topic, msg),
                                   on_note=self.note, on_state=lambda st: self.broadcast({"type": "scenario", "data": st}))
+        from .runs import RunStore
+        self.runs = RunStore(DATA / "runs.sqlite")
+        self.mission: dict = {"state": None, "preflight": None, "world": None, "start_result": None}
         self.mqtt = self._make_mqtt()
 
     # ------------------------------------------------------------ MQTT (paho 스레드 → asyncio)
@@ -92,7 +95,10 @@ class Dashboard:
         if ok:
             c.subscribe([(f"{ROBOT_PREFIX}/+/telemetry", 0), (f"{ROBOT_PREFIX}/+/status", 0),
                          (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1),
-                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0)]
+                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0),
+                         ("dogistics/runs/+/event", 1), ("dogistics/runs/+/track", 0), ("dogistics/runs/+/meta", 1),
+                         ("dogistics/mission/state", 1), ("dogistics/mission/preflight", 1),
+                         ("dogistics/mission/world", 0), ("dogistics/mission/start_result", 1)]
                         + ([(f"{self.scn.settings.topic_prefix}/{self.scn.settings.robot_id}/command/result", 0)] if self.scn else []))
         self._call(self._set_mqtt, ok, str(rc))
 
@@ -117,6 +123,19 @@ class Dashboard:
         self.broadcast({"type": "mqtt", "ok": ok})
 
     def _handle(self, topic: str, data: dict):
+        if topic.startswith("dogistics/runs/"):          # mission run records -> SQLite + live page
+            kind = topic.rsplit("/", 1)[-1]
+            try:
+                {"event": self.runs.event, "track": self.runs.track, "meta": self.runs.meta}[kind](data)
+            except Exception as e:  # noqa: BLE001  (a bad record must not stop the dashboard)
+                log.warning("run record %s: %s", kind, e)
+            self.broadcast({"type": f"run_{kind}", "data": data})
+            return
+        if topic.startswith("dogistics/mission/"):
+            key = topic.rsplit("/", 1)[-1]
+            self.mission[key] = data
+            self.broadcast({"type": f"mission_{key}", "data": data})
+            return
         if topic == T_PROCESS:
             self.process = data
             self.broadcast({"type": "process", "data": data})
@@ -517,6 +536,35 @@ class Dashboard:
         self.note("info", f"대시보드 시작 — 브로커 {self.args.host}:{self.args.port}, 로봇 {len(self.robot_ids)}대, "
                           f"LLM {'켜짐 (' + self.llm.model + ')' if self.llm and self.llm.available else '꺼짐'}")
 
+    # ------------------------------------------------------------ mission runs / control
+    async def api_runs(self, request: web.Request) -> web.Response:
+        return web.json_response(self.runs.runs(int(request.query.get("limit", 100))))
+
+    async def api_run(self, request: web.Request) -> web.Response:
+        d = self.runs.run(request.match_info["run_id"])
+        return web.json_response(d) if d else web.json_response({"error": "unknown run"}, status=404)
+
+    async def api_run_csv(self, request: web.Request) -> web.Response:
+        rid = request.match_info["run_id"]
+        return web.Response(text=self.runs.events_csv(rid), content_type="text/csv",
+                            headers={"Content-Disposition": f'attachment; filename="{rid}-events.csv"'})
+
+    async def api_mission(self, _r: web.Request) -> web.Response:
+        return web.json_response({k: v for k, v in self.mission.items() if k != "world"} | {"mqtt": self.mqtt_ok})
+
+    async def api_mission_control(self, request: web.Request) -> web.Response:
+        from .runs import T_MISSION_CONTROL, control_message
+        body = await request.json()
+        try:
+            msg = control_message(body.get("cmd"), body.get("mode"), bool(body.get("confirm")),
+                                  **{k: v for k, v in body.items() if k in ("why", "by", "evidence", "params")})
+        except ValueError as e:
+            return web.json_response({"ok": False, "why": str(e)}, status=400)
+        sent = self.publish(T_MISSION_CONTROL, msg, qos=1)
+        self.note("warn" if msg["cmd"] in ("start", "estop") else "info",
+                  f"미션 제어: {msg['cmd']} {msg.get('mode', '')} {'(실물 확인)' if msg.get('confirm') else ''}")
+        return web.json_response({"ok": bool(sent), "sent": msg})
+
     async def scenario_heartbeat(self):
         """로봇(mqtt_robot)은 PC 하트비트가 2 s 끊기면 멈추고, 한 번도 못 받았으면 움직이는 명령을 거부한다."""
         while True:
@@ -549,6 +597,12 @@ def make_app(args) -> web.Application:
     app.router.add_get("/api/maps/{map_id}/bg/{name}", dash.api_map_bg)
     app.router.add_get("/api/active", dash.api_active)
     app.router.add_post("/api/plan", dash.api_plan)
+    app.router.add_get("/mission", lambda _r: web.FileResponse(STATIC / "mission.html"))
+    app.router.add_get("/api/runs", dash.api_runs)
+    app.router.add_get("/api/runs/{run_id}", dash.api_run)
+    app.router.add_get("/api/runs/{run_id}/events.csv", dash.api_run_csv)
+    app.router.add_get("/api/mission", dash.api_mission)
+    app.router.add_post("/api/mission/control", dash.api_mission_control)
     app.on_startup.append(dash.on_startup)
     app.on_cleanup.append(dash.on_cleanup)
     return app
