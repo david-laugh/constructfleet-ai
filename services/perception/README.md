@@ -49,7 +49,8 @@ perception/
     ├── cam_session.py     # 카메라 AP 자동 접속 → ball_bench → 원래 Wi-Fi 복귀
     ├── measure_series.py  # 거리·가림·보행·공 없음 조건을 안내하며 연속 측정
     ├── dataset_tool.py    # 학습 데이터: 웹캠 사전 확인, 장면별 수집, 자동 라벨, 통계
-    └── fomo_live.py       # Edge Impulse 에서 학습한 FOMO 모델(.tflite/.onnx)을 PC 에서 로봇 영상에 적용
+    ├── fomo_live.py       # Edge Impulse 에서 학습한 FOMO 모델(.tflite/.onnx)을 PC 에서 로봇 영상에 적용
+    └── yolo26/            # 16가지 전처리 비교 + YOLO26n GPU 학습·채점 (6클래스, blade 제외) — yolo26/README.md
 ```
 
 ## MQTT 출력
