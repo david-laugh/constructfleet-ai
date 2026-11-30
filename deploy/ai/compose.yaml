@@ -1,0 +1,199 @@
+# =============================================================================
+# ConstructFleet AI — CENTRAL AI SERVER (home server PC)
+#
+# All heavy computation: per-robot stella_vslam, AprilTag / SLAM localization fusion, the shared world model,
+# MAPPO + A* hybrid navigation (proposals only), mission orchestration, dashboard, run storage.
+# The ONLY published internet port is 443 (TLS reverse proxy -> ai-gateway /bridge). Nothing here can publish a
+# robot motion command to the site: the gateway relays only STOP / EMERGENCY_STOP on the command topic.
+#
+#   cp deploy/ai/.env.example deploy/ai/.env              # fill in, never commit .env
+#   docker compose -f deploy/ai/compose.yaml --env-file deploy/ai/.env up -d --build
+#   docker compose -f deploy/ai/compose.yaml --env-file deploy/ai/.env --profile robots34 up -d   # 4 robots
+# =============================================================================
+name: constructfleet-ai
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "20m", max-file: "5"}
+
+x-slam: &slam
+  image: dogistics-slam-engine:dev          # the image that loads prior maps (map_in); see fleet_up.py ENGINE_IMAGE
+  restart: unless-stopped
+  logging: *logging
+  networks: [ai]
+  volumes:
+    - ../../services/localization/data/slam_maps:/maps
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/7100' || exit 1"]
+    interval: 20s
+    timeout: 5s
+    retries: 3
+  deploy:
+    resources: {limits: {cpus: "2.0", memory: 1536M}}
+
+networks:
+  ai: {}                  # internal service network
+  edge: {}                # proxy <-> gateway only
+
+services:
+  ai-mqtt:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    logging: *logging
+    networks: [ai]
+    volumes:
+      - ../../infra/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro     # internal only: no port published
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-h", "127.0.0.1", "-p", "1883", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "3"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  ai-gateway:
+    image: constructfleet/localization:release-v1-ai
+    build:
+      context: ../../services/localization
+      target: runtime
+      args: {WITH_MARL: "1"}
+    restart: unless-stopped
+    logging: *logging
+    networks: [ai, edge]
+    command: ["python", "-m", "localization.remote.gateway", "--host", "0.0.0.0", "--port", "8180",
+              "--mqtt-host", "ai-mqtt", "--mqtt-port", "1883",
+              "--map-id", "${CF_MAP_ID:-constructfleet-demo-site-v1}", "--map-version", "${CF_MAP_VERSION:-0}"]
+    environment:
+      CF_BRIDGE_TOKEN: ${CF_BRIDGE_TOKEN:?set CF_BRIDGE_TOKEN in deploy/ai/.env}
+    depends_on:
+      ai-mqtt: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources: {limits: {cpus: "1.0", memory: 512M}}
+
+  ai-tls-proxy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    logging: *logging
+    networks: [edge]
+    ports:
+      - "0.0.0.0:443:443"           # the only internet-facing port (router: forward TCP 443 to this PC)
+    environment:
+      CF_PUBLIC_HOST: ${CF_PUBLIC_HOST:?set CF_PUBLIC_HOST (DNS name of the home server) in deploy/ai/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [ai-gateway]
+
+  slam-mechdog-01:
+    <<: *slam
+  slam-mechdog-02:
+    <<: *slam
+  slam-mechdog-03:
+    <<: *slam
+    profiles: ["robots34"]
+  slam-mechdog-04:
+    <<: *slam
+    profiles: ["robots34"]
+
+  ai-fleet:
+    # localization fusion (AprilTag + SLAM, motion pose gate) + SharedWorldModel + MAPPO/A* hybrid + /mission control,
+    # all in the EXISTING live_fleet process. Robots in --remote-exec move only through the Bridge gate.
+    image: constructfleet/localization:release-v1-ai
+    restart: unless-stopped
+    logging: *logging
+    networks: [ai]
+    environment:
+      DG_CAMERA_STATUS_URL: http://ai-gateway:8180/status
+    command: >-
+      python -m localization.nav.live_fleet --host ai-mqtt --port 1883 --robots ${CF_ROBOTS}
+      --blueprint ${CF_BLUEPRINT} --observe-only --remote-exec ${CF_REMOTE_EXEC} --confirm-motion
+      --gateway http://ai-gateway:8180 --mission-control --nav-policy hybrid --nav-checkpoint ${CF_NAV_CHECKPOINT}
+      --layout ${CF_MARKER_LAYOUT} --view-port 8099
+      ${CF_SLAM_ARGS}
+    volumes:
+      - ../../services/localization/config:/app/config:ro
+      - ../../services/localization/markers:/app/markers:ro
+      - ../../services/localization/data:/app/data
+    healthcheck:                     # the image default checks the old :8090 service; live_fleet serves :8099
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/world.json', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      ai-gateway: {condition: service_healthy}
+      slam-mechdog-01: {condition: service_started}
+      slam-mechdog-02: {condition: service_started}
+    deploy:
+      resources: {limits: {cpus: "4.0", memory: 4G}}
+
+  # YOLO: two deployment shapes of the same worker (yolo26.worker): --profile yolo-per-robot (RECOMMENDED on the
+  # RTX 5060 Ti: 12-01 bench 36.0 fps / 0 dropped / 230 MB) or --profile yolo-shared (one batched model: 32.4 fps,
+  # 72 dropped of 720, 95 MB). Decide with
+  # `python -m yolo26.worker --bench <frames dir>` on THIS GPU (deploy/README.md section 6).
+  perception-yolo:
+    profiles: ["yolo-shared"]
+    image: constructfleet/perception-worker:release-v1
+    build: {context: ../../services/perception, dockerfile: Dockerfile.worker}
+    restart: unless-stopped
+    logging: *logging
+    networks: [ai]
+    command: ["python", "-m", "yolo26.worker", "--robots", "${CF_ROBOTS}", "--model", "/models/yolo26n_6cls_box.pt",
+              "--gateway", "http://ai-gateway:8180", "--mqtt-host", "ai-mqtt", "--device", "cuda:0"]
+    volumes: ["../../services/perception/models:/models:ro"]
+    depends_on: {ai-gateway: {condition: service_healthy}}
+    deploy:
+      resources:
+        limits: {cpus: "2.0", memory: 3G}
+        reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}
+
+  perception-yolo-01: &yolo_one
+    profiles: ["yolo-per-robot"]
+    image: constructfleet/perception-worker:release-v1
+    build: {context: ../../services/perception, dockerfile: Dockerfile.worker}
+    restart: unless-stopped
+    logging: *logging
+    networks: [ai]
+    command: ["python", "-m", "yolo26.worker", "--robots", "mechdog-01", "--model", "/models/yolo26n_6cls_box.pt",
+              "--gateway", "http://ai-gateway:8180", "--mqtt-host", "ai-mqtt", "--device", "cuda:0"]
+    volumes: ["../../services/perception/models:/models:ro"]
+    depends_on: {ai-gateway: {condition: service_healthy}}
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 2G}
+        reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}
+  perception-yolo-02:
+    <<: *yolo_one
+    command: ["python", "-m", "yolo26.worker", "--robots", "mechdog-02", "--model", "/models/yolo26n_6cls_box.pt",
+              "--gateway", "http://ai-gateway:8180", "--mqtt-host", "ai-mqtt", "--device", "cuda:0"]
+  perception-yolo-03:
+    <<: *yolo_one
+    command: ["python", "-m", "yolo26.worker", "--robots", "mechdog-03", "--model", "/models/yolo26n_6cls_box.pt",
+              "--gateway", "http://ai-gateway:8180", "--mqtt-host", "ai-mqtt", "--device", "cuda:0"]
+  perception-yolo-04:
+    <<: *yolo_one
+    command: ["python", "-m", "yolo26.worker", "--robots", "mechdog-04", "--model", "/models/yolo26n_6cls_box.pt",
+              "--gateway", "http://ai-gateway:8180", "--mqtt-host", "ai-mqtt", "--device", "cuda:0"]
+
+  dashboard:
+    image: constructfleet/dashboard:release-v1
+    build: {context: ../../services/dashboard}
+    restart: unless-stopped
+    logging: *logging
+    networks: [ai]
+    ports:
+      - "127.0.0.1:8095:8095"       # local / SSH tunnel only: the dashboard has no login
+    environment:
+      CF_GATEWAY_URL: http://ai-gateway:8180
+      CF_FLEET_URL: http://ai-fleet:8099
+      CF_YOLO_METRICS: ${CF_YOLO_METRICS:-http://perception-yolo-01:8200/metrics,http://perception-yolo-02:8200/metrics,http://perception-yolo-03:8200/metrics,http://perception-yolo-04:8200/metrics}
+    volumes:
+      - ../../services/dashboard/data:/app/data
+    depends_on:
+      ai-mqtt: {condition: service_healthy}
+
+volumes:
+  caddy-data: {}

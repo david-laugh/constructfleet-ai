@@ -1,0 +1,12 @@
+# ConstructFleet AI - TLS on 443. Only /bridge (the site Bridge WebSocket) is forwarded; every other path is refused.
+# CF_PUBLIC_HOST = DNS name pointing at the home router (automatic Let's Encrypt certificate; port 80 is NOT needed
+# with the TLS-ALPN challenge on 443). For a private CA / self-signed certificate use: tls internal
+{$CF_PUBLIC_HOST} {
+	@bridge path /bridge
+	handle @bridge {
+		reverse_proxy ai-gateway:8180
+	}
+	handle {
+		respond "not found" 404
+	}
+}

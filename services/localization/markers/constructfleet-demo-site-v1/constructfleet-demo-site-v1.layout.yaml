@@ -1,0 +1,176 @@
+# ConstructFleet AI demo site AprilTag layout (schema dogistics-apriltag-layout.v1), generated 2026-12-01 by localization.apriltag.release_markers.
+# proposed = planning suggestion, NEVER used for localization. After installing, tape-measure each tag CENTRE
+# (x, y in the map frame, z above the floor) and the printed BLACK square edge, then set measured / status.
+# Only STATIC landmarks belong here. Blade tags (30-32) are dynamic object markers: never add them.
+schema: dogistics-apriltag-layout.v1
+site:
+  site_id: constructfleet-demo-site-v1
+  width_m: 2.44
+  height_m: 2.73
+  grid_resolution_m: 0.05
+  frame: {origin: bottom_left, x_axis: right, y_axis: up, units: m, yaw: ccw_from_+x, same_as: nav/frames.py MAP_FRAME_DEF (dashboard blueprint plane)}
+  robot_start: {robot_id: null, x_m: null, y_m: null, heading_deg: null}
+  blueprint: null
+  note: 'dimensions are the planned 2440 x 2730 mm: confirm after installation'
+defaults:
+  family: tag36h11
+  nominal_size_m: 0.120
+localization:
+  allow_nominal_size: false
+markers:
+- id: 10
+  family: tag36h11
+  wall: bottom
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 0.61, y_m: 0.0, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 90.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 11
+  family: tag36h11
+  wall: bottom
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 1.22, y_m: 0.0, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 90.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 12
+  family: tag36h11
+  wall: bottom
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 1.83, y_m: 0.0, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 90.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 13
+  family: tag36h11
+  wall: right
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 2.44, y_m: 0.682, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 180.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 14
+  family: tag36h11
+  wall: right
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 2.44, y_m: 1.365, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 180.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 15
+  family: tag36h11
+  wall: right
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 2.44, y_m: 2.047, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 180.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 16
+  family: tag36h11
+  wall: top
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 1.83, y_m: 2.73, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: -90.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 17
+  family: tag36h11
+  wall: top
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 1.22, y_m: 2.73, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: -90.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 18
+  family: tag36h11
+  wall: top
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 0.61, y_m: 2.73, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: -90.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 19
+  family: tag36h11
+  wall: left
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 0.0, y_m: 2.047, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 0.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 20
+  family: tag36h11
+  wall: left
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 0.0, y_m: 1.365, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 0.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null
+- id: 21
+  family: tag36h11
+  wall: left
+  slot: null
+  nominal_size_m: 0.120
+  measured_size_m: null
+  proposed: {x_m: 0.0, y_m: 0.682, z_m: 0.13}
+  measured: {x_m: null, y_m: null, z_m: null}
+  facing_deg: 0.0
+  roll_deg: 0.0
+  status: planned
+  verified_note: null
+  note: null

@@ -190,7 +190,7 @@ class HopperMissionLive:
             f"{self.hopper['heading_deg']:.0f} deg from {self.hopper.get('source')}; problems {site['problems']}",
             blocks=HOPPER_MODES)
         try:
-            cams = requests.get("http://127.0.0.1:8180/status", timeout=3).json()["cameras"]
+            cams = requests.get(__import__("os").environ.get("DG_CAMERA_STATUS_URL", "http://127.0.0.1:8180/status"), timeout=3).json()["cameras"]
         except Exception as e:  # noqa: BLE001
             cams = {}
             chk("camera_relay", False, f"relay :8180 not reachable ({str(e)[:60]})", blocks=REAL_MODES)

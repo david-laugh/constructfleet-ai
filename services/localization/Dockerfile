@@ -27,8 +27,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt ./
+COPY requirements.txt requirements-marl.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+# MAPPO inference (CPU torch) for the AI server image: docker build --build-arg WITH_MARL=1 ...
+ARG WITH_MARL=0
+RUN if [ "$WITH_MARL" = "1" ]; then pip install --no-cache-dir -r requirements-marl.txt       --index-url https://download.pytorch.org/whl/cpu; fi
 
 # During development compose.yaml bind-mounts ./src over this copy.
 COPY src/ ./src/

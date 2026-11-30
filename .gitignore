@@ -47,3 +47,6 @@ Thumbs.db
 
 # --- Local build output (firmware compile checks) ---
 /build/
+
+# Vendor reference firmware / flashing tools (local only, 12-01 release): never tracked
+firmware/examples/

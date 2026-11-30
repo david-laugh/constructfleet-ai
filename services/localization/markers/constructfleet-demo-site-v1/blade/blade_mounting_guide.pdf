@@ -1,0 +1,125 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.276 841.890] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R /UserUnit 1 >>
+endobj
+5 0 obj
+<< /Length 4449 >>
+stream
+BT /F1 13.0 Tf 40.00 801.89 Td (ConstructFleet AI - blade marker mounting guide \(dynamic markers\)) Tj ET
+BT /F1 8.8 Tf 40.00 781.89 Td (Tags [30, 31, 32]: tag36h11, black square 50 mm, white margin 12.5 mm.) Tj ET
+BT /F1 8.8 Tf 40.00 768.89 Td (Print them from blade_markers_A4.pdf at 100 % \(this page is a reduced drawing\).) Tj ET
+BT /F1 8.8 Tf 40.00 755.89 Td (Mount on ONE flat face of the blade that the approaching robot camera sees.) Tj ET
+BT /F1 8.8 Tf 40.00 742.89 Td (They MOVE with the blade: never add them to the site layout \(not world landmarks\).) Tj ET
+BT /F1 8.8 Tf 40.00 729.89 Td (Use: blade pose / heading / attachment alignment \(YOLO has no blade class\).) Tj ET
+BT /F1 8.8 Tf 40.00 716.89 Td (Curved or small face: fix a flat rigid bracket / marker board to the blade.) Tj ET
+BT /F1 8.8 Tf 40.00 703.89 Td (Blade frame: origin = centre of the cutting edge, x = push direction, y = left, z = up.) Tj ET
+BT /F1 8.8 Tf 40.00 690.89 Td (Measure each tag centre in that frame -> blade_marker_manifest.json T_blade_tag,) Tj ET
+BT /F1 8.8 Tf 40.00 677.89 Td (and the attachment point -> T_blade_attach. Unmeasured = no precise alignment.) Tj ET
+q 1.0 w 56.69 362.83 481.89 243.55 re S Q
+BT /F1 8.5 Tf 56.69 617.72 Td (blade face \(example\), drawing scale 0.61 : 1 - centre spacing 85 mm \(min 75 mm\)) Tj ET
+q 0.4 w 85.04 425.20 130.16 130.16 re S Q
+% tag id=30 x_pt=106.7331 y_pt=446.8906 size_pt=86.7750
+q 0 g
+106.7331 522.8187 86.7750 10.8469 re
+106.7331 511.9718 21.6937 10.8469 re
+150.1206 511.9718 10.8469 10.8469 re
+182.6612 511.9718 10.8469 10.8469 re
+106.7331 501.1249 10.8469 10.8469 re
+128.4268 501.1249 65.0812 10.8469 re
+106.7331 490.2781 10.8469 10.8469 re
+139.2737 490.2781 32.5406 10.8469 re
+182.6612 490.2781 10.8469 10.8469 re
+106.7331 479.4312 21.6937 10.8469 re
+160.9675 479.4312 10.8469 10.8469 re
+182.6612 479.4312 10.8469 10.8469 re
+106.7331 468.5843 21.6937 10.8469 re
+139.2737 468.5843 10.8469 10.8469 re
+160.9675 468.5843 32.5406 10.8469 re
+106.7331 457.7375 10.8469 10.8469 re
+128.4268 457.7375 21.6937 10.8469 re
+182.6612 457.7375 10.8469 10.8469 re
+106.7331 446.8906 86.7750 10.8469 re
+f Q
+% endtag
+BT /F1 8.5 Tf 85.04 405.35 Td (ID 30) Tj ET
+q 0.4 w 232.56 425.20 130.16 130.16 re S Q
+% tag id=31 x_pt=254.2505 y_pt=446.8906 size_pt=86.7750
+q 0 g
+254.2505 522.8187 86.7750 10.8469 re
+254.2505 511.9718 21.6937 10.8469 re
+286.7911 511.9718 10.8469 10.8469 re
+319.3317 511.9718 21.6937 10.8469 re
+254.2505 501.1249 10.8469 10.8469 re
+308.4849 501.1249 32.5406 10.8469 re
+254.2505 490.2781 21.6937 10.8469 re
+286.7911 490.2781 10.8469 10.8469 re
+308.4849 490.2781 10.8469 10.8469 re
+330.1786 490.2781 10.8469 10.8469 re
+254.2505 479.4312 10.8469 10.8469 re
+275.9443 479.4312 21.6937 10.8469 re
+330.1786 479.4312 10.8469 10.8469 re
+254.2505 468.5843 10.8469 10.8469 re
+275.9443 468.5843 10.8469 10.8469 re
+319.3317 468.5843 21.6937 10.8469 re
+254.2505 457.7375 10.8469 10.8469 re
+286.7911 457.7375 10.8469 10.8469 re
+308.4849 457.7375 32.5406 10.8469 re
+254.2505 446.8906 86.7750 10.8469 re
+f Q
+% endtag
+BT /F1 8.5 Tf 232.56 405.35 Td (ID 31) Tj ET
+q 0.4 w 380.07 425.20 130.16 130.16 re S Q
+% tag id=32 x_pt=401.7679 y_pt=446.8906 size_pt=86.7750
+q 0 g
+401.7679 522.8187 86.7750 10.8469 re
+401.7679 511.9718 43.3875 10.8469 re
+477.6960 511.9718 10.8469 10.8469 re
+401.7679 501.1249 10.8469 10.8469 re
+423.4617 501.1249 21.6937 10.8469 re
+466.8492 501.1249 21.6937 10.8469 re
+401.7679 490.2781 32.5406 10.8469 re
+456.0023 490.2781 32.5406 10.8469 re
+401.7679 479.4312 54.2343 10.8469 re
+466.8492 479.4312 21.6937 10.8469 re
+401.7679 468.5843 10.8469 10.8469 re
+423.4617 468.5843 10.8469 10.8469 re
+477.6960 468.5843 10.8469 10.8469 re
+401.7679 457.7375 54.2343 10.8469 re
+466.8492 457.7375 21.6937 10.8469 re
+401.7679 446.8906 86.7750 10.8469 re
+f Q
+% endtag
+BT /F1 8.5 Tf 380.07 405.35 Td (ID 32) Tj ET
+BT /F1 9.0 Tf 40.00 280.00 Td (Measurement table \(mm, blade frame\):) Tj ET
+BT /F1 9.0 Tf 40.00 264.00 Td (ID   |  x  |  y  |  z  | yaw | measured by / date) Tj ET
+BT /F1 9.0 Tf 40.00 248.00 Td (30   | ____ | ____ | ____ | ____ | ______________) Tj ET
+BT /F1 9.0 Tf 40.00 232.00 Td (31   | ____ | ____ | ____ | ____ | ______________) Tj ET
+BT /F1 9.0 Tf 40.00 216.00 Td (32   | ____ | ____ | ____ | ____ | ______________) Tj ET
+BT /F1 9.0 Tf 40.00 200.00 Td (attachment point | ____ | ____ | ____ | ____ |) Tj ET
+BT /F1 9.0 Tf 40.00 184.00 Td (blade size L x W x H \(mm\): ________________) Tj ET
+
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000364 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+4865
+%%EOF

@@ -1,0 +1,12 @@
+# ConstructFleet AI - YOLO inference worker (Central AI Server, NVIDIA GPU via the container toolkit).
+# Same torch / ultralytics versions as the training run (docs/reports/member-03/2026-12-01-...): torch 2.7.1+cu128,
+# ultralytics 8.4.223. Model files are NOT baked in: services/perception/models is mounted read-only.
+FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONPATH=/app/src
+RUN pip install --no-cache-dir ultralytics==8.4.223 paho-mqtt==2.1.0 requests==2.34.2 opencv-python-headless==4.11.0.86
+WORKDIR /app
+COPY src/yolo26/ ./src/yolo26/
+EXPOSE 8200
+HEALTHCHECK --interval=20s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8200/metrics', timeout=3)"]
+CMD ["python", "-m", "yolo26.worker", "--model", "/models/yolo26n_6cls_box.pt", "--gateway", "http://ai-gateway:8180", "--mqtt-host", "ai-mqtt"]

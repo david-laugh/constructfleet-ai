@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="568mm" height="626mm" viewBox="0 0 568 626">
+<rect width="568" height="626" fill="#fff"/>
+<rect x="40" y="40" width="488.0" height="546.0" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="40" y="22" font-family="Arial" font-size="11">ConstructFleet AI constructfleet-demo-site-v1: 2440 x 2730 mm, tag36h11 120 mm, centre z 130 mm (proposed)</text>
+<line x1="174.0" y1="586.0" x2="150.0" y2="586.0" stroke="#000" stroke-width="5"/>
+<line x1="162.0" y1="586.0" x2="162.0" y2="561.0" stroke="#c00" stroke-width="1.2"/>
+<text x="156.0" y="556.0" font-family="Arial" font-size="12">10</text>
+<line x1="296.0" y1="586.0" x2="272.0" y2="586.0" stroke="#000" stroke-width="5"/>
+<line x1="284.0" y1="586.0" x2="284.0" y2="561.0" stroke="#c00" stroke-width="1.2"/>
+<text x="278.0" y="556.0" font-family="Arial" font-size="12">11</text>
+<line x1="418.0" y1="586.0" x2="394.0" y2="586.0" stroke="#000" stroke-width="5"/>
+<line x1="406.0" y1="586.0" x2="406.0" y2="561.0" stroke="#c00" stroke-width="1.2"/>
+<text x="400.0" y="556.0" font-family="Arial" font-size="12">12</text>
+<line x1="528.0" y1="437.6" x2="528.0" y2="461.6" stroke="#000" stroke-width="5"/>
+<line x1="528.0" y1="449.6" x2="503.0" y2="449.6" stroke="#c00" stroke-width="1.2"/>
+<text x="488.0" y="453.6" font-family="Arial" font-size="12">13</text>
+<line x1="528.0" y1="301.0" x2="528.0" y2="325.0" stroke="#000" stroke-width="5"/>
+<line x1="528.0" y1="313.0" x2="503.0" y2="313.0" stroke="#c00" stroke-width="1.2"/>
+<text x="488.0" y="317.0" font-family="Arial" font-size="12">14</text>
+<line x1="528.0" y1="164.6" x2="528.0" y2="188.6" stroke="#000" stroke-width="5"/>
+<line x1="528.0" y1="176.6" x2="503.0" y2="176.6" stroke="#c00" stroke-width="1.2"/>
+<text x="488.0" y="180.6" font-family="Arial" font-size="12">15</text>
+<line x1="394.0" y1="40.0" x2="418.0" y2="40.0" stroke="#000" stroke-width="5"/>
+<line x1="406.0" y1="40.0" x2="406.0" y2="65.0" stroke="#c00" stroke-width="1.2"/>
+<text x="400.0" y="78.0" font-family="Arial" font-size="12">16</text>
+<line x1="272.0" y1="40.0" x2="296.0" y2="40.0" stroke="#000" stroke-width="5"/>
+<line x1="284.0" y1="40.0" x2="284.0" y2="65.0" stroke="#c00" stroke-width="1.2"/>
+<text x="278.0" y="78.0" font-family="Arial" font-size="12">17</text>
+<line x1="150.0" y1="40.0" x2="174.0" y2="40.0" stroke="#000" stroke-width="5"/>
+<line x1="162.0" y1="40.0" x2="162.0" y2="65.0" stroke="#c00" stroke-width="1.2"/>
+<text x="156.0" y="78.0" font-family="Arial" font-size="12">18</text>
+<line x1="40.0" y1="188.6" x2="40.0" y2="164.6" stroke="#000" stroke-width="5"/>
+<line x1="40.0" y1="176.6" x2="65.0" y2="176.6" stroke="#c00" stroke-width="1.2"/>
+<text x="68.0" y="180.6" font-family="Arial" font-size="12">19</text>
+<line x1="40.0" y1="325.0" x2="40.0" y2="301.0" stroke="#000" stroke-width="5"/>
+<line x1="40.0" y1="313.0" x2="65.0" y2="313.0" stroke="#c00" stroke-width="1.2"/>
+<text x="68.0" y="317.0" font-family="Arial" font-size="12">20</text>
+<line x1="40.0" y1="461.6" x2="40.0" y2="437.6" stroke="#000" stroke-width="5"/>
+<line x1="40.0" y1="449.6" x2="65.0" y2="449.6" stroke="#c00" stroke-width="1.2"/>
+<text x="68.0" y="453.6" font-family="Arial" font-size="12">21</text>
+</svg>

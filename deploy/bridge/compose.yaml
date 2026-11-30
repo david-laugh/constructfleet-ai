@@ -1,0 +1,101 @@
+# =============================================================================
+# ConstructFleet AI — SITE BRIDGE (lightweight laptop at the demo site)
+#
+# Holds the physical command authority: robot MQTT, camera relay, coordinator FSM runtime, control leases,
+# the ActionGate for remote AI proposals, STOP / E-STOP and the local event log. No SLAM / YOLO / MAPPO here.
+#
+#   cp deploy/bridge/.env.example deploy/bridge/.env      # fill in, never commit .env
+#   docker compose -f deploy/bridge/compose.yaml --env-file deploy/bridge/.env up -d
+#
+# Networking: the robots and their cameras are on the site Wi-Fi; the relay finds cameras by MAC (ARP / mDNS), so
+# relay, uplink and coordinator use the HOST network (Linux). On a Windows laptop run the same commands natively
+# (deploy/README.md "Bridge without Docker"): Docker Desktop host networking is not reliable for mDNS / ARP.
+# A container restart never re-sends a motion: proposals carry a 1 s TTL and the uplink keeps no command queue.
+# =============================================================================
+name: constructfleet-bridge
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "20m", max-file: "5"}
+
+x-loc: &loc
+  image: constructfleet/localization:release-v1
+  build:
+    context: ../../services/localization
+    target: runtime
+  network_mode: host
+  restart: unless-stopped
+  logging: *logging
+  volumes:
+    - ../../services/localization/config:/app/config:ro
+    - ../../services/localization/data:/app/data
+
+services:
+  bridge-mqtt:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      # site LAN only (robots + this laptop). Never forward this port on a router.
+      - "${MQTT_LAN_BIND:-0.0.0.0}:${MQTT_LAN_PORT:-1885}:1884"
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ../../infra/mqtt/mosquitto.robot-lan.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../../infra/mqtt/acl.robot-lan:/mosquitto/config/acl:ro
+      - ../../infra/mqtt/secrets:/mosquitto/secrets:ro
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-h", "127.0.0.1", "-p", "1883", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "3"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources: {limits: {cpus: "0.5", memory: 128M}}
+
+  bridge-camera-relay:
+    <<: *loc
+    command: ["python", "-m", "localization.camera.relay", "--robots", "${CF_ROBOTS}", "--port", "8180",
+              "--bind", "127.0.0.1"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/status', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources: {limits: {cpus: "1.0", memory: 256M}}
+
+  bridge-ai-link:
+    <<: *loc
+    command: ["python", "-m", "localization.remote.uplink", "--ai-url", "${CF_AI_URL}", "--robots", "${CF_ROBOTS}",
+              "--relay", "http://127.0.0.1:8180", "--mqtt-host", "127.0.0.1", "--mqtt-port", "1883",
+              "--map-id", "${CF_MAP_ID:-constructfleet-demo-site-v1}", "--map-version", "${CF_MAP_VERSION:-0}",
+              "--fsm-source", "${CF_FSM_SOURCE:-mission}", "--metrics-port", "8190",
+              "--log", "/app/data/outputs/bridge/events.jsonl"]
+    environment:
+      CF_BRIDGE_TOKEN: ${CF_BRIDGE_TOKEN:?set CF_BRIDGE_TOKEN in deploy/bridge/.env}
+    depends_on:
+      bridge-mqtt: {condition: service_healthy}
+      bridge-camera-relay: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8190/', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources: {limits: {cpus: "1.0", memory: 256M}}
+
+  bridge-runtime:
+    # the EXISTING coordinator FSM (services/coordinator/sim/process_live.py, P7 hopper live path) - not re-written.
+    # Profile "fsm": start it only when the mission is run by the coordinator (otherwise /mission drives the run).
+    <<: *loc
+    profiles: ["fsm"]
+    working_dir: /coordinator
+    command: ["python", "process_live.py", "--host", "127.0.0.1", "--port", "1883", "--robots", "${CF_ROBOTS}",
+              "--wait-orders"]
+    volumes:
+      - ../../services/coordinator/sim:/coordinator        # process_live writes its run logs under ./data
+      - ../../services/localization/data:/app/data
+    depends_on:
+      bridge-mqtt: {condition: service_healthy}
+    healthcheck: {disable: true}     # process_live has no HTTP endpoint (state is on dogistics/process/state)
+    deploy:
+      resources: {limits: {cpus: "0.5", memory: 256M}}

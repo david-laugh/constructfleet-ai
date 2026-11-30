@@ -523,7 +523,7 @@ def _camera_status() -> dict:
         _CAMS["t"] = time.time()
         try:
             import requests
-            _CAMS["d"] = requests.get("http://127.0.0.1:8180/status", timeout=1.5).json().get("cameras") or {}
+            _CAMS["d"] = requests.get(__import__("os").environ.get("DG_CAMERA_STATUS_URL", "http://127.0.0.1:8180/status"), timeout=1.5).json().get("cameras") or {}
         except Exception:  # noqa: BLE001
             _CAMS["d"] = {}
     return _CAMS["d"]
@@ -880,6 +880,9 @@ def main(argv=None) -> int:
     ap.add_argument("--nav-checkpoint", default=None, help="MAPPO checkpoint for hybrid / marl")
     ap.add_argument("--execute", default="", help="observe mode: robots whose motors may be commanded (needs "
                                                   "--confirm-motion); others stay observe-only")
+    ap.add_argument("--remote-exec", default="", help="distributed release: robots whose commands are issued by the site "
+                                                        "Bridge (proposals via --gateway, needs --confirm-motion)")
+    ap.add_argument("--gateway", default="http://127.0.0.1:8180", help="AI gateway (remote/gateway.py) base URL")
     ap.add_argument("--exec-ref", choices=("odom", "slam"), default="slam",
                     help="reference between marker fixes for --execute robots: odom = gyro + measured steps (metres, "
                          "nav/odometry_ref.py); slam = the robot's SLAM (needs a scaled registration)")
@@ -963,6 +966,33 @@ def _marker_hold(pipe, layout):
     return fn
 
 
+def _publish_poses(fleet, parts, robots, bus, map_id, hz: float = 5.0) -> None:
+    """Distributed release: the measured (motion-gated) world pose of each Bridge-executed robot -> real broker
+    dogistics/robots/<id>/pose at 5 Hz (relayed to the site Bridge, whose ActionGate needs a fresh pose)."""
+    from localization.remote.protocol import iso
+
+    def loop():
+        while True:
+            for rid in robots:
+                try:
+                    s = parts[rid]["poses"].latest(rid)
+                except Exception:  # noqa: BLE001
+                    s = None
+                ok = s is not None and bool(getattr(s, "valid", False))
+                msg = {"schema_version": "robot-pose.v1", "robot_id": rid, "map_id": map_id or "unknown",
+                       "timestamp": iso(s.stamp if s is not None else None),
+                       "x_m": round(s.x_m, 4) if ok else None, "y_m": round(s.y_m, 4) if ok else None,
+                       "heading_rad": round(s.yaw_rad, 5) if ok else None,
+                       "uncertainty": {"position_std_m": None if s is None else s.position_std_m,
+                                       "heading_std_rad": None if s is None else s.heading_std_rad},
+                       "localization_status": "localized" if ok else "lost",
+                       "tracking_status": "tracking" if ok else "lost",
+                       "source": None if s is None else s.source}
+                bus.publish(f"dogistics/robots/{rid}/pose", json.dumps(msg), 0, False)
+            time.sleep(1.0 / hz)
+    threading.Thread(target=loop, daemon=True, name="pose-publisher").start()
+
+
 def _log_map_changes(fleet: "LiveFleet", rh: dict, out_dir) -> None:
     """Every observation offered to the SharedWorldModel -> map_changes_<ts>.jsonl (always) + 'map_update' event of
     the running mission: map version, observing robot, time, observer world pose, changed cells (before -> after),
@@ -1034,6 +1064,11 @@ def observe_main(a) -> int:
             r = rh.get("rec")
             return r.event(*x, **k) if r is not None else None
     execute = {r.strip() for r in (a.execute or "").split(",") if r.strip()}
+    remote = {r.strip() for r in (getattr(a, "remote_exec", "") or "").split(",") if r.strip()}
+    if remote & execute:
+        raise SystemExit(f"a robot is either executed locally (--execute) or by the Bridge (--remote-exec): {remote & execute}")
+    if remote and not a.confirm_motion:
+        raise SystemExit("--remote-exec needs --confirm-motion (operator approval of real motion)")
     if execute and not a.confirm_motion:
         raise SystemExit("--execute needs --confirm-motion (operator approval of real motion)")
     unknown = execute - set(rids)
@@ -1052,11 +1087,20 @@ def observe_main(a) -> int:
             parts[rid]["actuator"] = LeasedActuator(extras[rid]["link"], leases[rid], "nav", extras[rid]["pipe"],
                                                     _RecProxy(), odo=odo)
             extras[rid]["pipe"].still_only = True              # marker fixes only from still frames while moving
+    mission_ref: dict = {}
+    for rid in remote:                                         # commands go through the Bridge gate, never from here
+        from localization.remote.actuator import RemoteActuator
+        gate_pose = parts[rid]["poses"]
+        parts[rid]["actuator"] = RemoteActuator(
+            a.gateway, rid, pose_fn=lambda g=gate_pose, r=rid: g.latest(r),
+            fsm_fn=lambda: (mission_ref.get("m").state.get("stage") if mission_ref.get("m") else None),
+            pipe=extras[rid]["pipe"])
+        extras[rid]["pipe"].still_only = True
     br = LoopbackBroker()                                      # world bus in-process: no production topic touched
     fleet = LiveFleet.build(lambda cid: br.client(), parts)
     attach_policy(fleet, a.nav_policy, a.nav_checkpoint)
     for rid, r in fleet.robots.items():
-        r.plan_only = rid not in execute
+        r.plan_only = rid not in execute and rid not in remote
         if r.nav_policy is not None:
             r.nav_policy.rec_holder = rh
             r.nav_policy.marker_hold[rid] = _marker_hold(extras[rid]["pipe"], layout)
@@ -1076,8 +1120,11 @@ def observe_main(a) -> int:
         if hop is None:
             raise SystemExit("--mission-control needs a hopper world pose (annotations.json hoppers[0])")
         mission = HopperMissionLive(fleet, extras, hop, (bp["width_m"], bp["height_m"]), a.worker, a.spotter,
-                                    execute, leases, rh, a.host, publish=ctl_bus.publish, layout=layout,
+                                    execute | remote, leases, rh, a.host, publish=ctl_bus.publish, layout=layout,
                                     confirm_motion=bool(a.confirm_motion), blueprint=bp)
+        mission_ref["m"] = mission
+        if remote:
+            _publish_poses(fleet, parts, sorted(remote), ctl_bus, bp.get("map_id"))
 
         def on_ctl(topic, payload):
             try:

@@ -13,7 +13,9 @@
 # 호스트 포트는 기본적으로 공개하지 않는다.
 # =============================================================================
 
-name: dogistics
+# ConstructFleet AI (formerly Dogistics). Internal identifiers (MQTT topics dogistics/..., python packages,
+# data paths) keep the legacy name for firmware / service compatibility.
+name: constructfleet-ai
 
 x-app-env: &app-env
   TZ: UTC

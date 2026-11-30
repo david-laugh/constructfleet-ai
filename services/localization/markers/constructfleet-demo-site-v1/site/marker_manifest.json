@@ -1,0 +1,722 @@
+{
+ "schema": "constructfleet-marker-manifest.v1",
+ "project": "ConstructFleet AI",
+ "site_id": "constructfleet-demo-site-v1",
+ "family": "tag36h11",
+ "role": "static_landmark",
+ "count": 12,
+ "ids": [
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  18,
+  19,
+  20,
+  21
+ ],
+ "black_square_mm": 120.0,
+ "module_mm": 15.0,
+ "quiet_zone_mm": 30.0,
+ "size_definition": "edge of the BLACK square = 8 modules incl. the black border; white quiet zone excluded (= detector corner square = pose-estimation tagsize)",
+ "field_mm": [
+  2440.0,
+  2730.0
+ ],
+ "placement": [
+  {
+   "id": 10,
+   "wall": "bottom",
+   "x_m": 0.61,
+   "y_m": 0.0,
+   "z_m": 0.13,
+   "facing_deg": 90.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 11,
+   "wall": "bottom",
+   "x_m": 1.22,
+   "y_m": 0.0,
+   "z_m": 0.13,
+   "facing_deg": 90.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 12,
+   "wall": "bottom",
+   "x_m": 1.83,
+   "y_m": 0.0,
+   "z_m": 0.13,
+   "facing_deg": 90.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 13,
+   "wall": "right",
+   "x_m": 2.44,
+   "y_m": 0.682,
+   "z_m": 0.13,
+   "facing_deg": 180.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 14,
+   "wall": "right",
+   "x_m": 2.44,
+   "y_m": 1.365,
+   "z_m": 0.13,
+   "facing_deg": 180.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 15,
+   "wall": "right",
+   "x_m": 2.44,
+   "y_m": 2.047,
+   "z_m": 0.13,
+   "facing_deg": 180.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 16,
+   "wall": "top",
+   "x_m": 1.83,
+   "y_m": 2.73,
+   "z_m": 0.13,
+   "facing_deg": -90.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 17,
+   "wall": "top",
+   "x_m": 1.22,
+   "y_m": 2.73,
+   "z_m": 0.13,
+   "facing_deg": -90.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 18,
+   "wall": "top",
+   "x_m": 0.61,
+   "y_m": 2.73,
+   "z_m": 0.13,
+   "facing_deg": -90.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 19,
+   "wall": "left",
+   "x_m": 0.0,
+   "y_m": 2.047,
+   "z_m": 0.13,
+   "facing_deg": 0.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 20,
+   "wall": "left",
+   "x_m": 0.0,
+   "y_m": 1.365,
+   "z_m": 0.13,
+   "facing_deg": 0.0,
+   "status": "planned",
+   "measured": null
+  },
+  {
+   "id": 21,
+   "wall": "left",
+   "x_m": 0.0,
+   "y_m": 0.682,
+   "z_m": 0.13,
+   "facing_deg": 0.0,
+   "status": "planned",
+   "measured": null
+  }
+ ],
+ "layout_file": "../constructfleet-demo-site-v1.layout.yaml",
+ "reserved_ids": {
+  "0": "hopper wall reference (marker 0)",
+  "6": "hopper approach",
+  "7": "hopper inside",
+  "8": "hopper leg",
+  "9": "hopper leg",
+  "1": "practice map wall",
+  "2": "practice map wall",
+  "3": "practice map wall",
+  "4": "practice map wall",
+  "5": "practice map wall"
+ },
+ "size_evidence": "12-01 simulation (real estimator, mechdog-01 lens): single frontal tag fix passes to ~1.0 m at 120 mm (std 11.7 cm) vs ~0.6 m at 84 mm; detection to >= 2.2 m (30 px)",
+ "files": [
+  {
+   "id": 10,
+   "png": "png/tag36h11_id_10.png",
+   "png_sha256_16": "42989dbb23c9c894",
+   "svg": "svg/tag36h11_id_10.svg",
+   "svg_sha256_16": "c633a6060989da58"
+  },
+  {
+   "id": 11,
+   "png": "png/tag36h11_id_11.png",
+   "png_sha256_16": "9131c8adee105c91",
+   "svg": "svg/tag36h11_id_11.svg",
+   "svg_sha256_16": "b12e1f499bc4d6e0"
+  },
+  {
+   "id": 12,
+   "png": "png/tag36h11_id_12.png",
+   "png_sha256_16": "11f4f247718cd2d6",
+   "svg": "svg/tag36h11_id_12.svg",
+   "svg_sha256_16": "a92f03a48afcb41d"
+  },
+  {
+   "id": 13,
+   "png": "png/tag36h11_id_13.png",
+   "png_sha256_16": "c3271d9d0079a072",
+   "svg": "svg/tag36h11_id_13.svg",
+   "svg_sha256_16": "ccc4027e4c7c7fd6"
+  },
+  {
+   "id": 14,
+   "png": "png/tag36h11_id_14.png",
+   "png_sha256_16": "4f98ec85559075d6",
+   "svg": "svg/tag36h11_id_14.svg",
+   "svg_sha256_16": "bcd64240d6cf2097"
+  },
+  {
+   "id": 15,
+   "png": "png/tag36h11_id_15.png",
+   "png_sha256_16": "d93353b52d2b479b",
+   "svg": "svg/tag36h11_id_15.svg",
+   "svg_sha256_16": "a0be388f0efacee8"
+  },
+  {
+   "id": 16,
+   "png": "png/tag36h11_id_16.png",
+   "png_sha256_16": "74c31c606cb40ca4",
+   "svg": "svg/tag36h11_id_16.svg",
+   "svg_sha256_16": "23c5fd87e45515cf"
+  },
+  {
+   "id": 17,
+   "png": "png/tag36h11_id_17.png",
+   "png_sha256_16": "1f955d8f85931869",
+   "svg": "svg/tag36h11_id_17.svg",
+   "svg_sha256_16": "8375cd1d8a6aa27f"
+  },
+  {
+   "id": 18,
+   "png": "png/tag36h11_id_18.png",
+   "png_sha256_16": "821b3e93625c5c4a",
+   "svg": "svg/tag36h11_id_18.svg",
+   "svg_sha256_16": "5ca856e038b86d4d"
+  },
+  {
+   "id": 19,
+   "png": "png/tag36h11_id_19.png",
+   "png_sha256_16": "9f866080cbd6c0b2",
+   "svg": "svg/tag36h11_id_19.svg",
+   "svg_sha256_16": "ed6128248aa1fe7f"
+  },
+  {
+   "id": 20,
+   "png": "png/tag36h11_id_20.png",
+   "png_sha256_16": "14e40db611e75f06",
+   "svg": "svg/tag36h11_id_20.svg",
+   "svg_sha256_16": "b3b6e5ca4ad72cdd"
+  },
+  {
+   "id": 21,
+   "png": "png/tag36h11_id_21.png",
+   "png_sha256_16": "9177241d9c2ac17a",
+   "svg": "svg/tag36h11_id_21.svg",
+   "svg_sha256_16": "8d015c563746e053"
+  }
+ ],
+ "pdf": {
+  "file": "site_markers_A4.pdf",
+  "sha256_16": "d10f984e8c1fa7f5",
+  "checks": [
+   {
+    "id": 10,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 11,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 12,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 13,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 14,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 15,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 16,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 17,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 18,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 19,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 20,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 21,
+    "ok": true,
+    "size_mm": 120.0
+   }
+  ]
+ },
+ "verification": {
+  "ok": true,
+  "checks": [
+   {
+    "id": 10,
+    "png": {
+     "expected_id": 10,
+     "family": "tag36h11",
+     "detected_ids": [
+      10
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      10
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 11,
+    "png": {
+     "expected_id": 11,
+     "family": "tag36h11",
+     "detected_ids": [
+      11
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      11
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 12,
+    "png": {
+     "expected_id": 12,
+     "family": "tag36h11",
+     "detected_ids": [
+      12
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      12
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 13,
+    "png": {
+     "expected_id": 13,
+     "family": "tag36h11",
+     "detected_ids": [
+      13
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      13
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 14,
+    "png": {
+     "expected_id": 14,
+     "family": "tag36h11",
+     "detected_ids": [
+      14
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      14
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 15,
+    "png": {
+     "expected_id": 15,
+     "family": "tag36h11",
+     "detected_ids": [
+      15
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      15
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 16,
+    "png": {
+     "expected_id": 16,
+     "family": "tag36h11",
+     "detected_ids": [
+      16
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      16
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 17,
+    "png": {
+     "expected_id": 17,
+     "family": "tag36h11",
+     "detected_ids": [
+      17
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      17
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 18,
+    "png": {
+     "expected_id": 18,
+     "family": "tag36h11",
+     "detected_ids": [
+      18
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      18
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 19,
+    "png": {
+     "expected_id": 19,
+     "family": "tag36h11",
+     "detected_ids": [
+      19
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      19
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 20,
+    "png": {
+     "expected_id": 20,
+     "family": "tag36h11",
+     "detected_ids": [
+      20
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      20
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 21,
+    "png": {
+     "expected_id": 21,
+     "family": "tag36h11",
+     "detected_ids": [
+      21
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      21
+     ],
+     "ok": true
+    }
+   }
+  ],
+  "pdf_checks": [
+   {
+    "id": 10,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 11,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 12,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 13,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 14,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 15,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 16,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 17,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 18,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 19,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 20,
+    "ok": true,
+    "size_mm": 120.0
+   },
+   {
+    "id": 21,
+    "ok": true,
+    "size_mm": 120.0
+   }
+  ]
+ },
+ "created_utc": "2026-11-30T22:17:36Z"
+}

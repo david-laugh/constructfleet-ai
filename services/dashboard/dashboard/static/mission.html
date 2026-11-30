@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mission Control</title>
+<title>ConstructFleet AI · Mission Control</title>
 <style>
 :root{--bg:#f6f7f9;--panel:#fff;--ink:#1d2330;--muted:#667085;--line:#d9dde5;--ok:#1a7f37;--bad:#c62828;--warn:#b26a00;--real:#b42318;--obs:#175cd3}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#11151c;--panel:#1a202b;--ink:#e6e9ef;--muted:#98a2b3;--line:#2c3442;--ok:#4ac26b;--bad:#f97066;--warn:#fdb022;--real:#f97066;--obs:#84adff}}
@@ -25,7 +25,7 @@ select,input{font:inherit;padding:5px;border-radius:6px;border:1px solid var(--l
 .stage{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-bottom:1px dashed var(--line);font-size:12.5px}
 </style></head>
 <body>
-<header><h1>Mission Control</h1><span class="pill" id="mqtt">MQTT ?</span><span class="pill" id="run">run: -</span>
+<header><h1>ConstructFleet AI <small style="font-weight:400">Mission Control</small></h1><span class="pill" id="mqtt">MQTT ?</span><span class="pill" id="run">run: -</span>
 <span class="pill" id="lease">lease: -</span><a href="/" class="pill">기존 대시보드</a></header>
 <main>
 <div>
@@ -52,13 +52,14 @@ select,input{font:inherit;padding:5px;border-radius:6px;border:1px solid var(--l
  <section><h2>Preflight</h2><div id="preflight" class="muted">-</div></section>
 </div>
 <div>
- <section><h2>Robots</h2><table id="robots"></table></section>
+ <section id="robots-tab"><h2>Robots</h2><table id="robots"></table></section>
  <section><h2>Mission Stages (Coordinator P7)</h2><div id="stages" class="muted">-</div></section>
  <section><h2>Events</h2><div class="row"><label><input type="checkbox" id="safeonly"> Safety 이벤트만</label></div><div class="log" id="events"></div></section>
- <section><h2>Run History</h2><table id="runs"></table>
+ <section id="runs-tab"><h2>Run History</h2><table id="runs"></table>
   <div id="replay" style="display:none"><div class="row"><b id="rtitle"></b><input type="range" id="slider" min="0" max="0" value="0" style="flex:1"><span id="rtime"></span>
   <a id="rjson" target="_blank">JSON</a><a id="rcsv">CSV</a></div></div></section>
 </div></main>
+<script src="/static/nav.js"></script>
 <script>
 const $=id=>document.getElementById(id), C=$('map'), X=C.getContext('2d');
 const RC={'mechdog-01':'#2a7de1','mechdog-02':'#d6447f','mechdog-03':'#e3a008','mechdog-04':'#0e9384'};
