@@ -23,8 +23,14 @@ def score(weights: str, tag: str, conf: float = 0.25, imgsz: int = 320, split: s
     for img in sorted((root / "images" / split).glob("*.jpg")):
         gts = []
         for line in (root / "labels" / split / (img.stem + ".txt")).read_text(encoding="utf-8").splitlines():
-            c, x, y, w, h = line.split()
-            gts.append((int(c), float(x), float(y), float(w), float(h)))
+            v = line.split()
+            if len(v) == 5:
+                c, x, y, w, h = int(v[0]), *map(float, v[1:])
+            else:  # 세그멘테이션 폴리곤 -> 감싸는 박스
+                xs, ys = list(map(float, v[1::2])), list(map(float, v[2::2]))
+                c, x, y = int(v[0]), (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+                w, h = max(xs) - min(xs), max(ys) - min(ys)
+            gts.append((c, x, y, w, h))
         r = m.predict(str(img), imgsz=imgsz, conf=conf, verbose=False)[0]
         used = set()
         for (cx, cy, _, _), c in zip(r.boxes.xywhn.tolist(), r.boxes.cls.tolist()):
