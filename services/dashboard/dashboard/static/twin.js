@@ -44,7 +44,11 @@
     $("twinMsg").classList.add("hidden");
     const doc = map.doc;
     const bgURL = doc.background ? `/api/maps/${map.map_id}/bg/${doc.background}` : null;
-    const f = MC.draw(svg, { ...doc, items: doc.items.filter((i) => i.kind !== "robot_start") }, { bgURL, bgOpacity: 0.3 });
+    // 도면 지도: 도면을 그대로(불투명) 깔고 그 위에 로봇만 그린다 (작업 지점은 도면에 이미 그려져 있음)
+    const drawing = doc.background_kind === "drawing" && bgURL;
+    const f = MC.draw(svg, { ...doc, items: drawing ? [] : doc.items.filter((i) => i.kind !== "robot_start") },
+      { bgURL, bgOpacity: drawing ? 1 : 0.3, noGrid: !!drawing });
+    svg.classList.toggle("drawing", !!drawing);
     const starts = Object.fromEntries(doc.items.filter((i) => i.kind === "robot_start").map((i) => [i.robot_id, i]));
     let live = 0;
     cfg.robots.forEach((r, n) => {
@@ -64,12 +68,29 @@
       MC.el("rect", { x: -95, y: -55, width: 190, height: 110, rx: 30, class: "tw-body" }, t);
       MC.el("path", { d: "M 150 0 L 95 -38 L 95 38 Z", class: "tw-head" }, t);
       if (est) MC.el("circle", { r: 165, class: "tw-estop" }, g);
+      if (drawing && !hasPose) return;   // 도면 지도: 대기칸의 로봇은 글자 없이 (도면에 R1–R4 가 있음)
       const label = MC.el("text", { y: -230, "font-size": f.fs * 1.5, class: "tw-name", "text-anchor": "middle" }, g);
       label.textContent = r.name || r.robot_id;
       const sub = MC.el("text", { y: -230 + f.fs * 1.5, "font-size": f.fs * 1.15, class: `tw-sub ${lvl}`, "text-anchor": "middle" }, g);
       sub.textContent = !hasPose ? "출발 위치 · 실시간 위치 없음" : `${v === null ? "— V" : v.toFixed(2) + " V"}${est ? " · 정지됨" : ""}${on ? "" : " · 연결 끊김"}`;
     });
     $("twinInfo").textContent = `${doc.name} · v${map.v} · ${doc.width_m}×${doc.height_m} m · 실시간 위치 ${live}/${cfg.robots.length}대`;
+    renderPlan(doc);
+  }
+  // 작업 계획 (도면 지도) — 모바일 "작업 진척" 칸. 진행 상태는 공정 엔진(Part D)이 보내면 붙인다.
+  function renderPlan(doc) {
+    const ol = $("planView"); if (!ol) return;
+    const plan = (doc && doc.haul_plan) || [];
+    ol.innerHTML = "";
+    plan.forEach((h) => {
+      const li = document.createElement("li");
+      li.innerHTML = "<b></b><span></span> <span class=\"muted\"></span>";
+      li.children[0].textContent = h.task;
+      li.children[1].textContent = `${h.material} → ${h.to}`;
+      li.children[2].textContent = h.note || "";
+      ol.appendChild(li);
+    });
+    ol.classList.toggle("hidden", !plan.length);
   }
   addEventListener("resize", schedule);
 })();

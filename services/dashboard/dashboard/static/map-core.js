@@ -26,8 +26,10 @@ window.MapCore = (() => {
     const X = (x) => mm(x), Y = (y) => H - mm(y);
     el("rect", { x: 0, y: 0, width: W, height: H, class: "mc-field" }, svg);
     if (opts.bgURL) el("image", { href: opts.bgURL, x: 0, y: 0, width: W, height: H, preserveAspectRatio: "none", opacity: opts.bgOpacity ?? 0.55 }, svg);
-    for (let x = 100; x < W; x += 100) el("line", { x1: x, x2: x, y1: 0, y2: H, class: x % 500 ? "mc-g1" : "mc-g5" }, svg);
-    for (let y = 100; y < H; y += 100) el("line", { y1: H - y, y2: H - y, x1: 0, x2: W, class: y % 500 ? "mc-g1" : "mc-g5" }, svg);
+    if (!opts.noGrid) {   // 도면 배경일 때는 도면의 그리드를 쓰고 10 cm 격자는 그리지 않는다
+      for (let x = 100; x < W; x += 100) el("line", { x1: x, x2: x, y1: 0, y2: H, class: x % 500 ? "mc-g1" : "mc-g5" }, svg);
+      for (let y = 100; y < H; y += 100) el("line", { y1: H - y, y2: H - y, x1: 0, x2: W, class: y % 500 ? "mc-g1" : "mc-g5" }, svg);
+    }
     for (let x = 0; x <= W + 1; x += 500) el("text", { x, y: H + fs * 1.6, class: "mc-axis", "font-size": fs, "text-anchor": "middle" }, svg).textContent = `${x / 1000}`;
     for (let y = 0; y <= H + 1; y += 500) el("text", { x: -fs * 0.6, y: H - y + fs * 0.35, class: "mc-axis", "font-size": fs, "text-anchor": "end" }, svg).textContent = `${y / 1000}`;
     el("text", { x: W, y: H + fs * 2.9, class: "mc-axis", "font-size": fs * 0.9, "text-anchor": "end" }, svg).textContent = "m";

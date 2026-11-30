@@ -11,19 +11,33 @@
     "max_turn_deg": 90,
     "action_timeout_s": 8
   },
+  "robot": {
+    "_설명": "호퍼 높이 규칙: 기어갈 때 최고점 < 막대 끝 < 일어섰을 때 버켓 바닥. 단위 cm",
+    "stand_top_cm": 14.8,
+    "stand_bucket_cm": 11.5,
+    "bounce_cm": 0.0,
+    "margin_cm": 0.5,
+    "push_cm": 0.5,
+    "hopper_stand_mm": 15
+  },
   "title": "호퍼에서 받아 와서 붓기",
   "steps": [
+    {"do": "move", "distance_m": 0.30, "name": "앞으로 가기"},
     {"do": "posture", "height_mm": -15, "name": "엎드리기"},
-    {"do": "move", "distance_m": 0.40, "crouched": true, "name": "호퍼 밑으로 기어가기"},
-    {"do": "posture", "height_mm": 0, "name": "일어서기 (호퍼 열림)"},
+    {"do": "move", "distance_m": 0.30, "crouched": true, "name": "호퍼 밑으로 기어가기"},
+    {"do": "posture", "height_mm": 15, "name": "높이 일어서기 (호퍼 열림)"},
     {"do": "wait", "s": 4, "name": "재료 받기"},
     {"do": "move", "distance_m": 0.30, "name": "앞으로 지나가기 (호퍼 닫힘)"},
+    {"do": "posture", "height_mm": 0, "name": "기본 자세"},
     {"do": "turn", "deg": 180, "name": "돌아서기"},
     {"do": "posture", "height_mm": -15, "name": "엎드리기 (호퍼 밑 다시 지나감)"},
-    {"do": "move", "distance_m": 0.70, "crouched": true, "name": "제자리로 기어가기"},
+    {"do": "move", "distance_m": 0.60, "crouched": true, "name": "호퍼 밑으로 기어 나오기"},
     {"do": "posture", "height_mm": 0, "name": "일어서기"},
-    {"do": "action", "preset": "stand_two_legs", "name": "뒷다리로 서서 붓기"},
-    {"do": "action", "preset": "stand_four_legs", "name": "네 발로 서기"}
+    {"do": "move", "distance_m": 0.60, "name": "Stockpile Area 로 가기 (출발점 지나 30 cm)"},
+    {"do": "action", "preset": "stand_two_legs", "name": "앞다리 들고 덤핑"},
+    {"do": "action", "preset": "stand_four_legs", "name": "네 발로 서기"},
+    {"do": "turn", "deg": 180, "name": "돌아서기"},
+    {"do": "move", "distance_m": 0.30, "name": "출발점으로 돌아오기"}
   ],
   "quick": {
     "crouch":  [{"do": "posture", "height_mm": -15, "name": "엎드리기"}],
