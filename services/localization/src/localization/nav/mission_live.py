@@ -33,12 +33,14 @@ import time
 from pathlib import Path
 
 SVC = Path(__file__).resolve().parents[3]
-REPO = SVC.parents[1]
+REPO = Path(__import__("os").environ.get("DG_REPO_ROOT") or (SVC.parents[1] if len(SVC.parents) > 1 else SVC))
+# (container: DG_REPO_ROOT=/repo with services/coordinator mounted read-only)
 T_MISSION_CONTROL = "dogistics/mission/control"
 T_MISSION_STATE = "dogistics/mission/state"
 T_PREFLIGHT = "dogistics/mission/preflight"
-MODES = ("observe", "dry_run", "single_nav", "dual_nav", "real_nav", "hopper_pre_entry", "hopper_full")
-REAL_MODES = ("single_nav", "dual_nav", "real_nav", "hopper_pre_entry", "hopper_full")
+MODES = ("observe", "dry_run", "scan", "single_nav", "dual_nav", "real_nav", "hopper_pre_entry", "hopper_full")
+REAL_MODES = ("scan", "single_nav", "dual_nav", "real_nav", "hopper_pre_entry", "hopper_full")
+POSE_MODES = tuple(m for m in REAL_MODES if m != "scan")   # scan = in-place turns to GET a pose / map: no pose needed
 GOAL_MODES = ("single_nav", "dual_nav")                 # operator goals, no hopper
 HOPPER_MODES = ("real_nav", "hopper_pre_entry", "hopper_full")
 MAX_TRAVEL_DEFAULT_M = {"single_nav": 0.40, "dual_nav": 0.80}
@@ -138,6 +140,8 @@ class HopperMissionLive:
             return [p["robot"]] if p.get("robot") else []
         if mode == "dual_nav":
             return sorted((p.get("goals") or {}).keys())
+        if mode == "scan":
+            return sorted(p.get("robots") or [])
         return [self.worker, self.spotter]
 
     def _goal_checks(self, mode, params, chk):
@@ -196,7 +200,7 @@ class HopperMissionLive:
             chk("camera_relay", False, f"relay :8180 not reachable ({str(e)[:60]})", blocks=REAL_MODES)
         for rid in robots:
             c = cams.get(rid) or {}
-            chk(f"camera_{rid}", c.get("state") == "connected" and (c.get("fps") or 0) >= 2
+            chk(f"camera_{rid}", c.get("state") == "connected" and (c.get("fps") or 0) >= 1.0   # 2 fps firmware delivers ~1.4-1.6 fps (operator OK 12-01)
                 and (c.get("newest_age_s") or 9) < 1.5,
                 f"{c.get('state')} fps {c.get('fps')} newest {c.get('newest_age_s')} s", blocks=REAL_MODES)
             e = self.extras.get(rid) or {}
@@ -212,7 +216,7 @@ class HopperMissionLive:
             metric = (al.get("mode") not in (None, "rotation_only")
                       and al.get("scale_status") not in (None, "unknown", "unscaled"))
             chk(f"pose_{rid}", p is not None and p["valid"] and (p["std"] or 1) <= 0.15 and p["age_s"] < 2.0,
-                f"{p}", blocks=REAL_MODES)
+                f"{p}", blocks=POSE_MODES)
             chk(f"registration_{rid}", metric,
                 f"SLAM<->map registration mode {al.get('mode')} scale {al.get('scale_status')}: "
                 + ("metric" if metric else "rotation only -> after a motion the pose is lost until the next marker "
@@ -220,7 +224,7 @@ class HopperMissionLive:
             ws = self.fleet.world.robots.get(rid)
             chk(f"shared_world_{rid}", ws is not None and ws.observations_accepted > 0,
                 f"world model: {None if ws is None else ws.localization_status}, observations accepted "
-                f"{None if ws is None else ws.observations_accepted}", blocks=REAL_MODES)
+                f"{None if ws is None else ws.observations_accepted}", blocks=POSE_MODES)
         cal = calibration_status()
         for rid in robots:
             c = cal.get(rid) or {}
@@ -288,14 +292,14 @@ class HopperMissionLive:
         if not pf["ok"]:
             return {"ok": False, "why": f"preflight blockers {pf['blockers']}", "preflight": pf}
         from localization.nav.run_recorder import RunRecorder
-        mission = {"single_nav": "t1_single_nav", "dual_nav": "t2_dual_nav"}.get(mode, "hopper")
+        mission = {"single_nav": "t1_single_nav", "dual_nav": "t2_dual_nav", "scan": "map_scan"}.get(mode, "hopper")
         self.rh["rec"] = RunRecorder("real" if mode in REAL_MODES else ("dry_run" if mode == "dry_run" else "observe"),
                                      mission, pf["robots"], publish=self.pub,
                                      meta={"submode": mode, "params": params or {}, "hopper": self.hopper, "preflight": pf,
                                            "map_id": self.fleet.world.base.bp.map_id if self.fleet.world.base else None})
         self.stop_evt.clear()
         self.state.update(running=True, mode=mode, completion={}, run_id=self.rec.run_id)
-        target = self._run_goals if mode in GOAL_MODES else self._run
+        target = self._run_scan if mode == "scan" else (self._run_goals if mode in GOAL_MODES else self._run)
         self.thread = threading.Thread(target=target, args=(mode, pf), daemon=True)
         self.thread.start()
         return {"ok": True, "run_id": self.rec.run_id if self.rec else None, "preflight": pf}
@@ -350,6 +354,73 @@ class HopperMissionLive:
         finally:
             self.state["running"] = False
 
+    def _known_cells(self) -> int:
+        st = getattr(self.fleet.world, "state", None)
+        return 0 if st is None else int((st != 0).sum())
+
+    def _run_scan(self, mode, pf):
+        """In-place rotation scan of several robots at once (map building / localization from a standstill):
+        `turns` x TURN_RIGHT `deg`, a still pause after each turn (marker fixes are taken from still frames), then the
+        robot's pose + front-sonar observation goes to the shared world model. Only turns are sent; each one passes
+        the site Bridge gate (scan rule). A refused / failed turn stops that robot's scan."""
+        params, robots = pf["params"], pf["robots"]
+        turns, deg = int(params.get("turns", 12)), float(params.get("deg", 30.0))
+        settle = float(params.get("settle_s", 2.0))
+        res: dict = {}
+        try:
+            self._stage("MISSION_STARTED", "ok", mode=mode, robots=robots, turns=turns, deg=deg)
+            k0 = self._known_cells()
+            self._stage("WORLD_MODEL_READY", "ok", map_version=self.fleet.world.shared_map_version, known_cells=k0)
+            self._stage("SCANNING", "start", robots=robots)
+            time.sleep(1.5)   # the stage must reach the site Bridge gate (MQTT relay) before the first proposal
+
+            def one(rid):
+                r = self.fleet.robots[rid]
+                act = r.actuator.inner if hasattr(r.actuator, "inner") else r.actuator
+                done, why = 0, "completed"
+                if hasattr(act, "scan_mode"):
+                    act.scan_mode = True
+                try:
+                    for k in range(turns):
+                        if self.stop_evt.is_set():
+                            why = "stopped by the operator"
+                            break
+                        out = r.actuator.turn_right(deg)
+                        st = getattr(out, "status", "completed")
+                        if self.rec:
+                            self.rec.event("scan_turn", rid, k=k + 1, deg=deg, status=st, reason=getattr(out, "reason", None))
+                        if st not in ("completed", "stopped"):
+                            why = f"turn {k + 1} {st}: {getattr(out, 'reason', None)}"
+                            break
+                        done += 1
+                        time.sleep(settle)
+                        try:
+                            r.publish_pose()
+                            r.observe_now()
+                        except Exception:  # noqa: BLE001
+                            pass
+                finally:
+                    if hasattr(act, "scan_mode"):
+                        act.scan_mode = False
+                res[rid] = {"turns_done": done, "of": turns, "result": why, "pose": self._pose(rid)}
+            ths = [threading.Thread(target=one, args=(rid,), daemon=True) for rid in robots]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            k1 = self._known_cells()
+            ok = all(v["turns_done"] == turns for v in res.values())
+            self._stage("SCAN_DONE", "ok" if ok else "failed", results=res, known_cells_before=k0, known_cells_after=k1,
+                        map_version=self.fleet.world.shared_map_version)
+            return self._finish("scan_done" if ok else "failed",
+                                f"scan: known cells {k0} -> {k1}; " + ", ".join(f"{k} {v['turns_done']}/{turns}"
+                                                                             for k, v in res.items()))
+        except Exception as e:  # noqa: BLE001
+            self.stop(f"mission error {type(e).__name__}: {e}")
+            return self._finish("failed", f"error {type(e).__name__}: {e}")
+        finally:
+            self.state["running"] = False
+
     def _run_goals(self, mode, pf):
         """T1 / T2: operator goals, bounded real hybrid navigation, then STOP. Robots outside the run are locked."""
         from localization.nav.live_policy import real_limits
@@ -371,6 +442,7 @@ class HopperMissionLive:
             self._stage("ROLE_ASSIGNED", "ok", goals={k: [round(v[0], 3), round(v[1], 3)] for k, v in goals.items()},
                         max_travel_m=lim)
             self._stage("NAVIGATING", "start", goals={k: list(v) for k, v in goals.items()})
+            time.sleep(1.5)   # stage -> site Bridge gate before the first proposal
             jobs = {rid: self._nav(rid, g, mode, real_limits(max_travel_m=lim)) for rid, g in goals.items()}
             for j in jobs.values():
                 j["wait"].wait()
@@ -475,7 +547,7 @@ class HopperMissionLive:
 
     def _finish(self, result, note):
         comp = self.state["completion"]
-        if result not in ("observe_only", "nav_arrived") and not comp.get("mission_completed"):
+        if result not in ("observe_only", "nav_arrived", "scan_done") and not comp.get("mission_completed"):
             self._stage("MISSION_COMPLETED", "not_completed", result=result, note=note, completion=comp)
         if self.rec:
             self.rec.finish(result, note=note, completion=comp)

@@ -2,3 +2,4 @@ dg_arduino_bridge/secrets.h
 build/
 logs/
 __pycache__/
+out/

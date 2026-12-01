@@ -84,7 +84,7 @@ def mjpeg_frames(url: str, stop: threading.Event, timeout_s: float = 5.0):
 class Uplink:
     def __init__(self, ai_url: str, token: str, robots: list, relay: str, bus, map_id: str, map_version: int,
                  link_factory, gate_cfg: GateConfig | None = None, fsm_source: str = "mission",
-                 log_path: Path | None = None, clock=time.time, camera_reader=None):
+                 log_path: Path | None = None, clock=time.time, camera_reader=None, ca_file: str | None = None):
         self.ai_url, self.token, self.robots, self.relay, self.bus = ai_url, token, list(robots), relay.rstrip("/"), bus
         self.env = Envelopes("bridge", map_id, map_version)
         self.gate = ActionGate(map_id, map_version, gate_cfg or GateConfig(), clock=clock)
@@ -111,6 +111,10 @@ class Uplink:
         self.frame_evt: asyncio.Event | None = None
         self.ws = None
         self.seq: dict = {}
+        self.ssl = None
+        if ca_file:                                # AI server with its own CA (Caddyfile.internal, no domain)
+            import ssl
+            self.ssl = ssl.create_default_context(cafile=ca_file)
 
     def _log(self, kind, **kw):
         if self.log_fh:
@@ -264,8 +268,9 @@ class Uplink:
 
     async def session(self):
         import websockets
+        kw = {"ssl": self.ssl} if self.ssl is not None and self.ai_url.startswith("wss://") else {}
         async with websockets.connect(self.ai_url, additional_headers={"Authorization": f"Bearer {self.token}"},
-                                      max_size=2 ** 23, ping_interval=5, ping_timeout=5) as ws:
+                                      max_size=2 ** 23, ping_interval=5, ping_timeout=5, **kw) as ws:
             self.connected = True
             self.counts["connects"] += 1
             self._log("ai_link_up", url=self.ai_url)
@@ -343,6 +348,8 @@ def main(argv=None) -> int:
     ap.add_argument("--fsm-source", choices=("mission", "process"), default="mission")
     ap.add_argument("--metrics-port", type=int, default=8190)
     ap.add_argument("--log", default="data/outputs/bridge/events.jsonl")
+    ap.add_argument("--ca-file", default=None, help="CA certificate of an AI server without a public certificate "
+                                                    "(deploy/bridge/caddy-root.crt)")
     a = ap.parse_args(argv)
     token = os.environ.get(a.token_env)
     if not token:
@@ -352,7 +359,7 @@ def main(argv=None) -> int:
     up = Uplink(a.ai_url, token, [r.strip() for r in a.robots.split(",") if r.strip()], a.relay,
                 LocalBus(a.mqtt_host, a.mqtt_port), a.map_id, a.map_version,
                 lambda rid: MechDogMqttLink(host=a.mqtt_host, port=a.mqtt_port, robot_id=rid),
-                fsm_source=a.fsm_source, log_path=Path(a.log))
+                fsm_source=a.fsm_source, log_path=Path(a.log), ca_file=a.ca_file)
     up.serve_metrics(a.metrics_port)
     print(json.dumps({"bridge_uplink": a.robots, "ai": a.ai_url, "metrics": f"http://127.0.0.1:{a.metrics_port}/"}),
           flush=True)
