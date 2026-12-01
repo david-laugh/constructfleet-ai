@@ -324,3 +324,33 @@ def test_marker_view_constraint_keeps_anchor_marker_in_view():
     pol.marker_hold["mechdog-01"] = lambda: [(0.0, 0.9)]
     out = pol.step(r, (0.605, 0.97), execute=False)
     assert out["action"] not in bad, out
+
+
+def test_scan_mode_turns_each_robot_without_a_pose(tmp_path, monkeypatch):
+    m, pub = _mission(tmp_path, monkeypatch, execute=("mechdog-01", "mechdog-02"), confirm=True)
+    for r in m.fleet.robots.values():                                       # no pose: scan must still be allowed
+        r.poses.inner.latest = lambda rid: None
+    calls = {r: [] for r in m.fleet.robots}
+
+    class Act:
+        def __init__(self, rid):
+            self.rid, self.scan_mode = rid, False
+
+        def turn_right(self, d):
+            calls[self.rid].append(("R", d, self.scan_mode))
+            return SimpleNamespace(status="completed", reason="target")
+    for rid, r in m.fleet.robots.items():
+        r.actuator = Act(rid)
+        r.publish_pose = lambda: None
+        r.observe_now = lambda: None
+    m.fleet.world.state = __import__("numpy").zeros((4, 4))
+    params = {"robots": ["mechdog-01", "mechdog-02"], "turns": 3, "deg": 30, "settle_s": 0.0}
+    pf = m.preflight("scan", params)
+    assert pf["ok"], pf["blockers"]
+    out = m.start("scan", operator_confirm=True, params=params)
+    assert out["ok"], out
+    m.thread.join(10)
+    assert all(c == [("R", 30.0, True)] * 3 for c in calls.values())       # flagged scan, turns only
+    d = load_run(out["run_id"], tmp_path)
+    assert d["meta"]["mission"] == "map_scan" and d["summary"]["result"] == "scan_done"
+    assert sum(1 for e in d["events"] if e["kind"] == "scan_turn") == 6

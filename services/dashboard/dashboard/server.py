@@ -652,10 +652,10 @@ async def api_infra(_r: web.Request) -> web.Response:
                 return {"ok": resp.status == 200, "ms": round((time.time() - t0) * 1000, 1), "data": await resp.json()}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "ms": round((time.time() - t0) * 1000, 1), "error": str(e)[:120]}
-    async with aiohttp.ClientSession(timeout=tmo) as sess:
-        out["gateway"] = await get(sess, src["gateway"] + "/status")
-        out["yolo"] = [await get(sess, u) for u in src["yolo"]]
-        fl = await get(sess, src["fleet"] + "/world.json")
+    async with aiohttp.ClientSession(timeout=tmo) as sess:   # in parallel: a missing service costs one timeout
+        res = await asyncio.gather(get(sess, src["gateway"] + "/status"), get(sess, src["fleet"] + "/world.json"),
+                                   *[get(sess, u) for u in src["yolo"]])
+        out["gateway"], fl, out["yolo"] = res[0], res[1], list(res[2:])
         if fl.get("ok"):                                   # keep only the robot panel part (the grid is large)
             fl["data"] = {"robots": [{"id": r.get("id"), "pose": r.get("pose"), "panel": r.get("panel")}
                                      for r in fl["data"].get("robots", [])],

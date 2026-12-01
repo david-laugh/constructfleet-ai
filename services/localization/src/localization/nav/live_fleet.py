@@ -445,7 +445,7 @@ class HopperObserver:
                 "leg_gap_m": round(math.hypot(x9 - x8, y9 - y8), 3), "samples": [n8, n9]}
 
 
-def _observer_parts(rid: str, host: str | None, slam: dict, layout, out_dir) -> dict:
+def _observer_parts(rid: str, host: str | None, slam: dict, layout, out_dir, port: int | None = None) -> dict:
     """One robot in observe mode: its OWN SLAM (prior map localisation or new map) + its OWN AprilTag registration
     (TagLocalizer: SLAM<->map Sim2 from wall markers, outliers rejected; direct tag fixes when SLAM is lost) ->
     map-frame pose (TagPoseSource) + front sonar (telemetry, read only). No motion command is ever sent."""
@@ -459,7 +459,7 @@ def _observer_parts(rid: str, host: str | None, slam: dict, layout, out_dir) -> 
 
     rig = load_rig(rid)
     pipe = LivePipeline(rid, layout, rig, log_path=out_dir / f"observe_{rid}_{time.strftime('%Y%m%dT%H%M%S')}.jsonl")
-    link = MechDogMqttLink(host=host, robot_id=rid)
+    link = MechDogMqttLink(host=host, port=port, robot_id=rid)   # port explicit: the session file may name another broker
     pipe.attach_link(link)
     os.environ["LOC_ROBOT_ID"] = rid                          # Settings are read when the SlamFeed is created
     if rig.calibration_file:
@@ -745,7 +745,9 @@ def serve_view(fleet: "LiveFleet", extras: dict, layout, port: int):
             self.end_headers()
             self.wfile.write(b)
 
-    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    import os
+    # container: DG_VIEW_BIND=0.0.0.0 on the internal network only (no published port); host default stays local
+    srv = ThreadingHTTPServer((os.environ.get("DG_VIEW_BIND", "127.0.0.1"), port), H)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
@@ -1053,7 +1055,7 @@ def observe_main(a) -> int:
     for rid in rids:
         if rid not in slam:
             raise SystemExit(f"observe mode needs --slam {rid}=map|-,-,engine,camera_url")
-        extras[rid] = _observer_parts(rid, a.host, slam[rid], layout, out_dir)
+        extras[rid] = _observer_parts(rid, a.host, slam[rid], layout, out_dir, a.port)
         parts[rid] = extras[rid]["parts"]
     # ---- same pose contract for observe and motion: TagLocalizer pose behind the motion pose gate
     from localization.nav.live_exec import ControlLease, LeasedActuator, MotionPoseGate
@@ -1091,10 +1093,15 @@ def observe_main(a) -> int:
     for rid in remote:                                         # commands go through the Bridge gate, never from here
         from localization.remote.actuator import RemoteActuator
         gate_pose = parts[rid]["poses"]
+        odo = None
+        if a.exec_ref == "odom":                # gyro heading + commanded motion between marker fixes
+            from localization.nav.odometry_ref import OdometryRef
+            odo = OdometryRef(extras[rid]["pipe"], extras[rid]["link"]).attach()
+            extras[rid]["odo"] = odo
         parts[rid]["actuator"] = RemoteActuator(
             a.gateway, rid, pose_fn=lambda g=gate_pose, r=rid: g.latest(r),
             fsm_fn=lambda: (mission_ref.get("m").state.get("stage") if mission_ref.get("m") else None),
-            pipe=extras[rid]["pipe"])
+            pipe=extras[rid]["pipe"], odo=odo)
         extras[rid]["pipe"].still_only = True
     br = LoopbackBroker()                                      # world bus in-process: no production topic touched
     fleet = LiveFleet.build(lambda cid: br.client(), parts)
@@ -1104,9 +1111,11 @@ def observe_main(a) -> int:
         if r.nav_policy is not None:
             r.nav_policy.rec_holder = rh
             r.nav_policy.marker_hold[rid] = _marker_hold(extras[rid]["pipe"], layout)
-    print(json.dumps({"motion_enabled": sorted(execute), "observe_only": sorted(set(rids) - execute),
+    print(json.dumps({"motion_enabled": sorted(execute), "via_bridge_gate": sorted(remote),
+                      "observe_only": sorted(set(rids) - execute - remote),
                       "note": "listed robots move only after a dashboard start with operator confirm and no preflight "
-                              "blocker" if execute else "no robot can be commanded by this process"}), flush=True)
+                              "blocker (remote ones: as proposals through the site Bridge gate)" if execute or remote
+                      else "no robot can be commanded by this process"}), flush=True)
     _log_map_changes(fleet, rh, out_dir)
     br.client().publish(M.T_BLUEPRINT, json.dumps(bp, ensure_ascii=False), 1, True)
     serve_view(fleet, extras, layout, a.view_port)

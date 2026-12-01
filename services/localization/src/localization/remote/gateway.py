@@ -172,7 +172,7 @@ class Gateway:
         rid = body["robot_id"]
         ttl = int(body.get("ttl_ms", 1000))
         payload = {k: body[k] for k in ("action", "controller", "hybrid_mode", "by", "based_on_pose", "pose_stamp",
-                                        "goal", "reference_path") if k in body}
+                                        "goal", "reference_path", "scan") if k in body}
         env = self.env.make("action_proposal", payload, rid, fsm_state=body.get("fsm_state"), ttl_ms=ttl,
                             frame_id=body.get("frame_id"))
         if body.get("map_id"):

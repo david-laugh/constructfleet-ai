@@ -258,6 +258,10 @@
             "array",
             "null"
           ]
+        },
+        "scan": {
+          "type": "boolean",
+          "description": "mission scan mode: TURN_* only, no pose required at the Bridge gate"
         }
       }
     },

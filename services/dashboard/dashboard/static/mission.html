@@ -36,7 +36,7 @@ select,input{font:inherit;padding:5px;border-radius:6px;border:1px solid var(--l
    <span class="muted">Worker <b id="w">-</b> / Spotter <b id="s">-</b></span></div>
   <div class="row"><button class="obs" data-m="observe">관측 전용 (이동 없음)</button><button class="obs" data-m="dry_run">Dry Run (시뮬레이션)</button>
    <button id="pf">Preflight 다시 검사</button></div>
-  <div class="row"><select id="realmode"><option value="single_nav">T1 실물 1대 짧은 주행</option><option value="dual_nav">T2 실물 2대 주행</option>
+  <div class="row"><select id="realmode"><option value="scan">회전 스캔 (제자리 360°, 지도 만들기)</option><option value="single_nav">T1 실물 1대 짧은 주행</option><option value="dual_nav">T2 실물 2대 주행</option>
    <option value="real_nav">실물 Navigation (호퍼 작업 위치까지)</option>
    <option value="hopper_pre_entry">실물 Hopper Pre-Entry (진입 직전 정지)</option><option value="hopper_full">실물 Hopper Operation</option></select>
    <button class="real" id="real">실물 실행…</button></div>
@@ -120,7 +120,8 @@ async function openRun(id){const d=await (await fetch('/api/runs/'+encodeURIComp
   events=d.events.map(e=>({...e,run_id:id}));renderEvents();showStages({run_id:id})}
 function params(){const m=$('realmode').value,v=id=>parseFloat($(id).value),g={'mechdog-01':[v('g1x'),v('g1y')],'mechdog-02':[v('g2x'),v('g2y')]};
   const lim=v('maxtr');if(m==='single_nav'){const r=$('t1r').value;return {robot:r,goal:g[r],max_travel_m:lim}}
-  if(m==='dual_nav')return {goals:g,max_travel_m:lim};return undefined}
+  if(m==='dual_nav')return {goals:g,max_travel_m:lim};
+  if(m==='scan')return {robots:((world&&world.robots)||[]).map(r=>r.id),turns:12,deg:30,settle_s:2.0};return undefined}
 C.onclick=e=>{const w=world;const m=(w&&w.map)||{w:1.2,h:1.8};const s=Math.min(C.width/m.w,C.height/m.h);const b=C.getBoundingClientRect();
   const x=((e.clientX-b.left)*C.width/b.width)/s, y=m.h-((e.clientY-b.top)*C.height/b.height)/s;const k=$('t1r').value==='mechdog-01'?'1':'2';
   $('g'+k+'x').value=x.toFixed(2);$('g'+k+'y').value=y.toFixed(2);goals[$('t1r').value]=[x,y];draw()};
@@ -128,7 +129,7 @@ async function ctl(body){const r=await (await fetch('/api/mission/control',{meth
 document.querySelectorAll('button[data-m]').forEach(b=>b.onclick=()=>{replay=null;ctl({cmd:'start',mode:b.dataset.m})});
 $('pf').onclick=()=>ctl({cmd:'preflight',mode:$('realmode').value,params:params()});
 $('real').onclick=()=>{ctl({cmd:'preflight',mode:$('realmode').value,params:params()});$('confirm').style.display='block';$('c1').checked=false;
-  $('cinfo').innerHTML=`미션 <b>${$('mission').value}</b> · 모드 <b>${$('realmode').value}</b> · ${['single_nav','dual_nav'].includes($('realmode').value)?'목표 <b>'+JSON.stringify(params())+'</b>':'Worker <b>'+$('w').textContent+'</b> · Spotter <b>'+$('s').textContent+'</b>'} · 지도 <b>${(world&&world.map&&world.map.id)||'-'}</b><br>Preflight: ${preflight?(preflight.ok?'통과':'차단 '+preflight.blockers.join(', ')):'-'}`};
+  $('cinfo').innerHTML=`미션 <b>${$('mission').value}</b> · 모드 <b>${$('realmode').value}</b> · ${['single_nav','dual_nav','scan'].includes($('realmode').value)?'목표 <b>'+JSON.stringify(params())+'</b>':'Worker <b>'+$('w').textContent+'</b> · Spotter <b>'+$('s').textContent+'</b>'} · 지도 <b>${(world&&world.map&&world.map.id)||'-'}</b><br>Preflight: ${preflight?(preflight.ok?'통과':'차단 '+preflight.blockers.join(', ')):'-'}`};
 $('cancel').onclick=()=>$('confirm').style.display='none';
 $('go').onclick=()=>{if(!$('c1').checked){$('startres').textContent='현장 안전 확인 체크가 필요합니다';return}$('confirm').style.display='none';replay=null;ctl({cmd:'start',mode:$('realmode').value,confirm:true,params:params()})};
 $('stop').onclick=()=>ctl({cmd:'stop',why:'dashboard stop'});$('estop').onclick=()=>ctl({cmd:'estop',why:'dashboard E-STOP'});

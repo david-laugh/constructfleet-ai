@@ -61,3 +61,21 @@ def test_ai_link_and_pose_conditions_block_motion_but_not_stop():
     assert "different pose" in g.check(env(request_id="h", sequence=63))[1]
     g.set_pose("mechdog-01", (0.82, 0.86, 3.08), T0 - 0.1, 0.30, True)
     assert "uncertain" in g.check(env(request_id="i", sequence=64))[1]
+
+
+def test_scan_turns_pass_without_pose_but_never_forward():
+    g, now = gate()
+    g.fsm_state = "SCANNING"
+    g.set_pose("mechdog-01", None, None, None, False)                      # no pose at all (not localized yet)
+    e = env(request_id="s1", sequence=70, fsm_state="SCANNING")
+    e["payload"] = dict(e["payload"], action="TURN_RIGHT_30DEG", scan=True)
+    assert g.check(e)[0]
+    f = env(request_id="s2", sequence=71, fsm_state="SCANNING")
+    f["payload"] = dict(f["payload"], action="FORWARD_10CM", scan=True)
+    assert g.check(f) == (False, "scan proposals may only turn in place")
+    t = env(request_id="s3", sequence=72, fsm_state="SCANNING")
+    t["payload"] = dict(t["payload"], action="TURN_LEFT_15DEG")              # not flagged scan -> pose required
+    assert not g.check(t)[0]
+    w = env(request_id="s4", sequence=73, fsm_state="P7-03")
+    w["payload"] = dict(w["payload"], action="TURN_RIGHT_30DEG", scan=True)  # wrong FSM state: still refused
+    assert "FSM state mismatch" in g.check(w)[1]

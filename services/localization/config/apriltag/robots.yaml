@@ -35,5 +35,14 @@ robots:
     calibration_file: null
     camera_mount: {t_base_cam_m: [null, null, null], status: {x: unmeasured, y: unmeasured, z: unmeasured, pitch: unmeasured, yaw: unmeasured, roll: unmeasured}}
   mechdog-04:
-    calibration_file: null
-    camera_mount: {t_base_cam_m: [null, null, null], status: {x: unmeasured, y: unmeasured, z: unmeasured, pitch: unmeasured, yaw: unmeasured, roll: unmeasured}}
+    # 2026-12-01: same as mechdog-02 (operator decision 11-30 for robots without their own calibration): mechdog-01
+    # intrinsics + mount USED AS ASSUMED VALUES until mechdog-04 gets its own chessboard calibration. Hopper / precise
+    # steps stay blocked by the preflight calibration check.
+    calibration_file: data/calibrations/mechdog-01.json   # ASSUMED (copied from mechdog-01, not measured)
+    camera_mount:
+      t_base_cam_m: [0.12, 0.0, null]
+      pitch_deg: 1.7
+      yaw_deg: 0.0
+      roll_deg: 0.0
+      status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
+      note: "copied from mechdog-01 on 2026-12-01; replace after mechdog-04 calibration"
