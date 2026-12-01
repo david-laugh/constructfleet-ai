@@ -1,0 +1,107 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.276 841.890] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R /UserUnit 1 >>
+endobj
+5 0 obj
+<< /Length 4451 >>
+stream
+BT /F1 13.0 Tf 40.00 801.89 Td (ConstructFleet AI - demo site AprilTag placement plan \(constructfleet-demo-site-v1\)) Tj ET
+BT /F1 8.5 Tf 40.00 783.89 Td (Field 2440 x 2730 mm \(planned; confirm on site\). Origin bottom-left, x right, y up, yaw CCW. tag36h11 120 mm.) Tj ET
+BT /F1 8.5 Tf 40.00 770.89 Td (Tag CENTRE height 130 mm \(standing robot camera height\). Positions are PROPOSALS:) Tj ET
+BT /F1 8.5 Tf 40.00 757.89 Td (tape-measure each installed centre and enter it in constructfleet-demo-site-v1.layout.yaml.) Tj ET
+BT /F1 8.5 Tf 40.00 744.89 Td (Arrows = facing \(into the field\). Keep each tag flat, vertical, unobstructed \(not behind the hopper / equipment\).) Tj ET
+q 1.4 w 60.00 150.00 475.28 531.76 re S Q
+q [2 2] 0 d 0.25 w 157.39 150.00 m 157.39 681.76 l S Q
+BT /F1 7.0 Tf 151.39 138.00 Td (0.5) Tj ET
+q [2 2] 0 d 0.25 w 254.79 150.00 m 254.79 681.76 l S Q
+BT /F1 7.0 Tf 248.79 138.00 Td (1.0) Tj ET
+q [2 2] 0 d 0.25 w 352.18 150.00 m 352.18 681.76 l S Q
+BT /F1 7.0 Tf 346.18 138.00 Td (1.5) Tj ET
+q [2 2] 0 d 0.25 w 449.57 150.00 m 449.57 681.76 l S Q
+BT /F1 7.0 Tf 443.57 138.00 Td (2.0) Tj ET
+q [2 2] 0 d 0.25 w 60.00 247.39 m 535.28 247.39 l S Q
+BT /F1 7.0 Tf 38.00 245.39 Td (0.5) Tj ET
+q [2 2] 0 d 0.25 w 60.00 344.79 m 535.28 344.79 l S Q
+BT /F1 7.0 Tf 38.00 342.79 Td (1.0) Tj ET
+q [2 2] 0 d 0.25 w 60.00 442.18 m 535.28 442.18 l S Q
+BT /F1 7.0 Tf 38.00 440.18 Td (1.5) Tj ET
+q [2 2] 0 d 0.25 w 60.00 539.57 m 535.28 539.57 l S Q
+BT /F1 7.0 Tf 38.00 537.57 Td (2.0) Tj ET
+q [2 2] 0 d 0.25 w 60.00 636.96 m 535.28 636.96 l S Q
+BT /F1 7.0 Tf 38.00 634.96 Td (2.5) Tj ET
+q 4.0 w 190.51 150.00 m 167.13 150.00 l S Q
+q 0.8 w 178.82 150.00 m 178.82 172.00 l S Q
+BT /F1 9.0 Tf 170.82 177.00 Td (10) Tj ET
+q 4.0 w 309.33 150.00 m 285.95 150.00 l S Q
+q 0.8 w 297.64 150.00 m 297.64 172.00 l S Q
+BT /F1 9.0 Tf 289.64 177.00 Td (11) Tj ET
+q 4.0 w 428.14 150.00 m 404.77 150.00 l S Q
+q 0.8 w 416.46 150.00 m 416.46 172.00 l S Q
+BT /F1 9.0 Tf 408.46 177.00 Td (12) Tj ET
+q 4.0 w 535.28 294.53 m 535.28 271.16 l S Q
+q 0.8 w 535.28 282.84 m 513.28 282.84 l S Q
+BT /F1 9.0 Tf 497.28 279.84 Td (13) Tj ET
+q 4.0 w 535.28 427.57 m 535.28 404.19 l S Q
+q 0.8 w 535.28 415.88 m 513.28 415.88 l S Q
+BT /F1 9.0 Tf 497.28 412.88 Td (14) Tj ET
+q 4.0 w 535.28 560.41 m 535.28 537.04 l S Q
+q 0.8 w 535.28 548.73 m 513.28 548.73 l S Q
+BT /F1 9.0 Tf 497.28 545.73 Td (15) Tj ET
+q 4.0 w 404.77 681.76 m 428.14 681.76 l S Q
+q 0.8 w 416.46 681.76 m 416.46 659.76 l S Q
+BT /F1 9.0 Tf 408.46 648.76 Td (16) Tj ET
+q 4.0 w 285.95 681.76 m 309.33 681.76 l S Q
+q 0.8 w 297.64 681.76 m 297.64 659.76 l S Q
+BT /F1 9.0 Tf 289.64 648.76 Td (17) Tj ET
+q 4.0 w 167.13 681.76 m 190.51 681.76 l S Q
+q 0.8 w 178.82 681.76 m 178.82 659.76 l S Q
+BT /F1 9.0 Tf 170.82 648.76 Td (18) Tj ET
+q 4.0 w 60.00 537.04 m 60.00 560.41 l S Q
+q 0.8 w 60.00 548.73 m 82.00 548.73 l S Q
+BT /F1 9.0 Tf 82.00 545.73 Td (19) Tj ET
+q 4.0 w 60.00 404.19 m 60.00 427.57 l S Q
+q 0.8 w 60.00 415.88 m 82.00 415.88 l S Q
+BT /F1 9.0 Tf 82.00 412.88 Td (20) Tj ET
+q 4.0 w 60.00 271.16 m 60.00 294.53 l S Q
+q 0.8 w 60.00 282.84 m 82.00 282.84 l S Q
+BT /F1 9.0 Tf 82.00 279.84 Td (21) Tj ET
+BT /F1 8.5 Tf 40.00 110.00 Td (Marker table \(proposed centre, m\):) Tj ET
+BT /F1 7.5 Tf 40.00 96.00 Td (ID 10  bottom  x 0.610  y 0.000  z 0.13  facing 90 deg) Tj ET
+BT /F1 7.5 Tf 40.00 85.00 Td (ID 11  bottom  x 1.220  y 0.000  z 0.13  facing 90 deg) Tj ET
+BT /F1 7.5 Tf 40.00 74.00 Td (ID 12  bottom  x 1.830  y 0.000  z 0.13  facing 90 deg) Tj ET
+BT /F1 7.5 Tf 40.00 63.00 Td (ID 13  right   x 2.440  y 0.682  z 0.13  facing 180 deg) Tj ET
+BT /F1 7.5 Tf 40.00 52.00 Td (ID 14  right   x 2.440  y 1.365  z 0.13  facing 180 deg) Tj ET
+BT /F1 7.5 Tf 40.00 41.00 Td (ID 15  right   x 2.440  y 2.047  z 0.13  facing 180 deg) Tj ET
+BT /F1 7.5 Tf 310.00 96.00 Td (ID 16  top     x 1.830  y 2.730  z 0.13  facing -90 deg) Tj ET
+BT /F1 7.5 Tf 310.00 85.00 Td (ID 17  top     x 1.220  y 2.730  z 0.13  facing -90 deg) Tj ET
+BT /F1 7.5 Tf 310.00 74.00 Td (ID 18  top     x 0.610  y 2.730  z 0.13  facing -90 deg) Tj ET
+BT /F1 7.5 Tf 310.00 63.00 Td (ID 19  left    x 0.000  y 2.047  z 0.13  facing 0 deg) Tj ET
+BT /F1 7.5 Tf 310.00 52.00 Td (ID 20  left    x 0.000  y 1.365  z 0.13  facing 0 deg) Tj ET
+BT /F1 7.5 Tf 310.00 41.00 Td (ID 21  left    x 0.000  y 0.682  z 0.13  facing 0 deg) Tj ET
+BT /F1 7.5 Tf 40.00 22.00 Td (Hopper tags 0, 6, 7, 8, 9 and blade tags 30-32 are separate \(not on these walls\).) Tj ET
+
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000364 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+4867
+%%EOF

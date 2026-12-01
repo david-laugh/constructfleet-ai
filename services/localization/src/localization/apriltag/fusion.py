@@ -209,6 +209,23 @@ class TagLocalizer:
                 self.fix_base = None  # the old fix cannot be propagated in the new frame: a new fix is needed
         self.ref.append((float(t), float(pose[0]), float(pose[1]), float(pose[2]), key))
 
+    def note_motion(self, dist_m: float, rot_rad: float, why: str = "motion command") -> bool:
+        """A commanded motion the reference may not have seen. Without a live metric registration (SLAM lost / no
+        scale) the prediction would otherwise claim the robot stood still with the OLD fix std, and the next fixes
+        would be averaged against that (12-01 T1: the fused pose lagged up to 10 cm behind the marker fixes after
+        two forward steps). The fix std grows by the commanded motion bound -> the pose is 'lost' / 'uncertain'
+        until a new fix, which then replaces the stale prediction. Returns True when applied."""
+        pts = [p for p in self.ref if p[4] == self.key]
+        ref_live = bool(pts) and self.clock() - pts[-1][0] <= self.cfg.ref_stale_s
+        if self.fix_base is None or (ref_live and self.align is not None and self.align.has_position):
+            return False
+        ps, ys = self.fix_std
+        self.fix_std = (ps + abs(dist_m), ys + abs(rot_rad))
+        self.moved_since_fix = True
+        self._ev("motion_without_reference", why=why, dist_m=round(dist_m, 3), rot_deg=round(math.degrees(rot_rad), 1),
+                 std_m=round(self.fix_std[0], 3))
+        return True
+
     def predicted(self, t: float | None = None):
         """(base pose, (pos_std, yaw_std)) predicted at t (default: the latest ref sample)."""
         if t is None:
@@ -368,6 +385,7 @@ class TagLocalizer:
         self.fix_base = fused
         self.fix_std = (ps, ys)
         self.reset_reason = None
+        self.moved_since_fix = False
         return True
 
     def _registration_health(self) -> None:
@@ -432,7 +450,7 @@ class TagLocalizer:
                              self.align.to_dict() if self.align else None, warns)
         if stale:
             status, reason = "lost", stale
-        elif age is not None and age <= self.cfg.fix_fresh_s:
+        elif age is not None and age <= self.cfg.fix_fresh_s and not getattr(self, "moved_since_fix", False):
             status, reason = "tag_fix", None
         elif ps <= self.cfg.warn_std_m:
             status, reason = "tracking", None

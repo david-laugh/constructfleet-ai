@@ -20,3 +20,11 @@ topic readwrite dogistics/nav/#
 topic readwrite dogistics/robots/+/pose
 topic readwrite dogistics/robots/+/nav/#
 topic read dogistics/robots/+/detections
+# ConstructFleet AI release (2026-12-01): coordinator FSM, live hopper tasks, mission control and run records
+# (dashboard / live_fleet / Bridge uplink all use dogistics-pc). Robots still only reach their own topics above.
+topic readwrite dogistics/process/state
+topic readwrite dogistics/site/order
+topic readwrite dogistics/robots/+/task
+topic readwrite dogistics/robots/+/task/status
+topic readwrite dogistics/mission/#
+topic readwrite dogistics/runs/#

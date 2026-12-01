@@ -73,6 +73,8 @@ class SheetSpec:
     gap_mm: float = 8.0
     label_mm: float = 9.0
     header_mm: float = 34.0
+    title: str = "Dogistics AprilTag sheet"   # page header (release sheets: "ConstructFleet AI ...")
+    layout_hint: str = "marker_layout.yaml"   # where the measured size / position goes
 
     @property
     def module_mm(self) -> float:
@@ -153,13 +155,13 @@ def build_pdf(tag_ids: list[int], spec: SheetSpec | None = None) -> tuple[bytes,
         ids = tag_ids[p0:p0 + per_page]
         ops = []
         top = H - spec.margin_mm * MM
-        ops.append(_text(spec.margin_mm * MM, top - 5 * MM, 13, f"Dogistics AprilTag sheet - {FAMILY} - page "
+        ops.append(_text(spec.margin_mm * MM, top - 5 * MM, 13, f"{spec.title} - {FAMILY} - page "
                                                                   f"{len(pages) + 1}"))
         lines = [
             "PRINT AT 100 % / 'Actual size'. Turn OFF 'Fit to page', 'Shrink oversized pages' and any auto scaling.",
             f"Tag size = outer edge of the BLACK square = {spec.tag_size_mm:.1f} mm (white margin NOT included).",
             "After printing, MEASURE the black square edge of every tag with a ruler and enter the measured value",
-            "(metres) as measured_size_m in marker_layout.yaml. A wrong size scales every distance (pose) error.",
+            f"(metres) as measured_size_m in {spec.layout_hint}. A wrong size scales every distance (pose) error.",
             "Cut along the dashed line only: keep the white margin around the black square. Mount flat, no bending.",
         ]
         for i, s in enumerate(lines):

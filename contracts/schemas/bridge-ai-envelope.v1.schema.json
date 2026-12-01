@@ -1,0 +1,316 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://constructfleet.local/contracts/bridge-ai-envelope.v1.schema.json",
+  "title": "ConstructFleet AI Bridge <-> Central AI Server envelope",
+  "description": "Every message crossing the WAN boundary (HTTPS / WSS over TLS) between the site Bridge and the Central AI Server. Robot <-> Bridge keeps the existing MQTT contract (dogistics/robots/<id>/...). The AI Server never commands a robot: an action_proposal is executed only if the Bridge gate (localization.nav.bridge_gate) accepts it.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "request_id",
+    "robot_id",
+    "map_id",
+    "map_version",
+    "sequence",
+    "source",
+    "kind",
+    "sent_at",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "bridge-ai-envelope.v1"
+    },
+    "run_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "unique per message; a reply carries the request it answers in reply_to"
+    },
+    "reply_to": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "robot_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^mechdog-[0-9]{2}$",
+      "description": "null only for fleet-wide messages (ai_health, fsm_state of the fleet)"
+    },
+    "map_id": {
+      "type": "string"
+    },
+    "map_version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "monotonic per (source, robot_id, kind)"
+    },
+    "source": {
+      "enum": [
+        "bridge",
+        "ai-server"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "camera_frame",
+        "robot_state",
+        "fsm_state",
+        "role_assignment",
+        "command_result",
+        "safety_event",
+        "world_pose",
+        "detections",
+        "path",
+        "exploration_target",
+        "action_proposal",
+        "nav_state",
+        "ai_health",
+        "mqtt_relay",
+        "ping",
+        "pong",
+        "hello"
+      ]
+    },
+    "frame_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "camera frame the result was computed from (relay seq)"
+    },
+    "captured_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "sensor time of the input (camera capture / telemetry)"
+    },
+    "sent_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "valid_until": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "ttl_ms": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "validity counted from the RECEIVER's arrival time (clock-skew free); the Bridge uses the earlier of ttl_ms and valid_until"
+    },
+    "fsm_state": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "FSM state (process_flow STATES id, e.g. P7-03) the message was computed for"
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "action_proposal"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "fsm_state",
+          "ttl_ms",
+          "robot_id"
+        ],
+        "properties": {
+          "source": {
+            "const": "ai-server"
+          },
+          "payload": {
+            "$ref": "#/$defs/action_proposal"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "world_pose"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/world_pose"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "pose": {
+      "type": "object",
+      "required": [
+        "x_m",
+        "y_m",
+        "heading_rad"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x_m": {
+          "type": "number"
+        },
+        "y_m": {
+          "type": "number"
+        },
+        "heading_rad": {
+          "type": "number"
+        }
+      }
+    },
+    "action_proposal": {
+      "type": "object",
+      "required": [
+        "action",
+        "controller",
+        "based_on_pose",
+        "pose_stamp",
+        "goal"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "STOP",
+            "FORWARD_10CM",
+            "FORWARD_20CM",
+            "BACKWARD_10CM",
+            "TURN_LEFT_15DEG",
+            "TURN_LEFT_30DEG",
+            "TURN_RIGHT_15DEG",
+            "TURN_RIGHT_30DEG"
+          ],
+          "description": "the existing MAPPO macro-action set (marl/env.py MotionConfig.names); unchanged checkpoints"
+        },
+        "controller": {
+          "enum": [
+            "hybrid",
+            "astar",
+            "marl"
+          ]
+        },
+        "hybrid_mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "policy | policy_masked | astar | astar_on_policy_stop | recovery_backoff ..."
+        },
+        "based_on_pose": {
+          "$ref": "#/$defs/pose"
+        },
+        "pose_stamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "goal": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 3
+        },
+        "reference_path": {
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      }
+    },
+    "world_pose": {
+      "type": "object",
+      "required": [
+        "pose",
+        "pose_std_m",
+        "basis",
+        "valid"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/pose"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pose_std_m": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "basis": {
+          "enum": [
+            "apriltag",
+            "slam",
+            "dead_reckoning",
+            "none"
+          ]
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "slam_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registration": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

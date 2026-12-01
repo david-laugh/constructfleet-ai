@@ -317,3 +317,113 @@ def test_publish_fused_into_navigation_foundation():
     assert out["accepted"]
     e = nav.get_robot_pose("r1")
     assert e.source == "apriltag_fused" and e.x == pytest.approx(0.4, abs=1e-3)
+
+
+def _t1_replay(note):
+    """12-01 T1 replay: no reference (SLAM lost), robot stood at x 0.833 (many fixes), then two ~10 cm forward steps
+    toward marker 3 measured by the fixes 0.737 and 0.652. Without note_motion the fused pose lagged ~10 cm."""
+    from localization.apriltag.fusion import FusionConfig, TagLocalizer
+    now = [100.0]
+    loc = TagLocalizer("r1", FusionConfig(), clock=lambda: now[0])
+    for k in range(40):
+        now[0] = 100.0 + 0.25 * k
+        loc.on_fix(fix(now[0], 0.833, 0.90, math.pi, ids=(3,), std=0.09, ystd=math.radians(5)))
+    out = []
+    for x in (0.737, 0.652):
+        if note:
+            assert loc.note_motion(0.15, math.radians(5))
+        for k in range(4):
+            now[0] += 0.25
+            loc.on_fix(fix(now[0], x, 0.90, math.pi, ids=(3,), std=0.06, ystd=math.radians(4)))
+        out.append(loc.pose(now[0]).base[0])
+    return out
+
+
+def test_note_motion_stops_the_fused_pose_lagging_behind_fixes():
+    lag = _t1_replay(note=False)
+    assert lag[-1] - 0.652 > 0.05                       # the 12-01 bug: stale "stood still" prediction wins
+    ok = _t1_replay(note=True)
+    assert abs(ok[0] - 0.737) < 0.02 and abs(ok[1] - 0.652) < 0.02
+
+
+def test_note_motion_makes_the_pose_unusable_until_a_new_fix():
+    from localization.apriltag.fusion import FusionConfig, TagLocalizer
+    now = [10.0]
+    loc = TagLocalizer("r1", FusionConfig(), clock=lambda: now[0])
+    loc.on_fix(fix(10.0, 0.5, 0.5, 0.0, std=0.05))
+    assert loc.pose(10.1).motion_allowed
+    loc.note_motion(0.15, math.radians(5))
+    now[0] = 10.5
+    p = loc.pose(10.5)
+    assert not p.motion_allowed and p.status == "lost"
+
+
+def test_odometry_reference_keeps_the_pose_without_markers_and_grows_uncertainty():
+    """nav/odometry_ref: marker fix -> gyro turn + measured steps keep a map pose (no marker in view); the std grows
+    with distance / rotation until the motion limit; a new fix pulls it back."""
+    from types import SimpleNamespace
+    from localization.apriltag.fusion import FusionConfig, TagLocalizer
+    from localization.nav.odometry_ref import OdometryRef
+    now = [1000.0]
+    clk = lambda: now[0]
+    loc = TagLocalizer("r1", FusionConfig(), clock=clk)
+    pipe = SimpleNamespace(loc=loc, log=None, ref_source="slam")
+    link = SimpleNamespace(tel_listeners=[])
+    odo = OdometryRef(pipe, link, clock=clk, period_s=0.0).attach()
+    gyro = [37.0]                                         # arbitrary gyro zero
+
+    def tel(dt=0.3):
+        now[0] += dt
+        odo.on_tel(0, {"yaw_deg": gyro[0]})
+    tel()
+    loc.on_fix(fix(now[0], 0.73, 0.97, math.pi, ids=(3,), std=0.03, ystd=math.radians(3)))   # facing the left wall
+    tel()
+    p = loc.pose(now[0])
+    assert p.motion_allowed and abs(p.base[0] - 0.73) < 0.01
+    # turn left 90 deg (heading pi -> -pi/2, i.e. +90 deg CCW), no marker in view
+    gyro[0] += 90.0
+    tel()
+    odo.on_command("TURN_LEFT", [90.0], SimpleNamespace(status="completed"))
+    tel()
+    p = loc.pose(now[0])
+    assert p.base is not None and abs(math.degrees((p.base[2] + math.pi / 2 + math.pi) % (2 * math.pi) - math.pi)) < 2
+    # one forward step of 1.1 s (~9.5 cm) toward -y: still usable (fix 3 cm + 90 deg turn + 9.5 cm)
+    odo.on_command("FORWARD", [50, 1100], SimpleNamespace(status="completed"))
+    tel()
+    p = loc.pose(now[0])
+    assert abs(p.base[0] - 0.73) < 0.01 and abs(p.base[1] - (0.97 - 0.0946)) < 0.01
+    assert p.motion_allowed and 0.10 < p.pos_std_m < 0.15            # grew with the motion
+    odo.on_command("FORWARD", [50, 1100], SimpleNamespace(status="completed"))   # ~19 cm after a 90 deg turn
+    tel()
+    p = loc.pose(now[0])
+    assert p.base is not None and not p.motion_allowed               # measured drift model: beyond the 15 cm limit
+    # a new marker fix restores it
+    loc.on_fix(fix(now[0], 0.75, 0.50, -math.pi / 2, ids=(0,), std=0.04, ystd=math.radians(3)))
+    tel()
+    p = loc.pose(now[0])
+    assert p.motion_allowed and abs(p.base[1] - 0.50) < 0.03
+
+
+def test_known_slam_scale_turns_slam_tracking_into_world_pose_after_one_marker_fix():
+    """Priority AprilTag -> SLAM: with the scale of the prior SLAM map known (alignment file), ONE marker fix sets
+    rotation / translation and the SLAM tracking pose then carries the world pose with no marker in view."""
+    from localization.apriltag.fusion import FusionConfig, TagLocalizer
+    now = [50.0]
+    cfg = FusionConfig(track="base", known_scale=0.5)        # 1 SLAM unit = 0.5 m
+    loc = TagLocalizer("r1", cfg, clock=lambda: now[0])
+    key = "map.msg#abc#0"
+    loc.on_ref(now[0], (2.0, 1.0, 0.3), key)
+    loc.on_fix(fix(now[0], 0.73, 0.97, math.pi, ids=(3,), std=0.03, ystd=math.radians(3)))
+    # SLAM: 0.4 units straight ahead in its own frame (= 0.2 m), no marker
+    for k in range(1, 5):
+        now[0] += 0.5
+        loc.on_ref(now[0], (2.0 + 0.1 * k * math.cos(0.3), 1.0 + 0.1 * k * math.sin(0.3), 0.3), key)
+    p = loc.pose(now[0])
+    assert p.status in ("tracking", "uncertain") and p.motion_allowed
+    assert abs(p.base[0] - (0.73 - 0.2)) < 0.01 and abs(p.base[1] - 0.97) < 0.01
+    # without the scale the same SLAM motion gives no position
+    loc2 = TagLocalizer("r2", FusionConfig(track="base"), clock=lambda: now[0])
+    loc2.on_ref(now[0] - 2.0, (2.0, 1.0, 0.3), key)
+    loc2.on_fix(fix(now[0] - 2.0, 0.73, 0.97, math.pi, ids=(3,), rid="r2"))
+    loc2.on_ref(now[0], (2.4 * math.cos(0.0), 1.1, 0.3), key)
+    assert loc2.pose(now[0]).base is None

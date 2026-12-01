@@ -1,6 +1,10 @@
-# Dogistics
+# ConstructFleet AI
 
-**Multi-MechDog Cooperative Exploration and Transport System**
+**Shared-World Multi-Robot Construction & Logistics**
+
+> 이전 프로젝트명: **Dogistics**. MQTT 토픽(`dogistics/...`), Python 패키지, 저장 데이터, 펌웨어 설정은 호환성을 위해
+> 기존 이름을 그대로 쓰는 Legacy Alias 입니다. 사용자에게 보이는 이름과 새 서비스·설정·문서에만 ConstructFleet AI 를 씁니다.
+> 릴리즈 브랜치: `release-constructfleet-demo-v1` (보고서: `docs/release/constructfleet-demo-v1.md`)
 
 4대의 Hiwonder MechDog 이 제한된 실내 공간을 분산 탐색하고, 발견한 운송물의 위치와 수량을 공유하며,
 공동 작업 계획을 통해 물체를 지정된 공간 밖의 목적지로 운송하는 다중 로봇 협동 시스템입니다.

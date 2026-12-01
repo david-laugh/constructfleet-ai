@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ConstructFleet AI · Cameras</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1d232b;--muted:#6b7480;--line:#dde2e8;--ok:#1f8a4c;--bad:#c23b3b}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12161c;--card:#1a2029;--ink:#e6eaf0;--muted:#97a1ad;--line:#2b3440}}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif}
+main{padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px}
+.cam{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
+.view{position:relative;width:100%;aspect-ratio:4/3;background:#000;border-radius:4px;overflow:hidden}
+.view img,.view canvas{position:absolute;inset:0;width:100%;height:100%}
+.muted{color:var(--muted);font-size:12px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+ul{margin:4px 0 0;padding-left:16px;font-size:12px}
+</style></head><body>
+<main id="grid"><p class="muted">카메라 목록을 불러오는 중…</p></main>
+<p class="muted" style="padding:0 12px 12px">영상: 게이트웨이(원격) 또는 카메라 중계(단일 PC)의 원본 JPEG. 박스: YOLO 워커의
+object-detection.v1 (클래스: 모델 파일 기준 ball·doll·robot·material·cone·box — blade/hopper 없음). 1.5초가 지난 검출은 지웁니다.
+박스는 영상 위치일 뿐, 월드 좌표가 아닙니다.</p>
+<script src="/static/nav.js"></script>
+<script>
+const det = {}, cams = {};
+function card(rid) {
+  const d = document.createElement("section"); d.className = "cam";
+  d.innerHTML = `<b>${rid}</b> <span class="muted" id="st-${rid}">-</span><div class="view">
+    <img src="/cam/${encodeURIComponent(rid)}/stream" alt="${rid} camera"><canvas id="cv-${rid}"></canvas></div>
+    <ul id="ls-${rid}"></ul>`;
+  return d;
+}
+function draw(rid) {
+  const c = document.getElementById("cv-" + rid); if (!c) return;
+  const r = c.getBoundingClientRect(); c.width = r.width; c.height = r.height;
+  const x = c.getContext("2d"); x.clearRect(0, 0, c.width, c.height);
+  const now = Date.now(), list = (det[rid] || []).filter(e => now - e.rx < 1500); det[rid] = list;
+  for (const e of list) {
+    const d = e.d, s = c.width / ((d.image_size && d.image_size.width_px) || 320), b = d.bounding_box;
+    x.strokeStyle = "#ffcf33"; x.lineWidth = 2; x.strokeRect(b.x_px * s, b.y_px * s, b.width_px * s, b.height_px * s);
+    x.fillStyle = "#ffcf33"; x.font = "12px sans-serif"; x.fillText(`${d.object_class} ${d.confidence.toFixed(2)}`, b.x_px * s + 2, b.y_px * s - 3);
+  }
+  document.getElementById("ls-" + rid).innerHTML = list.slice(-6).map(e =>
+    `<li>${e.d.object_class} ${e.d.confidence.toFixed(2)} · ${e.d.frame_id}</li>`).join("");
+}
+async function refresh() {
+  try {
+    const d = await (await fetch("/api/infra")).json();
+    const g = (d.gateway && d.gateway.ok) ? d.gateway.data.cameras : {};
+    const grid = document.getElementById("grid");
+    if (!Object.keys(cams).length && Object.keys(g).length) grid.innerHTML = "";
+    for (const rid of Object.keys(g).sort()) {
+      if (!cams[rid]) { cams[rid] = card(rid); grid.appendChild(cams[rid]); }
+      const c = g[rid], st = document.getElementById("st-" + rid);
+      st.innerHTML = `<span class="${c.state === "connected" ? "ok" : "bad"}">${c.state}</span> · ${c.fps} fps · 최신 프레임 ${c.newest_age_s ?? "-"} s` +
+        (c.bridge_to_ai_s != null ? ` · Bridge→AI ${c.bridge_to_ai_s} s` : "");
+    }
+    if (!Object.keys(g).length) grid.innerHTML = `<p class="muted">카메라 없음 (${(d.gateway && d.gateway.error) || "게이트웨이/중계 응답 없음"})</p>`;
+  } catch (e) { /* keep the last view */ }
+}
+function connect() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws");
+  ws.onmessage = m => { const d = JSON.parse(m.data); if (d.type === "detection") {
+    const rid = d.data.robot_id; (det[rid] = det[rid] || []).push({ d: d.data, rx: Date.now() }); } };
+  ws.onclose = () => setTimeout(connect, 1500);
+}
+refresh(); setInterval(refresh, 2000); connect();
+setInterval(() => Object.keys(cams).forEach(draw), 200);
+</script></body></html>

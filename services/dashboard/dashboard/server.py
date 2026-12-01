@@ -78,6 +78,9 @@ class Dashboard:
             if crawl is not None:
                 self.scn_clearance = scn.clearance_text(scn.clearance(c, crawl, stand))
                 print(("" if "OK" in self.scn_clearance else "[경고] ") + self.scn_clearance, flush=True)
+        from .runs import RunStore
+        self.runs = RunStore(DATA / "runs.sqlite")
+        self.mission: dict = {"state": None, "preflight": None, "world": None, "start_result": None}
         self.mqtt = self._make_mqtt()
 
     # ------------------------------------------------------------ MQTT (paho 스레드 → asyncio)
@@ -96,7 +99,11 @@ class Dashboard:
         if ok:
             c.subscribe([(f"{ROBOT_PREFIX}/+/telemetry", 0), (f"{ROBOT_PREFIX}/+/status", 0),
                          (f"{ROBOT_PREFIX}/+/command_result", 0), (T_PROCESS, 1),
-                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0)]
+                         (f"{ROBOT_PREFIX}/+/pose", 0), ("dogistics/v1/robots/+/pose", 0),
+                         ("dogistics/runs/+/event", 1), ("dogistics/runs/+/track", 0), ("dogistics/runs/+/meta", 1),
+                         ("dogistics/mission/state", 1), ("dogistics/mission/preflight", 1),
+                         ("dogistics/mission/world", 0), ("dogistics/mission/start_result", 1),
+                         (f"{ROBOT_PREFIX}/+/detections", 0)]
                         + ([(f"{self.scn.settings.topic_prefix}/{self.scn.settings.robot_id}/command/result", 0)] if self.scn else []))
         self._call(self._set_mqtt, ok, str(rc))
 
@@ -121,6 +128,22 @@ class Dashboard:
         self.broadcast({"type": "mqtt", "ok": ok})
 
     def _handle(self, topic: str, data: dict):
+        if topic.endswith("/detections"):                # YOLO worker (object-detection.v1, one object per message)
+            self.broadcast({"type": "detection", "data": data})
+            return
+        if topic.startswith("dogistics/runs/"):          # mission run records -> SQLite + live page
+            kind = topic.rsplit("/", 1)[-1]
+            try:
+                {"event": self.runs.event, "track": self.runs.track, "meta": self.runs.meta}[kind](data)
+            except Exception as e:  # noqa: BLE001  (a bad record must not stop the dashboard)
+                log.warning("run record %s: %s", kind, e)
+            self.broadcast({"type": f"run_{kind}", "data": data})
+            return
+        if topic.startswith("dogistics/mission/"):
+            key = topic.rsplit("/", 1)[-1]
+            self.mission[key] = data
+            self.broadcast({"type": f"mission_{key}", "data": data})
+            return
         if topic == T_PROCESS:
             self.process = data
             self.broadcast({"type": "process", "data": data})
@@ -521,6 +544,35 @@ class Dashboard:
         self.note("info", f"대시보드 시작 — 브로커 {self.args.host}:{self.args.port}, 로봇 {len(self.robot_ids)}대, "
                           f"LLM {'켜짐 (' + self.llm.model + ')' if self.llm and self.llm.available else '꺼짐'}")
 
+    # ------------------------------------------------------------ mission runs / control
+    async def api_runs(self, request: web.Request) -> web.Response:
+        return web.json_response(self.runs.runs(int(request.query.get("limit", 100))))
+
+    async def api_run(self, request: web.Request) -> web.Response:
+        d = self.runs.run(request.match_info["run_id"])
+        return web.json_response(d) if d else web.json_response({"error": "unknown run"}, status=404)
+
+    async def api_run_csv(self, request: web.Request) -> web.Response:
+        rid = request.match_info["run_id"]
+        return web.Response(text=self.runs.events_csv(rid), content_type="text/csv",
+                            headers={"Content-Disposition": f'attachment; filename="{rid}-events.csv"'})
+
+    async def api_mission(self, _r: web.Request) -> web.Response:
+        return web.json_response({k: v for k, v in self.mission.items() if k != "world"} | {"mqtt": self.mqtt_ok})
+
+    async def api_mission_control(self, request: web.Request) -> web.Response:
+        from .runs import T_MISSION_CONTROL, control_message
+        body = await request.json()
+        try:
+            msg = control_message(body.get("cmd"), body.get("mode"), bool(body.get("confirm")),
+                                  **{k: v for k, v in body.items() if k in ("why", "by", "evidence", "params")})
+        except ValueError as e:
+            return web.json_response({"ok": False, "why": str(e)}, status=400)
+        sent = self.publish(T_MISSION_CONTROL, msg, qos=1)
+        self.note("warn" if msg["cmd"] in ("start", "estop") else "info",
+                  f"미션 제어: {msg['cmd']} {msg.get('mode', '')} {'(실물 확인)' if msg.get('confirm') else ''}")
+        return web.json_response({"ok": bool(sent), "sent": msg})
+
     async def scenario_heartbeat(self):
         """로봇(mqtt_robot)은 PC 하트비트가 2 s 끊기면 멈추고, 한 번도 못 받았으면 움직이는 명령을 거부한다."""
         while True:
@@ -562,9 +614,77 @@ def make_app(args) -> web.Application:
     app.router.add_get("/api/maps/{map_id}/bg/{name}", dash.api_map_bg)
     app.router.add_get("/api/active", dash.api_active)
     app.router.add_post("/api/plan", dash.api_plan)
+    app.router.add_get("/mission", lambda _r: web.FileResponse(STATIC / "mission.html"))
+    # ConstructFleet AI release: top tabs (static/nav.js) + cameras & perception + AI infrastructure
+    app.router.add_get("/cameras", lambda _r: web.FileResponse(STATIC / "cameras.html"))
+    app.router.add_get("/infra", lambda _r: web.FileResponse(STATIC / "infra.html"))
+    app.router.add_get("/api/infra", api_infra)
+    app.router.add_get("/cam/{rid}/stream", cam_proxy)
+    app.router.add_get("/api/runs", dash.api_runs)
+    app.router.add_get("/api/runs/{run_id}", dash.api_run)
+    app.router.add_get("/api/runs/{run_id}/events.csv", dash.api_run_csv)
+    app.router.add_get("/api/mission", dash.api_mission)
+    app.router.add_post("/api/mission/control", dash.api_mission_control)
     app.on_startup.append(dash.on_startup)
     app.on_cleanup.append(dash.on_cleanup)
     return app
+
+
+# ------------------------------------------------------------------ ConstructFleet AI: infrastructure + cameras
+def _infra_sources() -> dict:
+    """Metric endpoints (env, comma lists). Local default = the single-PC setup (camera relay / live_fleet view)."""
+    env = os.environ.get
+    return {"gateway": env("CF_GATEWAY_URL", "http://127.0.0.1:8180").rstrip("/"),
+            "yolo": [u for u in env("CF_YOLO_METRICS", "").split(",") if u.strip()],
+            "fleet": env("CF_FLEET_URL", "http://127.0.0.1:8099").rstrip("/")}
+
+
+async def api_infra(_r: web.Request) -> web.Response:
+    import aiohttp
+    src = _infra_sources()
+    out = {"t": time.time(), "sources": src}
+    tmo = aiohttp.ClientTimeout(total=2.0)
+
+    async def get(sess, url):
+        t0 = time.time()
+        try:
+            async with sess.get(url) as resp:
+                return {"ok": resp.status == 200, "ms": round((time.time() - t0) * 1000, 1), "data": await resp.json()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "ms": round((time.time() - t0) * 1000, 1), "error": str(e)[:120]}
+    async with aiohttp.ClientSession(timeout=tmo) as sess:
+        out["gateway"] = await get(sess, src["gateway"] + "/status")
+        out["yolo"] = [await get(sess, u) for u in src["yolo"]]
+        fl = await get(sess, src["fleet"] + "/world.json")
+        if fl.get("ok"):                                   # keep only the robot panel part (the grid is large)
+            fl["data"] = {"robots": [{"id": r.get("id"), "pose": r.get("pose"), "panel": r.get("panel")}
+                                     for r in fl["data"].get("robots", [])],
+                          "map": (fl["data"].get("map") or {}).get("version")}
+        out["fleet"] = fl
+    out["containers"] = {"collected": False, "why": "container CPU/RAM/GPU needs the docker socket or cAdvisor on the "
+                                                     "AI server (not mounted in this release)"}
+    return web.json_response(out, dumps=lambda o: json.dumps(o, default=str))
+
+
+async def cam_proxy(r: web.Request) -> web.StreamResponse:
+    """Camera MJPEG through the dashboard (gateway on the AI server, or the local camera relay)."""
+    import aiohttp
+    rid = r.match_info["rid"]
+    if not rid.replace("-", "").isalnum():
+        raise web.HTTPBadRequest()
+    url = f"{_infra_sources()['gateway']}/{rid}/stream"
+    resp = web.StreamResponse()
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=3)) as sess:
+            async with sess.get(url) as up:
+                resp.content_type = up.headers.get("Content-Type", "multipart/x-mixed-replace").split(";")[0]
+                resp.headers["Content-Type"] = up.headers.get("Content-Type", "multipart/x-mixed-replace")
+                await resp.prepare(r)
+                async for chunk in up.content.iter_chunked(16384):
+                    await resp.write(chunk)
+    except (ConnectionResetError, aiohttp.ClientError, asyncio.CancelledError):
+        pass
+    return resp
 
 
 def main():

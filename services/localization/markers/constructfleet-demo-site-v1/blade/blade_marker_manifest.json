@@ -1,0 +1,214 @@
+{
+ "schema": "constructfleet-marker-manifest.v1",
+ "project": "ConstructFleet AI",
+ "family": "tag36h11",
+ "role": "dynamic_object_marker",
+ "object_id": "blade-01",
+ "object_kind": "blade",
+ "ids": [
+  30,
+  31,
+  32
+ ],
+ "black_square_mm": 50.0,
+ "quiet_zone_mm": 12.5,
+ "size_definition": "edge of the BLACK square = 8 modules incl. the black border; white quiet zone excluded (= detector corner square = pose-estimation tagsize)",
+ "never_a_world_landmark": true,
+ "frames": {
+  "chain": [
+   "world->robot",
+   "robot->camera",
+   "camera->blade_tag",
+   "blade_tag->blade",
+   "blade->attachment_point"
+  ],
+  "blade": "origin = centre of the cutting edge, x = push direction, y = left, z = up (metres)"
+ },
+ "T_blade_tag": {
+  "30": {
+   "x_m": null,
+   "y_m": null,
+   "z_m": null,
+   "yaw_deg": null,
+   "status": "to_measure"
+  },
+  "31": {
+   "x_m": null,
+   "y_m": null,
+   "z_m": null,
+   "yaw_deg": null,
+   "status": "to_measure"
+  },
+  "32": {
+   "x_m": null,
+   "y_m": null,
+   "z_m": null,
+   "yaw_deg": null,
+   "status": "to_measure"
+  }
+ },
+ "T_blade_attach": {
+  "x_m": null,
+  "y_m": null,
+  "z_m": null,
+  "yaw_deg": null,
+  "status": "to_measure"
+ },
+ "blade_size_mm": null,
+ "mounting": {
+  "face": "one flat face visible to the approaching robot camera",
+  "min_centre_spacing_mm": 75.0,
+  "fallback": "flat rigid bracket / marker board if the face is curved or too small"
+ },
+ "files": [
+  {
+   "id": 30,
+   "png": "png/tag36h11_id_30.png",
+   "png_sha256_16": "21cdcf552af32110",
+   "svg": "svg/tag36h11_id_30.svg",
+   "svg_sha256_16": "14a483a01786115d"
+  },
+  {
+   "id": 31,
+   "png": "png/tag36h11_id_31.png",
+   "png_sha256_16": "3ed5250d0a75f63c",
+   "svg": "svg/tag36h11_id_31.svg",
+   "svg_sha256_16": "ea4b2b995b5097b2"
+  },
+  {
+   "id": 32,
+   "png": "png/tag36h11_id_32.png",
+   "png_sha256_16": "92cf1ea15de86ea2",
+   "svg": "svg/tag36h11_id_32.svg",
+   "svg_sha256_16": "cffad98a643c97fd"
+  }
+ ],
+ "pdf": {
+  "file": "blade_markers_A4.pdf",
+  "sha256_16": "6e1090478091d45b",
+  "checks": [
+   {
+    "id": 30,
+    "ok": true,
+    "size_mm": 50.0
+   },
+   {
+    "id": 31,
+    "ok": true,
+    "size_mm": 50.0
+   },
+   {
+    "id": 32,
+    "ok": true,
+    "size_mm": 50.0
+   }
+  ]
+ },
+ "verification": {
+  "ok": true,
+  "checks": [
+   {
+    "id": 30,
+    "png": {
+     "expected_id": 30,
+     "family": "tag36h11",
+     "detected_ids": [
+      30
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      30
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 31,
+    "png": {
+     "expected_id": 31,
+     "family": "tag36h11",
+     "detected_ids": [
+      31
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      31
+     ],
+     "ok": true
+    }
+   },
+   {
+    "id": 32,
+    "png": {
+     "expected_id": 32,
+     "family": "tag36h11",
+     "detected_ids": [
+      32
+     ],
+     "ok": true,
+     "side_px": [
+      320.0,
+      320.0,
+      320.0,
+      320.0
+     ],
+     "square": true,
+     "pattern_ok": true
+    },
+    "svg": {
+     "bits_match": true,
+     "id_match": true,
+     "size_match": true,
+     "detected": [
+      32
+     ],
+     "ok": true
+    }
+   }
+  ],
+  "pdf_checks": [
+   {
+    "id": 30,
+    "ok": true,
+    "size_mm": 50.0
+   },
+   {
+    "id": 31,
+    "ok": true,
+    "size_mm": 50.0
+   },
+   {
+    "id": 32,
+    "ok": true,
+    "size_mm": 50.0
+   }
+  ]
+ },
+ "created_utc": "2026-11-30T22:17:36Z"
+}
