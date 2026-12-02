@@ -106,47 +106,50 @@
   "hopper": {
     "id": "hopper-01",
     "name": "호퍼",
-    "x": 2.1,
-    "y": 0.55,
+    "x": 0.76,
+    "y": 0.34,
     "heading_deg": 270,
     "inner_gap_m": 0.24,
     "side_box_w_m": 0.1,
     "side_box_y": [
-      0.15,
-      0.55
+      0.04,
+      0.34
     ],
     "status": "provisional",
-    "marker0": {
-      "id": 0,
-      "x": 1.95,
+    "wall_marker": {
+      "id": 10,
+      "x": 0.61,
       "y": 0.0,
-      "wall": "bottom",
-      "note": "공급기 기준 오른쪽(벽을 보는 로봇의 오른쪽 = -x) — 공급기에 안 가림"
+      "size_m": 0.12,
+      "status": "measured (layout yaml)",
+      "note": "벽을 보고 들어가는 로봇의 오른쪽. 호퍼 제어기 --wall-id 10 --wall-m 0.12, 축에서 +0.15 m"
     },
     "marker_left": {
-      "id": null,
-      "x": 2.25,
+      "id": 22,
+      "x": 0.91,
       "y": 0.0,
-      "note": "선택: 왼쪽 작은 보조 마커 (ID 미정, 설치·실측 후 layout 에 추가)"
+      "size_m": 0.06,
+      "status": "provisional (설치 후 실측)",
+      "file": "services/localization/markers/hopper/left_aux_60mm/apriltags_print.pdf"
     },
     "feeder": {
-      "x": 2.1,
-      "y": 0.25,
-      "note": "0번 마커에서 y 0.25 m (사용자 지정 20~30 cm)"
+      "x": 0.76,
+      "y": 0.3,
+      "note": "10번 마커에서 y 0.30 m (요청 20~30 cm, 기존 호퍼 입구 0.34 - 트리거 0.045)"
     },
     "stand_pose": {
-      "x": 2.1,
-      "y": 0.3,
+      "x": 0.76,
+      "y": 0.4,
       "heading_deg": 270,
-      "note": "공급기 위에 서는 로봇 중심. 코 끝이 벽에서 0.18 m (초음파 정지 15 cm 보다 멀게)"
+      "note": "공급기 위에 선 로봇 중심 (임시). 기어 들어가 서면 1.5 cm 일어섬 - 호퍼 제어기 기존 시험값"
     },
-    "procedure": "출발점(입구 0.45 m 앞)에서 전진 → 공급기 위에서 일어섬 → 후진으로 출발점까지 나옴 (지나가지 않음)",
-    "note": "x, y = 입구 가운데(옆 상자 앞쪽 끝), heading = 로봇이 들어가는 방향(-y, 벽 쪽). 출발점·관찰 위치는 process_flow.hopper_site. 0번 마커는 어느 지도든 호퍼 바로 앞 벽에 고정 설치",
+    "procedure": "출발점(입구 0.45 m 앞)에서 기어 전진 → 공급기 위에서 일어섬 → 후진으로 출발점까지 나옴 (지나가지 않음). 관찰 로봇이 카메라로 위치를 봐 줌",
+    "note": "x, y = 입구 가운데(옆 상자 앞쪽 끝), heading = 로봇이 들어가는 방향(-y). 10번 마커(0.61, 0)와 보조 마커(22번) 사이. 실제 호퍼 제어는 Bridge 에서 hopper_run (process_live --hopper-local)",
     "corridor": {
-      "x": 1.85,
-      "y": 0.55,
-      "w": 0.5,
-      "h": 1.2
+      "x": 0.5,
+      "y": 0.34,
+      "w": 0.52,
+      "h": 1.3
     }
   },
   "stockpile": {

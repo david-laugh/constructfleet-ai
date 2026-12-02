@@ -19,7 +19,7 @@ from dashboard.maps import to_message, validate  # noqa: E402
 from dashboard.planner import parse_plan       # noqa: E402
 
 SITE = site_flow.load_site()
-GOOD = [("wood", 0.35, 2.00), ("box", 0.65, 1.35), ("box", 1.10, 1.95)]
+GOOD = [("wood", 0.33, 2.00), ("box", 1.22, 1.25), ("box", 1.18, 1.96)]   # 12-02: 호퍼(10번 마커 앞) 진입 통로 밖
 
 
 def planned(placements=GOOD):
@@ -53,7 +53,7 @@ def test_t1_layout_fixed_equipment_valid():
     doc = site_flow.drawing_doc(SITE, "시험")
     assert validate(doc)["errors"] == []
     m = to_message("m", 1, doc)
-    assert m["site_layout"]["hopper"]["marker0"]["id"] == 0 and len(m["obstacles"]) == 2 and len(m["hoppers"]) == 1
+    assert m["site_layout"]["hopper"]["wall_marker"]["id"] == 10 and len(m["obstacles"]) == 2 and len(m["hoppers"]) == 1
     # 블레이드 슬롯 4개 → 접근 자세 = 대기 자리, 서로 몸 지름(0.22) 이상 떨어짐
     plan = F.blade_mount_plan(SITE, {f"r{i}": tuple(p) for i, p in enumerate(SITE["parking"]["spots"])})
     for i, p in enumerate(SITE["parking"]["spots"]):
@@ -80,7 +80,7 @@ def test_t2_destinations_typed_and_checked():
 
 
 def test_t2_rejects_bad_destinations_with_reason():
-    doc, warns = planned([("wood", 2.10, 0.40), ("box", 0.65, 1.35), ("box", 0.80, 1.50)])
+    doc, warns = planned([("wood", 0.76, 0.60), ("box", 1.22, 1.25), ("box", 0.80, 1.50)])
     rej = [c for c in doc["site_layout"]["plan"]["checks"] if not c["accepted"]]
     assert rej and all(c["reasons"] for c in rej)
     assert any("호퍼" in r or "벽" in r for c in rej for r in c["reasons"])
@@ -151,7 +151,7 @@ def test_t9_stalled_transport_stops_group():
 
 def test_t2_gemini_error_nudged_within_15cm():
     """12-02 시뮬: 보조 모델(flash-lite) 좌표가 표시에서 10~14 cm 어긋나 박스 2개가 거부됨 → 15 cm 안에서만 조정, 기록."""
-    doc, warns = planned([("wood", 0.439, 1.973), ("box", 1.098, 2.055), ("box", 0.659, 1.37)])
+    doc, warns = planned([("wood", 0.33, 2.00), ("box", 1.22, 1.25), ("box", 1.15, 2.07)])   # 박스 B 가 배출 구역에 걸침
     acc = [c for c in doc["site_layout"]["plan"]["checks"] if c["accepted"]]
     assert sorted(c["object"] for c in acc) == ["boxA", "boxB", "wood"]
     for c in acc:
@@ -159,5 +159,5 @@ def test_t2_gemini_error_nudged_within_15cm():
             assert math.dist(c["goal"], c["nudged_from"]) <= 0.15 + 1e-6
     assert any("cm 옮김" in w for w in warns)
     # 15 cm 로도 안 되는 후보는 그대로 거부 (호퍼 위)
-    doc, _ = planned([("wood", 2.10, 0.40), ("box", 0.65, 1.35), ("box", 1.10, 1.95)])
+    doc, _ = planned([("wood", 0.76, 0.60), ("box", 1.22, 1.25), ("box", 1.18, 1.96)])     # 자재가 호퍼 통로 한가운데
     assert any(not c["accepted"] and c["object"] == "wood" for c in doc["site_layout"]["plan"]["checks"])

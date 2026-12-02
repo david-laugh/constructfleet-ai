@@ -311,12 +311,46 @@ class LiveEngine(MqttEngine):
         return [rid for rid in rids if pf.dist(self.w.robots[rid].pos, goals[rid]) > max(pf.P["arrive_tol_m"], 0.15)]
 
     def hopper_task(self, laborer, spotter, hopper):
+        if getattr(self, "hopper_local", None) is not None:
+            return self._hopper_local(laborer, spotter, hopper)
         task = {"kind": "hopper", "hopper_id": hopper["id"], "spotter_id": spotter,
                 "hopper": {k: hopper.get(k) for k in ("x", "y", "heading_deg", "width_m")},
                 "stand": list(hopper["stand"]) if hopper.get("stand") else None,      # 전진 진입 → 일어섬 → 후진 퇴장
                 "staging": list(hopper["staging"])}
         d = self.f.run_task(laborer, task)
         return {k: d.get(k) for k in ("status", "reason", "exit_code", "actuation", "simulated", "task_id")}
+
+    def _hopper_local(self, laborer, spotter, hopper):
+        """12-02 실물: 호퍼 제어기(localization.robot.hopper_run)를 이 Bridge 에서 직접 실행. AI 서버는 정지 외 직접 명령을
+        Bridge 로 보낼 수 없고(remote/protocol.REMOTE_COMMANDS_ALLOWED) 실물 ai-fleet 에는 호퍼 처리기가 없으므로,
+        로봇 브로커·카메라 중계를 가진 Bridge 가 실행한다. 종료 코드 → 상태는 live_fleet.hopper_task_handler 와 같음."""
+        import os
+        import shlex
+        import subprocess
+        import sys
+        from pathlib import Path
+        loc = Path(__file__).resolve().parents[2] / "localization"
+        argv = [sys.executable, "-m", "localization.robot.hopper_run", "--robot-id", laborer, "--host", self.f_host]
+        if spotter:
+            argv += ["--spotter", spotter]
+        argv += shlex.split(self.hopper_local or "")
+        env = dict(os.environ, PYTHONPATH=str(loc / "src"), PYTHONIOENCODING="utf-8")
+        self.note(f"호퍼 제어기 실행 (Bridge): {' '.join(argv[3:])}")
+        t0 = time.monotonic()
+        try:
+            p = subprocess.run(argv, cwd=str(loc), env=env, timeout=900, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+            code = p.returncode
+            tail = (p.stdout or "").strip().splitlines()[-3:]
+        except subprocess.TimeoutExpired:
+            code, tail = -1, ["timeout 900 s"]
+        self.t += time.monotonic() - t0
+        status = "done" if code == 0 else "failed"
+        reason = {0: "hopper cycle commands completed", 5: "alignment timeout", 6: "spotter unavailable",
+                  7: "alignment failed (RECOVERY_REQUIRED)", 8: "no observation during entry: stopped/backed out",
+                  2: "camera not found", -1: "timeout"}.get(code, f"exit {code}")
+        self.note(f"호퍼 제어기 종료 {code} ({reason}) {' | '.join(tail)[:200]}")
+        return {"status": status, "reason": reason, "exit_code": code, "actuation": "unverified", "simulated": False}
 
     def inject(self):
         return pf.Engine.inject(self)
@@ -329,6 +363,8 @@ def main(argv=None) -> int:
     ap.add_argument("--robots", required=True)
     ap.add_argument("--wait-orders", action="store_true", default=True)
     ap.add_argument("--out", default="data/process_live")
+    ap.add_argument("--hopper-local", default=None, metavar="ARGS",
+                    help="실물 호퍼: hopper_run 을 이 Bridge 에서 실행 (추가 인자, 예 \"--wall-id 10 --wall-m 0.12 --wall-offset-guess 0.15 --fresh\")")
     ap.add_argument("--sim", action="store_true",
                     help="시뮬레이션 (가상 로봇 sim_site.robots): 토공·자재 단계도 진행, 대열 이동은 motion straight/backward")
     a = ap.parse_args(argv)
@@ -349,6 +385,7 @@ def main(argv=None) -> int:
                                  f"{sorted(set(rids) - set(sim_ok))} — 실물 로봇에는 --sim 을 쓰지 않음")
             print(f"[live] 시뮬레이션: 가상 로봇 {sim_ok}, 토공·자재 단계 진행", flush=True)
         eng = LiveEngine("normal", 1, verbose=True, fleet=link, wait_orders=a.wait_orders, sim=a.sim)
+        eng.hopper_local, eng.f_host = a.hopper_local, a.host
         s = eng.run()
         s["nav_log"] = eng.nav_log
         print(json.dumps({k: s.get(k) for k in ("status", "end_state", "warnings")}, ensure_ascii=False))

@@ -133,10 +133,11 @@
     });
     const h = L.hopper;
     if (h) {
-      [h.marker0, h.marker_left].forEach((m, i) => { if (m) MC.el("rect", { x: f.X(m.x) - 30, y: f.Y(m.y) - 30, width: 60, height: 60,
+      [h.wall_marker || h.marker0, h.marker_left].forEach((m, i) => { if (m) MC.el("rect", { x: f.X(m.x) - 30, y: f.Y(m.y) - 30, width: 60, height: 60,
         class: i ? "lay-marker small" : "lay-marker" }, g); });
-      if (h.marker0) MC.el("text", { x: f.X(h.marker0.x), y: f.Y(h.marker0.y) - 45, "font-size": f.fs * 0.8, class: "lay-label",
-        "text-anchor": "middle" }, g).textContent = "0";
+      const wm = h.wall_marker || h.marker0;
+      if (wm) MC.el("text", { x: f.X(wm.x), y: f.Y(wm.y) - 45, "font-size": f.fs * 0.8, class: "lay-label",
+        "text-anchor": "middle" }, g).textContent = String(wm.id);
       if (h.feeder) MC.el("circle", { cx: f.X(h.feeder.x), cy: f.Y(h.feeder.y), r: 25, class: "lay-feeder" }, g);
     }
     ((L.plan || {}).checks || []).filter((c) => !c.accepted).forEach((c) => {
