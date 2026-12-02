@@ -14,6 +14,20 @@ from pathlib import Path
 from dataclasses import dataclass, field
 
 COMMANDS = ("start", "approve", "pause", "resume", "stop", "status")
+# 12-02 조회·화면 요청 (AI Copilot): 로봇을 움직이지 않는다. 서버는 아무 MQTT 도 보내지 않고, 브라우저가 대시보드
+# 화면(지도 강조·카메라·진척·기록)을 바꾸고 답한다. 제어 명령(COMMANDS)과 따로 분류한다.
+QUERIES = ("robot_status", "robot_location", "robot_camera", "progress", "lowest_sonar", "recent_errors")
+QUERY_LABELS = {"robot_status": "로봇 상태 조회", "robot_location": "로봇 위치 보기", "robot_camera": "로봇 카메라 보기",
+                "progress": "작업 진척 조회", "lowest_sonar": "초음파 최저 로봇 찾기", "recent_errors": "최근 오류 기록 보기"}
+# LLM 이 꺼졌거나 실패했을 때의 조회 규칙 (순서 중요: 앞에서 맞으면 끝)
+QUERY_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("lowest_sonar", ("초음파", "거리센서", "가장가까", "제일가까")),
+    ("recent_errors", ("오류", "에러", "경고", "알림기록", "문제있")),
+    ("robot_camera", ("카메라", "영상", "화면보여", "캠")),
+    ("robot_location", ("위치", "어디있", "어디야", "어디에", "지도에")),
+    ("progress", ("진척", "진행상황", "어디까지", "공정", "몇단계", "진행률")),
+    ("robot_status", ("상태", "배터리", "괜찮")),
+]
 
 LABELS = {
     "start": "작업 시작",
@@ -74,6 +88,8 @@ class Interpretation:
     robots: list[str] = field(default_factory=list)   # 말한 로봇만 (비면 전체)
     names: dict[str, str] = field(default_factory=dict)
     force_immediate: bool = False    # 시험 동작 모드: 시작·재개·짧은 동작도 확인 없이 바로
+    query: str | None = None         # 조회·화면 요청 (QUERIES) — 로봇 명령 아님, 브라우저가 처리
+    query_robots: list[str] = field(default_factory=list)
 
     @property
     def immediate(self) -> bool:
@@ -84,7 +100,14 @@ class Interpretation:
         if label and self.robots:
             label = "·".join(self.names.get(r, r) for r in self.robots) + " " + label
         return {"text": self.text, "command": self.command, "via": self.via, "note": self.note,
-                "label": label, "immediate": self.immediate, "robots": self.robots}
+                "label": label, "immediate": self.immediate, "robots": self.robots,
+                "query": self.query, "query_label": QUERY_LABELS.get(self.query or "", ""),
+                "query_robots": self.query_robots}
+
+
+def match_query(text: str) -> str | None:
+    t = _norm(text)
+    return next((q for q, words in QUERY_RULES if any(w in t for w in words)), None) if t else None
 
 
 def match_rules(text: str) -> str | None:
@@ -154,16 +177,28 @@ LLM_SYSTEM = """너는 건설현장 로봇 관제 대시보드의 음성 명령 
 - 확실하지 않으면 none 을 고른다. 잡담을 명령으로 만들지 마라.
 - robots: 문장에서 특정 로봇을 말했으면 그 번호(정수) 목록, 말하지 않았거나 "다들"·"전부" 면 빈 목록.
   "2호기"·"이호기"·"2번"·"두 번째 로봇"·"로봇 2" 는 2. 모르는 번호는 넣지 않는다.
-- reason 에 왜 그 명령인지 한국어 한 문장."""
+- reason 에 왜 그 명령인지 한국어 한 문장.
+
+조회(query): 로봇을 움직이지 않고 대시보드에서 정보를 보여 달라는 요청이면 command 는 none, query 에 종류를 고른다.
+- robot_status: 특정 로봇(또는 전체)의 상태·배터리·센서 값을 알려 달라. 예) 3호기 상태 알려줘, 다들 괜찮아?
+- robot_location: 로봇이 지도에서 어디 있는지 보여 달라. 예) 1호기 위치 보여줘, 2호기 어디 있어
+- robot_camera: 로봇 카메라 영상을 보여 달라. 예) 2호기 카메라 보여줘, 3호기 화면 띄워
+- progress: 작업(공정) 진척·단계를 알려 달라. 예) 지금 어디까지 했어, 작업 진척 상황 알려줘
+- lowest_sonar: 초음파(앞 거리) 값이 가장 낮은(장애물에 가장 가까운) 로봇. 예) 초음파 값이 제일 낮은 로봇은?
+- recent_errors: 최근 오류·경고·알림 기록을 보여 달라. 예) 최근 오류 기록 보여줘, 문제 생긴 거 있어?
+- none: 조회가 아님.
+조회와 제어가 함께 있으면(예: "2호기 멈추고 위치 보여줘") command 와 query 를 둘 다 채운다.
+조회일 때도 말한 로봇 번호를 robots 에 넣는다."""
 
 LLM_SCHEMA = {
     "type": "object",
     "properties": {
         "command": {"type": "string", "enum": [*COMMANDS, "none"]},
+        "query": {"type": "string", "enum": [*QUERIES, "none"]},
         "robots": {"type": "array", "items": {"type": "integer"}},
         "reason": {"type": "string"},
     },
-    "required": ["command", "robots", "reason"],
+    "required": ["command", "query", "robots", "reason"],
     "additionalProperties": False,
 }
 
@@ -174,6 +209,7 @@ class LlmResult:
     command: str | None = None       # COMMANDS 중 하나, 또는 None ("none" = 명령 아님)
     robots: list[int] = field(default_factory=list)
     reason: str = ""
+    query: str | None = None         # QUERIES 중 하나, 또는 None (조회 아님) — 기존 위치 인자 호환 위해 맨 뒤
 
 
 def _llm_user(text: str, robots: dict[str, str] | None) -> str:
@@ -185,9 +221,11 @@ def _llm_user(text: str, robots: dict[str, str] | None) -> str:
 
 def _parse_llm(data: dict) -> LlmResult:
     cmd = data.get("command")
+    q = data.get("query")
     nums = [int(n) for n in (data.get("robots") or []) if isinstance(n, (int, float)) and 0 < int(n) < 100]
     reason = str(data.get("reason", ""))[:120]
-    return LlmResult(True, cmd if cmd in COMMANDS else None, nums, reason or ("" if cmd in COMMANDS else "명령 아님"))
+    return LlmResult(True, cmd if cmd in COMMANDS else None, nums, reason or ("" if cmd in COMMANDS else "명령 아님"),
+                     q if q in QUERIES else None)
 
 
 class LlmInterpreter:
@@ -364,13 +402,15 @@ async def interpret(text: str, llm: LlmInterpreter | GeminiInterpreter | None, r
     names = dict(robots or {})
     rule = match_rules(text)
     robot_list: list[str] | None = None
+    query: str | None = None
     if rule == "stop":
         cmd, via, note = "stop", "rule", "정지는 LLM 없이 바로"
     elif llm is not None and llm.available and text:
         r = await llm.classify(text, names or None)
         if r.ok:
-            cmd, via, note = r.command, ("llm" if r.command else "none"), r.reason
-            if r.command and r.robots and names:
+            cmd, via, note = r.command, ("llm" if (r.command or r.query) else "none"), r.reason
+            query = r.query
+            if (r.command or r.query) and r.robots and names:
                 ids = list(names)
                 robot_list = [ids[n - 1] for n in r.robots if 0 < n <= len(ids)]
             if not cmd and quick:
@@ -378,12 +418,19 @@ async def interpret(text: str, llm: LlmInterpreter | GeminiInterpreter | None, r
                 via = "rule" if cmd else "none"
         else:   # LLM 실패 → 규칙
             cmd = rule or (match_quick(text) if quick else None)
-            via, note = ("rule" if cmd else "none"), f"{r.reason} → 규칙으로 해석"
+            query = match_query(text)
+            via, note = ("rule" if (cmd or query) else "none"), f"{r.reason} → 규칙으로 해석"
     else:
         cmd = rule or (match_quick(text) if quick else None)
-        via = "rule" if cmd else "none"
-        note = "" if cmd else "규칙에 없는 말 (LLM 꺼짐)"
-    it = Interpretation(text, cmd, via, note, names=names)
+        query = match_query(text)
+        via = "rule" if (cmd or query) else "none"
+        note = "" if (cmd or query) else "규칙에 없는 말 (LLM 꺼짐)"
+    # 상태를 묻는 말은 조회(화면에 자세히)로 답한다: 'status' 제어 명령(기록 한 줄)과 겹치면 조회만
+    if query and cmd == "status":
+        cmd = None
+    it = Interpretation(text, cmd, via, note, names=names, query=query)
+    if query and names:
+        it.query_robots = robot_list if robot_list else find_robots(text, list(names))
     if cmd in PER_ROBOT and names:
         it.robots = robot_list if robot_list else find_robots(text, list(names))
     return it

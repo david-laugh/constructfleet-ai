@@ -7,8 +7,9 @@ Binary frames = camera JPEG, never re-encoded:  b"CF1" | uint32 header length (b
 MQTT relay (kind "mqtt_relay"): the existing services keep talking MQTT; only white-listed topics cross the WAN and
 each topic flows in ONE direction (no echo loops):
     Bridge -> AI   robot telemetry / status / command_result, coordinator FSM (process/state), nav requests and
-                   tasks from the FSM, site order / blueprint coming from the site
-    AI -> Bridge   robot pose (world pose for the Bridge gate and the FSM), nav / task status, mission state, runs
+                   tasks from the FSM
+    AI -> Bridge   robot pose (world pose for the Bridge gate and the FSM), nav / task status, mission state, runs,
+                   site/blueprint and site/order from the dashboard (operator)
     AI -> Bridge   robot COMMAND topic only for STOP / EMERGENCY_STOP (remote E-STOP); every motion command is refused
 """
 
@@ -27,12 +28,15 @@ MAGIC = b"CF1"
 BRIDGE_TO_AI = (
     "dogistics/robots/+/telemetry", "dogistics/robots/+/status", "dogistics/robots/+/command_result",
     "dogistics/process/state", "dogistics/robots/+/nav/request", "dogistics/robots/+/task",
-    "dogistics/site/order",
+    "dogistics/sim/world", "dogistics/sim/truth",      # SIMULATION only (virtual site state, never a command)
 )
 AI_TO_BRIDGE = (
     "dogistics/robots/+/pose", "dogistics/robots/+/nav/status", "dogistics/robots/+/task/status",
     "dogistics/mission/state", "dogistics/mission/preflight", "dogistics/site/blueprint",
     "dogistics/runs/+/meta", "dogistics/runs/+/event",
+    "dogistics/site/order",                             # 12-02: the operator's start / approve / pause buttons are on
+                                                        # the AI dashboard -> to the coordinator FSM on the Bridge
+    "dogistics/sim/control",                            # SIMULATION only: reset the virtual robots to the map starts
 )
 AI_TO_BRIDGE_COMMAND = "dogistics/robots/+/command"
 REMOTE_COMMANDS_ALLOWED = ("STOP", "EMERGENCY_STOP")

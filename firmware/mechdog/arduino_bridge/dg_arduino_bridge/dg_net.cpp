@@ -1,4 +1,5 @@
 #include "dg_net.h"
+#include "dg_battery.h"
 
 #include <stdarg.h>
 
@@ -62,8 +63,11 @@ int build_telemetry(char *buf, int cap, const NetInfo &n, const CtrlSnap &c) {  
   b.f2(c.angle_ok, c.roll_deg);
   b.add(",\"pitch_deg\":");
   b.f2(c.angle_ok, c.pitch_deg);
-  // battery_mv: the measuring pin of this board is UNCONFIRMED -> null (never a made-up value)
-  b.add(",\"battery_mv\":null,\"heap_free\":%lu,\"idf_free\":%lu,\"idf_largest\":%lu,\"idf_min_free\":%lu,"
+  // battery_mv: GPIO34 x 4 (dg_battery, factory formula); -1 (no pack seen) -> null, never a made-up value
+  b.add(",\"battery_mv\":");
+  if (n.battery_mv >= 0) b.add("%ld", (long)n.battery_mv);
+  else b.add("null");
+  b.add(",\"heap_free\":%lu,\"idf_free\":%lu,\"idf_largest\":%lu,\"idf_min_free\":%lu,"
         "\"loop_max_ms\":%lu,\"loops\":%lu,\"rssi\":%d,\"wifi_drops\":%lu,\"mqtt_drops\":%lu,"
         "\"src\":\"arduino\",\"fw\":\"%s\",\"gait\":\"%s\",\"gait_state\":\"%s\",\"imu\":%d}",
         (unsigned long)n.heap_free, (unsigned long)n.idf_free, (unsigned long)n.idf_largest,
@@ -142,7 +146,7 @@ static void send_telemetry(uint32_t now, const CtrlSnap &c) {
   HeapSnap h = heap_snap();
   NetInfo ni{DGA_ROBOT_ID, g_boot, DGA_VERSION, gait_name(), gait_state(), ++g_tel_seq, now, wifi_rssi(), h.int_free, h.d8_free,
              h.d8_largest, h.d8_min, g_stats.tick_max_int_us.load() / 1000, g_stats.wifi_drops.load(),
-             g_stats.mqtt_drops.load()};
+             g_stats.mqtt_drops.load(), battery_mv()};
   int len = build_telemetry(g_tel, sizeof(g_tel), ni, c);
   if (len) mqtt_publish(T_TEL, g_tel, len);
 }

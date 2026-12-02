@@ -1,24 +1,31 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ConstructFleet AI · Cameras</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/pages.css">
 <style>
-:root{--bg:#f5f6f8;--card:#fff;--ink:#1d232b;--muted:#6b7480;--line:#dde2e8;--ok:#1f8a4c;--bad:#c23b3b}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12161c;--card:#1a2029;--ink:#e6eaf0;--muted:#97a1ad;--line:#2b3440}}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif}
-main{padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px}
-.cam{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
-.view{position:relative;width:100%;aspect-ratio:4/3;background:#000;border-radius:4px;overflow:hidden}
-.view img,.view canvas{position:absolute;inset:0;width:100%;height:100%}
-.muted{color:var(--muted);font-size:12px}.ok{color:var(--ok)}.bad{color:var(--bad)}
-ul{margin:4px 0 0;padding-left:16px;font-size:12px}
+/* Cameras & Perception 전용 (공통은 pages.css) */
+#grid { display: grid; gap: var(--s3); }
+.cam { background: var(--surface); border-radius: var(--r-card); padding: var(--s3); }
+.cam > b { font-weight: 600; margin-right: 6px; }
+.view { position: relative; width: 100%; aspect-ratio: 4 / 3; margin-top: var(--s2); background: #1f252c; border-radius: var(--r-sm); overflow: hidden; }
+.view img, .view canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.cam ul { margin: var(--s2) 0 0; padding-left: var(--s4); font-size: var(--fs-caption); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.cam ul:empty { display: none; }
 </style></head><body>
+<div class="cf-page">
+<div class="cf-page-head"><h1>Cameras &amp; Perception</h1>
+ <p class="note">로봇 카메라 원본 영상과 YOLO 검출 박스</p></div>
 <main id="grid"><p class="muted">카메라 목록을 불러오는 중…</p></main>
-<p class="muted" style="padding:0 12px 12px">영상: 게이트웨이(원격) 또는 카메라 중계(단일 PC)의 원본 JPEG. 박스: YOLO 워커의
+<p class="note">영상: 게이트웨이(원격) 또는 카메라 중계(단일 PC)의 원본 JPEG. 박스: YOLO 워커의
 object-detection.v1 (클래스: 모델 파일 기준 ball·doll·robot·material·cone·box — blade/hopper 없음). 1.5초가 지난 검출은 지웁니다.
 박스는 영상 위치일 뿐, 월드 좌표가 아닙니다.</p>
+</div>
 <script src="/static/nav.js"></script>
 <script>
 const det = {}, cams = {};
+const BOX = getComputedStyle(document.documentElement).getPropertyValue("--warning").trim() || "#E8C995";
+const FONT = getComputedStyle(document.documentElement).getPropertyValue("--font").trim() || "sans-serif";
 function card(rid) {
   const d = document.createElement("section"); d.className = "cam";
   d.innerHTML = `<b>${rid}</b> <span class="muted" id="st-${rid}">-</span><div class="view">
@@ -33,8 +40,8 @@ function draw(rid) {
   const now = Date.now(), list = (det[rid] || []).filter(e => now - e.rx < 1500); det[rid] = list;
   for (const e of list) {
     const d = e.d, s = c.width / ((d.image_size && d.image_size.width_px) || 320), b = d.bounding_box;
-    x.strokeStyle = "#ffcf33"; x.lineWidth = 2; x.strokeRect(b.x_px * s, b.y_px * s, b.width_px * s, b.height_px * s);
-    x.fillStyle = "#ffcf33"; x.font = "12px sans-serif"; x.fillText(`${d.object_class} ${d.confidence.toFixed(2)}`, b.x_px * s + 2, b.y_px * s - 3);
+    x.strokeStyle = BOX; x.lineWidth = 2; x.strokeRect(b.x_px * s, b.y_px * s, b.width_px * s, b.height_px * s);
+    x.fillStyle = BOX; x.font = "12px " + FONT; x.fillText(`${d.object_class} ${d.confidence.toFixed(2)}`, b.x_px * s + 2, b.y_px * s - 3);
   }
   document.getElementById("ls-" + rid).innerHTML = list.slice(-6).map(e =>
     `<li>${e.d.object_class} ${e.d.confidence.toFixed(2)} · ${e.d.frame_id}</li>`).join("");
@@ -48,7 +55,7 @@ async function refresh() {
     for (const rid of Object.keys(g).sort()) {
       if (!cams[rid]) { cams[rid] = card(rid); grid.appendChild(cams[rid]); }
       const c = g[rid], st = document.getElementById("st-" + rid);
-      st.innerHTML = `<span class="${c.state === "connected" ? "ok" : "bad"}">${c.state}</span> · ${c.fps} fps · 최신 프레임 ${c.newest_age_s ?? "-"} s` +
+      st.innerHTML = `<span class="dot ${c.state === "connected" ? "ok" : "bad"}">${c.state}</span> · ${c.fps} fps · 최신 프레임 ${c.newest_age_s ?? "-"} s` +
         (c.bridge_to_ai_s != null ? ` · Bridge→AI ${c.bridge_to_ai_s} s` : "");
     }
     if (!Object.keys(g).length) grid.innerHTML = `<p class="muted">카메라 없음 (${(d.gateway && d.gateway.error) || "게이트웨이/중계 응답 없음"})</p>`;

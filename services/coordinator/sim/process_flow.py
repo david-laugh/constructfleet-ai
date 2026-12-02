@@ -26,6 +26,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dashboard"))
+from dashboard import formation as FM  # noqa: E402  (12-02 v2: 운반 대형·블레이드 장착 자세 — 대시보드와 같은 계산)
+
 # ---------------------------------------------------------------- 임시값 (상태 머신 문서와 같음)
 P = {
     "speed_mps": 0.16,        # 직진 (이성민 측정 약 16 cm/s)
@@ -171,14 +174,24 @@ class Zone:
     cx: float
     cy: float
     half: float = 0.25
+    radius: float = 0.0     # > 0: 도착 판정을 원 (중심 거리 <= radius) 으로 — 도면 입력 흐름 (12-02, 반경 0.30 m)
 
     def contains(self, p) -> bool:
+        if self.radius > 0:
+            return (p[0] - self.cx) ** 2 + (p[1] - self.cy) ** 2 <= self.radius ** 2
         return abs(p[0] - self.cx) <= self.half and abs(p[1] - self.cy) <= self.half
 
     def inside_field(self) -> bool:
+        if self.radius > 0:     # 원 목적지: 자재 중심이 지도 안이면 됨 (원 일부가 벽 밖이어도 판정엔 지장 없음)
+            return 0.1 <= self.cx <= FIELD_M - 0.1 and 0.1 <= self.cy <= FIELD_M - 0.1
         return (self.half <= self.cx <= FIELD_M - self.half) and (self.half <= self.cy <= FIELD_M - self.half)
 
     def overlaps(self, o: "Zone") -> bool:
+        if self.radius > 0 and o.radius > 0:
+            return (self.cx - o.cx) ** 2 + (self.cy - o.cy) ** 2 < (self.radius + o.radius) ** 2
+        if self.radius > 0 or o.radius > 0:     # 원 목적지 vs 사각 구역: 목적지 중심(자재 자리)이 사각 안(+0.1 m)이면 겹침
+            c, sq = (self, o) if self.radius > 0 else (o, self)
+            return abs(c.cx - sq.cx) < sq.half + 0.1 and abs(c.cy - sq.cy) < sq.half + 0.1
         return abs(self.cx - o.cx) < self.half + o.half and abs(self.cy - o.cy) < self.half + o.half
 
 
@@ -189,6 +202,10 @@ class Material:
     y: float
     size: str
     target_zone: str
+    w: float = 0.0          # 12-02 v2 고정 배치: 물체 크기 (x 폭, y 폭) — 0 이면 예전 방식(크기 없음)
+    h: float = 0.0
+    name: str = ""
+    need: int = 0           # 시나리오 설정 운반 대수 (자재 1, 박스 A 2, 박스 B 3). 0 이면 크기 등급 판정으로
 
     @property
     def pos(self):
@@ -212,6 +229,8 @@ class World:
     #   staging / spotter 는 호퍼 기준 상대 위치 (localization/robot/hopper_local.py 와 같은 정의) → 샘플맵 좌표 없음
     hoppers: list = field(default_factory=list)
     mission: str = "full"             # full: 토공 → 자재 → 호퍼 | hopper: 호퍼만 (지도에 호퍼만 있을 때)
+    layout: dict | None = None        # 12-02 v2: 시연맵 고정 배치 (site_layout: 거치대·배출 구역·대형 설정·순서)
+    zone_order: list = field(default_factory=list)
 
 
 def make_world() -> World:
@@ -457,7 +476,7 @@ class Engine:
         if not self.drift or noise is None or d < 1e-6:
             return 0.0, 0.0
         g = self.rng.gauss
-        if noise == "nav":
+        if noise in ("nav", "staging"):
             return g(0, P["nav_err_m"]), g(0, P["nav_err_m"])
         if noise == "fine":
             return g(0, P["fine_err_m"]), g(0, P["fine_err_m"])
@@ -558,6 +577,29 @@ class Engine:
             r.role = None
         self.spotter, self.laborers = None, []
 
+    def _park(self, rids: list[str], why: str):
+        """12-02 v2: 일이 없는 로봇은 대기 자리로 (토공 끝·운반 한 건 끝). 토공 구역·미는 길에 서 있으면 다음 운반의
+        초음파 정지 원인이 됨 (12-02 run: 레이버러가 쉬는 로봇에 막혀 P5-05a 정체). 자리 = 블레이드 배정 때의 대기 자리."""
+        lay = self.w.layout or {}
+        spots = (lay.get("parking") or {}).get("spots") or []
+        if not spots or not rids:
+            return
+        bp = getattr(self, "blade_plan", None) or {}
+        taken = {rid: tuple(bp[rid]["approach"]) for rid in self.w.robots if rid in bp}
+        goals = {}
+        free = [tuple(p) for p in spots if tuple(p) not in taken.values()]
+        for rid in rids:
+            goals[rid] = taken.get(rid) or min(free or [tuple(p) for p in spots], key=lambda p: dist(p, self.w.robots[rid].pos))
+            if goals[rid] in free:
+                free.remove(goals[rid])
+        far = [rid for rid in rids if dist(self.w.robots[rid].pos, goals[rid]) > P["arrive_tol_m"]]
+        if not far:
+            return
+        hd = float((lay.get("parking") or {}).get("heading_deg", 90.0))
+        missing = self.move(far, {r: goals[r] for r in far}, noise="staging", headings={r: hd for r in far})
+        off = [r for r in self._arrive(far, {r: goals[r] for r in far}) if r not in missing]
+        self.note(f"대기 자리로 복귀 ({why}): {far}" + (f" — 못 간 로봇 {off}" if off else ""))
+
     def _all(self) -> list[str]:
         return list(self.w.robots)
 
@@ -572,7 +614,8 @@ class Engine:
     def s_P0_02a(self):
         zs = list(self.w.zones.values()) + [self.w.earthwork]
         bad = [z.zid for z in zs if not z.inside_field()]
-        bad += [f"{a.zid}~{b.zid}" for i, a in enumerate(zs) for b in zs[i + 1:] if a.overlaps(b)]
+        bad += [f"{a.zid}~{b.zid}" for i, a in enumerate(zs) for b in zs[i + 1:] if a.overlaps(b)
+                and not (self.w.layout and "earthwork" in (a.zid, b.zid))]   # 고정 배치: 목적지는 정리된 토공 구역 위
         if bad:
             self.operator(f"도면 오류 {bad}")
         self.go("P0-03a", "구역·좌표 모두 지도 안, 겹침 없음")
@@ -613,7 +656,8 @@ class Engine:
         self.go("P0-05", f"container·doll 위치 도면과 일치 ({n}프레임)")
 
     def s_P0_05(self):
-        self.zone_queue = sorted(self.w.zones)
+        order = [z for z in self.w.zone_order if z in self.w.zones]
+        self.zone_queue = order + sorted(z for z in self.w.zones if z not in order)   # 고정 배치: 미는 길이 안 겹치는 순서
         e = self.w.earthwork
         rows, y = [], self.w.storage[1]
         top = e.cy + e.half
@@ -633,6 +677,8 @@ class Engine:
         if self.w.mission == "hopper":
             self.go("P4-01", "호퍼 임무: 토공·자재 단계 없음")
             return
+        if self.blade and (self.w.layout or {}).get("blade_station"):
+            return self._mount_blades()
         if self.blade:
             bad = [r.rid for r in self.w.robots.values() if not r.blade_ok]
             if bad:
@@ -641,14 +687,54 @@ class Engine:
             return
         self.go("P1-02", f"도면의 판대기 좌표 {self.w.storage}")
 
+    def _mount_blades(self):
+        """12-02 v2: 블레이드 거치대 (site_layout.blade_station). 로봇 → 슬롯 (옆 순서로 짝: 경로 안 엇갈림),
+        접근 자세(슬롯 뒤 approach_back) → 장착 방향으로 직선 전진(mount_advance) → 장착 확인.
+        장착 기구·장착 센서가 아직 없음 → 시뮬레이션은 '모의 장착' 으로 기록 (실제 장착 성공 아님)."""
+        rids = self._all()
+        plan = FM.blade_mount_plan(self.w.layout, {rid: self.w.robots[rid].pos for rid in rids})
+        if len(plan) < len(rids):
+            self.operator(f"블레이드 슬롯 {len(plan)}개 < 로봇 {len(rids)}대")
+        self.blade_plan = plan
+        heads = {rid: plan[rid]["heading_deg"] for rid in rids}
+        ap = {rid: plan[rid]["approach"] for rid in rids}
+        self.note("블레이드 슬롯 배정: " + ", ".join(f"{rid}→{plan[rid]['slot']}" for rid in rids))
+        missing = self.move(rids, ap, noise="staging", headings=heads)
+        if missing:
+            self._group_dropout(missing)
+        off = self._arrive(rids, ap)
+        if off:
+            self.operator(f"블레이드 접근 자세 도착 실패 {off}")
+        mt = {rid: plan[rid]["mount"] for rid in rids}
+        missing = self.move(rids, mt, noise="dock", headings=heads)
+        if missing:
+            self._group_dropout(missing)
+        off = self._arrive(rids, mt)
+        if off:
+            self.operator(f"블레이드 장착 자세 도착 실패 {off}")
+        for rid in rids:
+            self.w.robots[rid].blade_ok = True
+        self.blade_mount = "simulated" if self._simulated() else "unverified"
+        self.go("P1-02", f"{len(rids)}대 거치대에서 블레이드 장착 "
+                         f"({'모의 장착: 장착 기구·센서 없음' if self._simulated() else '장착 확인 센서 없음 → 관리자 확인 필요'})")
+
+    def _simulated(self) -> bool:
+        return True                           # 이 파일의 Engine 은 가짜 로봇. process_live.LiveEngine 이 sim 값으로 덮어씀
+
     def _stagger(self, rid: str) -> float:
-        """블레이드 방식 지그재그: 2·4번(짝수 번째)은 뒷줄."""
+        """블레이드 방식 지그재그: 2·4번(짝수 번째)은 뒷줄. 거치대가 있으면 그 슬롯의 줄(front/back)."""
         if not self.blade:
             return 0.0
+        bp = getattr(self, "blade_plan", None)
+        if bp and rid in bp:
+            return P["blade_stagger_m"] if bp[rid]["row"] == "back" else 0.0
         return P["blade_stagger_m"] if sorted(self.w.robots).index(rid) % 2 else 0.0
 
     def _lanes(self) -> dict[str, float]:
-        """블레이드 방식: 토공 구역을 4줄(30 cm 간격)로 나눈 줄 가운데 x."""
+        """블레이드 방식: 토공 구역을 4줄(30 cm 간격)로 나눈 줄 가운데 x. 거치대가 있으면 슬롯 줄 = 그 로봇의 줄."""
+        bp = getattr(self, "blade_plan", None)
+        if bp:
+            return {rid: bp[rid]["lane_x"] for rid in self.w.robots if rid in bp}
         ew = self.w.earthwork
         return {rid: ew.cx - ew.half + 0.15 + 0.3 * i for i, rid in enumerate(sorted(self.w.robots))}
 
@@ -925,6 +1011,16 @@ class Engine:
         n, frames = self.vision("debris_count", cam)
         if n:
             self.operator(f"토공 구역 ball {n}개 남음", decision="P4 진행")
+        disp = (self.w.layout or {}).get("debris_disposal")
+        if disp:   # 구역 밖으로 밀었다는 것만으로 완료 아님: 공이 배출 구역 안에 있는지 (가상 인식 = 현장 모델 위치)
+            inside = [d for d in self.w.debris if disp["x"] <= d[0] <= disp["x"] + disp["w"] and disp["y"] <= d[1] <= disp["y"] + disp["h"]]
+            stray = [d for d in self.w.debris if not self.w.earthwork.contains((d[0], d[1])) and d not in inside]
+            self.debris_result = {"in_disposal": len(inside), "stray": len(stray), "in_zone": n or 0}
+            self._park(self._all(), "토공 끝")
+            if stray:
+                self.operator(f"공 {len(stray)}개가 배출 구역 밖 (토공 구역 밖이지만 배출 위치 아님)", decision="P4 진행")
+            self.go("P4-01", f"토공 결과 구역 안 ball {n}개, 배출 구역 안 {len(inside)}개 ({frames}프레임)")
+            return
         self.go("P4-01", f"토공 결과 ball {n}개 ({frames}프레임)")
 
     # ---------- P4 배정 (구역마다)
@@ -981,8 +1077,23 @@ class Engine:
         self.go("P4-04a", f"작업 가능 로봇 {len(self.avail())}대 (2대 이상)")
 
     def _obs_candidates(self) -> list[tuple[float, float]]:
-        """스포터 관측 위치 후보: 구역 오른쪽 옆, 왼쪽 옆, 구역 아래 (현장 안인 것만)."""
+        """스포터 관측 위치 후보: 구역 오른쪽 옆, 왼쪽 옆, 구역 아래 (현장 안인 것만).
+        고정 배치(물체 크기 있음): 미는 길(물체 시작 → 목적지, 폭 = 물체+대형)에서 비켜선 목적지 옆·앞."""
         z = self.w.zones[self.zone]
+        m = next((m for m in self.w.materials.values() if m.target_zone == self.zone), None)
+        if self.w.layout and m is not None and m.w:
+            d = dist(m.pos, (z.cx, z.cy)) or 1.0
+            ux, uy = (z.cx - m.x) / d, (z.cy - m.y) / d
+            px, py = -uy, ux
+            half = 0.5 * FM.box_extent(m.w, m.h, (ux, uy))[1] + 0.35
+            W = float((self.w.layout or {}).get("width_m") or FIELD_M)
+            H = float((self.w.layout or {}).get("height_m") or FIELD_M)
+            c = []
+            for k in (1, -1):
+                c.append((z.cx + px * k * (half + 0.15), z.cy + py * k * (half + 0.15)))
+            c.append((z.cx + ux * (0.5 * FM.box_extent(m.w, m.h, (ux, uy))[0] + 0.45), z.cy + uy * (0.5 * FM.box_extent(m.w, m.h, (ux, uy))[0] + 0.45)))
+            mg = FIELD_MARGIN_M
+            return [q for q in c if mg <= q[0] <= W - mg and mg <= q[1] <= H - mg]
         c = [(z.cx + z.half + 0.25, z.cy - 0.3), (z.cx - z.half - 0.25, z.cy - 0.3), (z.cx, z.cy - 0.9)]
         return [q for q in c if 0.1 <= q[0] <= FIELD_M - 0.1 and 0.1 <= q[1] <= FIELD_M - 0.1]
 
@@ -1030,6 +1141,10 @@ class Engine:
                 self.go("P4-04b", f"{mat.mid} 안 보임 (not_found, {frames}프레임) → 관측 위치 후보 {self.obs_try + 1}")
                 return
             self.operator(f"{mat.mid} 관측 위치 {len(self._obs_candidates())}곳에서 모두 안 보임 → 인식 실패")
+        if mat.need:
+            self.need = mat.need
+            self.go("P4-05", f"{mat.name or mat.mid} 확인 ({frames}프레임) → 운반 {self.need}대 (시나리오 설정값)")
+            return
         self.need = LABORERS[size]
         self.go("P4-05", f"{mat.mid} 크기 {size} → 레이버러 {self.need}대 ({frames}프레임)")
 
@@ -1105,6 +1220,14 @@ class Engine:
         def cands():
             return sorted((r for r in self.avail() if r.rid != self.spotter and r.rid not in self.blocked),
                           key=lambda r: (dist(r.pos, mat.pos), r.rid))
+        # 12-02 v2: 필요한 대수가 남은 로봇 전부인데 접근 실패로 뺀 로봇 때문에 모자라면 (박스 B 3대 = 스포터 뺀 전원)
+        # 영영 못 채우므로 실패 로봇을 한 번 다시 넣고 관리자에게 알림 (같은 실패가 반복되면 그때는 대기)
+        if len(cands()) < self.need and self.blocked and not getattr(self, "_unblocked", None) == self.zone:
+            if len([r for r in self.avail() if r.rid != self.spotter]) >= self.need:
+                self._unblocked = self.zone
+                self.warnings.append(f"{self.state}: {self.need}대 필요 — 접근 실패 로봇 {sorted(self.blocked)} 을 다시 포함해 1회 재시도")
+                self.note(f"관리자 알림: {self.need}대가 남은 로봇 전부라 접근 실패 로봇 {sorted(self.blocked)} 다시 포함 (1회)")
+                self.blocked = set()
         # 레이버러가 모자라면 출발하지 않고 기다림. wait_s 가 지나면 관리자에게 알리되 대기는 계속 (스포터를 빼고 강행 안 함)
         t0, told = self.t, False
         while len(cands()) < self.need:
@@ -1144,13 +1267,50 @@ class Engine:
                       m.y - uy * P["approach_m"] + ux * 0.12 * (i - (n - 1) / 2))
                 for i, rid in enumerate(self.laborers)}
 
+    def _formation(self) -> dict | None:
+        """고정 배치(물체 크기 있음): 박스 뒤 대형 (formation.plan_formation) + 로봇 배정. 아니면 None (예전 방식)."""
+        m = self.w.materials[self.mat]
+        if not (self.w.layout and m.w):
+            return None
+        u = self._push_dir()
+        W = float(self.w.layout.get("width_m") or FIELD_M)
+        H = float(self.w.layout.get("height_m") or FIELD_M)
+        cfg = FM.FormationCfg.from_layout(self.w.layout)
+        obs = [{"name": o.get("name", "장애물"), "poly": FM.rect_poly(o)} for o in self._static_obstacles()]
+        fm = FM.plan_formation({"x": m.x, "y": m.y, "w": m.w, "h": m.h}, u, len(self.laborers), cfg, (W, H), obs)
+        slot_of = FM.assign({rid: self.w.robots[rid].pos for rid in self.laborers}, fm["staging"], u)
+        fm["staging_of"] = {rid: fm["staging"][i] for rid, i in slot_of.items()}
+        fm["contact_of"] = {rid: fm["contact"][i] for rid, i in slot_of.items()}
+        fm["object"] = m.mid
+        self.form = fm
+        return fm
+
+    def _static_obstacles(self) -> list[dict]:
+        h = (self.w.layout or {}).get("hopper")
+        if not h:
+            return []
+        g, bw = h["inner_gap_m"] / 2, h["side_box_w_m"]
+        y0, y1 = h["side_box_y"]
+        return [{"name": "호퍼 옆 상자", "x": h["x"] - g - bw, "y": y0, "w": bw, "h": y1 - y0},
+                {"name": "호퍼 옆 상자", "x": h["x"] + g, "y": y0, "w": bw, "h": y1 - y0}]
+
     def s_P5_02a(self):
+        fm = self._formation()
+        if fm is not None and not fm["feasible"]:
+            # 대형을 억지로 좁히지 않음: 이유를 알리고 관리자 판단
+            self.operator(f"{self.w.materials[self.mat].name or self.mat} 운반 대형 불가: {'; '.join(fm['reasons'][:3])}")
         self.nav_plan(self.laborers)
+        if fm is not None:
+            self.go("P5-02b", f"{len(self.laborers)}대 대형 (뒤 면 {fm['face_m']:.2f} m ≥ 필요 {fm['need_face_m']:.2f} m), "
+                              f"대기 자세 " + ", ".join(f"{r}→({p[0]:.2f}, {p[1]:.2f})" for r, p in fm["staging_of"].items()))
+            return
         self.go("P5-02b", "레이버러 전원 경로 생성")
 
     def s_P5_02b(self):
-        slots = self._mat_slots()
-        missing = self.move(self.laborers, slots, noise="nav")
+        fm = getattr(self, "form", None) if self.w.layout else None
+        slots = fm["staging_of"] if fm and fm.get("object") == self.mat else self._mat_slots()
+        heads = {rid: fm["heading_deg"] for rid in self.laborers} if fm and fm.get("object") == self.mat else None
+        missing = self.move(self.laborers, slots, noise="staging" if heads else "nav", headings=heads)
         if missing:
             return self._laborer_dropout(missing)
         off = self._arrive(self.laborers, slots)
@@ -1165,9 +1325,24 @@ class Engine:
                 return
             self.go("P4-05", f"자재 앞 도착 실패 {off} (재요청 {P['nav_retry']}번) → 그 로봇 빼고 레이버러 다시 고름")
             return
-        self.go("P5-02c", "레이버러 전원 자재 앞 10 cm 안")
+        self.go("P5-02c", "레이버러 전원 대기 자세 도착" if heads else "레이버러 전원 자재 앞 10 cm 안")
 
     def s_P5_02c(self):
+        fm = getattr(self, "form", None) if self.w.layout else None
+        if fm and fm.get("object") == self.mat:
+            # 대기 → 접촉: 모두 같은 방향(밀 방향)으로 짧은 직선. 다 도착해야 FORMATION_READY
+            for rid in self.laborers:
+                self.w.robots[rid].heading_deg = fm["heading_deg"]
+            self.t += 2.0
+            missing = self.move(self.laborers, dict(fm["contact_of"]), noise="dock",
+                                headings={rid: fm["heading_deg"] for rid in self.laborers})
+            if missing:
+                return self._laborer_dropout(missing)
+            off = self._arrive(self.laborers, dict(fm["contact_of"]))
+            if off:
+                self.operator(f"접촉 자세 도착 실패 {off} (대형 미완성 → 운반 시작 안 함)")
+            self.go("P5-03", f"{len(self.laborers)}대 접촉 자세 도착 → 대형 준비 (FORMATION_READY)")
+            return
         ux, uy = self._push_dir()
         want = math.degrees(math.atan2(uy, ux))
         turn = max(abs((want - self.w.robots[rid].heading_deg + 180) % 360 - 180) for rid in self.laborers)
@@ -1222,8 +1397,15 @@ class Engine:
         z = self.w.zones[m.target_zone]
         d = dist(m.pos, (z.cx, z.cy))
         if z.contains(m.pos):
+            self._stall = []
             self.go("P5-05b", "자재가 목표 구역 안")
             return
+        st = getattr(self, "_stall", [])
+        st = (st + [d])[-4:]
+        self._stall = st
+        if len(st) == 4 and st[0] - st[-1] < 0.05:   # 3구간 동안 5 cm 도 못 감 → 그룹 정지, 관리자 (RECOVERY_REQUIRED)
+            self._stall = []
+            self.operator(f"{m.name or m.mid} 운반 정체: 3구간 동안 {st[0] - st[-1]:.2f} m (남은 {d:.2f} m) — 그룹 정지, 앞 막힘 확인")
         step = min(P["segment_m"], d)
         ux, uy = (z.cx - m.x) / d, (z.cy - m.y) / d
         ok, missing, _ = self.responses(self.laborers)
@@ -1262,6 +1444,8 @@ class Engine:
 
     def s_P5_07(self):
         self.zones_done.append(self.zone)
+        if not self.jobs:
+            self._park(list(self.laborers) + ([self.spotter] if self.spotter else []), f"구역 {self.zone} 운반 끝")
         if self.jobs:   # 동시 진행 중: 이 구역 레이버러만 풂 (스포터는 다른 구역을 계속 봄)
             for rid in self.laborers:
                 self.w.robots[rid].role = None
@@ -1279,7 +1463,9 @@ class Engine:
             return None if p is None else tuple(round(v, 2) for v in p)
 
         self.go("P7-02", f"호퍼 {self.hopper['id']} (출발점 {fmt(self.hopper['staging'])}, "
-                         f"관찰 위치 {fmt(self.hopper['spotter'])})")
+                         f"관찰 위치 {fmt(self.hopper['spotter'])}"
+                         + (f", 공급기 자세 {fmt(self.hopper['stand'])} 전진 진입 → 일어섬 → 후진 퇴장" if self.hopper.get("stand") else "")
+                         + ")")
 
     def s_P7_02(self):
         h = self.hopper

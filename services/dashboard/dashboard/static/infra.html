@@ -1,16 +1,18 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ConstructFleet AI · AI Infrastructure</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/pages.css">
 <style>
-:root{--bg:#f5f6f8;--card:#fff;--ink:#1d232b;--muted:#6b7480;--line:#dde2e8;--ok:#1f8a4c;--bad:#c23b3b}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12161c;--card:#1a2029;--ink:#e6eaf0;--muted:#97a1ad;--line:#2b3440}}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif}
-main{padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
-section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;overflow-x:auto}
-h2{font-size:15px;margin:0 0 8px}table{border-collapse:collapse;width:100%;font-size:13px}
-td,th{padding:3px 6px;border-bottom:1px solid var(--line);text-align:left;font-variant-numeric:tabular-nums}
-.muted{color:var(--muted);font-size:12px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+/* AI Infrastructure 전용 (공통은 pages.css) */
+main { display: flex; flex-direction: column; gap: var(--s6); }
+section > div { background: var(--surface); border-radius: var(--r-card); padding: var(--s4); overflow-x: auto; }
+section > div > .muted:first-child { margin-bottom: var(--s2); font-size: var(--fs-caption); }
+#src { word-break: break-all; }
 </style></head><body>
+<div class="cf-page">
+<div class="cf-page-head"><h1>AI Infrastructure</h1>
+ <p class="note">Bridge 연결, 카메라 수신, YOLO, 위치 추정·주행 서비스 상태 (2초마다)</p></div>
 <main>
   <section><h2>Bridge ↔ AI Gateway</h2><div id="gw" class="muted">-</div></section>
   <section><h2>Cameras (AI 수신)</h2><div id="cams" class="muted">-</div></section>
@@ -18,8 +20,9 @@ td,th{padding:3px 6px;border-bottom:1px solid var(--line);text-align:left;font-v
   <section><h2>Localization / World Model / Navigation</h2><div id="fleet" class="muted">-</div></section>
   <section><h2>Containers</h2><div id="ct" class="muted">-</div></section>
 </main>
-<p class="muted" style="padding:0 12px 12px">값은 각 서비스의 실제 메트릭 엔드포인트에서 2초마다 읽습니다(값이 없으면 "-": 측정되지 않음).
+<p class="note">값은 각 서비스의 실제 메트릭 엔드포인트에서 2초마다 읽습니다(값이 없으면 "-": 측정되지 않음).
 출처: <span id="src"></span></p>
+</div>
 <script src="/static/nav.js"></script>
 <script>
 const f = v => v == null ? "-" : v;
@@ -32,7 +35,7 @@ async function tick() {
     if (g.ok && g.data.bridge) {
       const b = g.data.bridge, c = g.data.counts || {};
       document.getElementById("gw").innerHTML = tbl(["항목", "값"], [
-        ["Bridge 연결", `<b class="${b.connected ? "ok" : "bad"}">${b.connected ? "연결" : "끊김"}</b>`],
+        ["Bridge 연결", `<span class="dot ${b.connected ? "ok" : "bad"}">${b.connected ? "연결" : "끊김"}</span>`],
         ["RTT p50 / p95 / p99 (ms)", `${f(b.rtt_ms.p50)} / ${f(b.rtt_ms.p95)} / ${f(b.rtt_ms.p99)}`],
         ["Jitter (ms)", f(b.rtt_ms.jitter)], ["마지막 수신", `${f(b.last_rx_age_s)} s 전`],
         ["프레임 수신", f(c.frames_in)], ["MQTT 중계 in / out / 거부", `${f(c.mqtt_in)} / ${f(c.mqtt_out)} / ${f(c.mqtt_refused)}`],
@@ -41,12 +44,12 @@ async function tick() {
     } else document.getElementById("gw").innerHTML = g.ok ? "단일 PC 모드 (카메라 중계 직접 연결, Bridge 없음)" : `<span class="bad">응답 없음</span> ${f(g.error)}`;
     const cams = (g.ok && g.data.cameras) || {};
     document.getElementById("cams").innerHTML = Object.keys(cams).length ? tbl(["로봇", "상태", "FPS", "최신(s)", "Bridge→AI(s)"],
-      Object.entries(cams).map(([r, c]) => [r, `<span class="${c.state === "connected" ? "ok" : "bad"}">${c.state}</span>`, f(c.fps), f(c.newest_age_s), f(c.bridge_to_ai_s)])) : "-";
+      Object.entries(cams).map(([r, c]) => [r, `<span class="dot ${c.state === "connected" ? "ok" : "bad"}">${c.state}</span>`, f(c.fps), f(c.newest_age_s), f(c.bridge_to_ai_s)])) : "-";
     document.getElementById("yolo").innerHTML = d.yolo.length ? d.yolo.map(y => y.ok ? (() => { const m = y.data;
       return `<div class="muted">${m.detector} · ${f(m.device)} · 배치 평균 ${f(m.batch_mean)} · 추론 p50/p95/p99 ${f(m.inference_ms.p50)}/${f(m.inference_ms.p95)}/${f(m.inference_ms.p99)} ms</div>` +
         tbl(["로봇", "FPS", "입력", "추론", "누락", "프레임 나이 p50/p95 (ms)"], Object.entries(m.robots).map(([r, v]) =>
           [r, v.fps_inferred, v.in, v.inferred, v.dropped, `${f(v.frame_age_ms_p50)} / ${f(v.frame_age_ms_p95)}`])); })()
-      : `<span class="bad">워커 응답 없음</span> ${f(y.error)}`).join("") : "YOLO 워커 미설정 (CF_YOLO_METRICS)";
+      : `<div><span class="dot bad">워커 응답 없음</span> <span class="muted">${f(y.error)}</span></div>`).join("") : "YOLO 워커 미설정 (CF_YOLO_METRICS)";
     const fl = d.fleet;
     document.getElementById("fleet").innerHTML = fl.ok ? `<div class="muted">공유 지도 버전 ${f(fl.data.map)} · 응답 ${fl.ms} ms</div>` +
       tbl(["로봇", "위치 근거", "σ(m)", "SLAM", "제어권", "Hybrid", "마지막 명령"], fl.data.robots.map(r => { const p = r.panel || {}; const lc = p.last_command;

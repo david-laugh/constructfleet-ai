@@ -17,6 +17,7 @@
 #include <esp_system.h>
 
 #include "config.h"
+#include "dg_battery.h"
 #include "dg_cmd.h"
 #include "dg_control.h"
 #include "dg_diag.h"
@@ -45,6 +46,7 @@ void setup() {
   heap_print("boot");
   cmd_begin(boot_id);  // session from NVS + queues, before anything can deliver a command
   gait_start();
+  battery_init();      // GPIO34 11 dB (pack voltage for telemetry battery_mv)
   sensor_start();
   control_start();     // queues the 1.5 s gyro calibration: keep the robot still after power-on
   net_start(boot_id, (int)esp_reset_reason());

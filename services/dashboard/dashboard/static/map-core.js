@@ -4,10 +4,11 @@ window.MapCore = (() => {
   const NS = "http://www.w3.org/2000/svg";
   const KINDS = { work: "작업구역", material: "자재", obstacle: "장애물", target: "목표 시공 구역",
     wall: "벽·경계선", bucket: "블레이드", robot_start: "로봇 출발", hopper: "호퍼", storage: "Stockpile Area" };
-  // 종류 색 (dataviz 기본 팔레트, 어두운 바탕에서 검증된 단계)
-  const COLOR = { work: "#3987e5", material: "#c98500", obstacle: "#e66767", target: "#199e70",
-    wall: "#c3c2b7", bucket: "#d95926", robot_start: "#9085e9", hopper: "#e8b923", storage: "#d55ca5" };
-  const ROBOT_COLOR = ["#3987e5", "#d95926", "#199e70", "#c98500"];
+  // 종류 색: 값은 style.css 의 디자인 토큰 (--map-*, --robot-*) 하나에서만 정한다 (12-02 디자인 정리)
+  const COLOR = { work: "var(--map-work)", material: "var(--map-material)", obstacle: "var(--map-obstacle)",
+    target: "var(--map-target)", wall: "var(--map-wall)", bucket: "var(--map-bucket)", robot_start: "var(--map-start)",
+    hopper: "var(--map-hopper)", storage: "var(--map-storage)" };
+  const ROBOT_COLOR = ["var(--robot-1)", "var(--robot-2)", "var(--robot-3)", "var(--robot-4)"];
 
   function el(tag, attrs, parent) {
     const e = document.createElementNS(NS, tag);
@@ -46,7 +47,7 @@ window.MapCore = (() => {
 
   /** 항목 하나를 그린다. 돌려주는 <g> 에 data-id 가 붙는다. */
   function drawItem(f, i, opts = {}) {
-    const c = COLOR[i.kind] || "#999";
+    const c = COLOR[i.kind] || "var(--text-2)";
     const g = el("g", { class: `mc-it mc-${i.kind}${opts.selected ? " mc-sel" : ""}`, "data-id": i.id, style: `--c:${c}` }, f.layer);
     let lx, ly;
     if (i.shape === "rect") {

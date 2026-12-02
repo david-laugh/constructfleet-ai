@@ -117,6 +117,23 @@ def doc_extras(doc: dict) -> dict:
         ex["concept"] = c
     if doc.get("haul_plan"):
         ex["haul_plan"] = clean_plan(doc["haul_plan"])
+    # 12-02 도면 입력 흐름: 목적지 성공 반경 [m] (자재 중심이 목적지 중심에서 이 거리 안이면 성공) + Gemini 근거
+    if doc.get("success_radius_m") is not None:
+        r = _f(doc["success_radius_m"])
+        if not 0.05 <= r <= 2.0:
+            raise ValueError("success_radius_m 범위 0.05~2.0")
+        ex["success_radius_m"] = r
+    if doc.get("site_layout"):   # 12-02 v2: 시연맵 고정 배치 + 확정 계획 (site.json 기반, JSON 그대로 · 64 KB 제한)
+        lay = doc["site_layout"]
+        if not isinstance(lay, dict) or len(json.dumps(lay, ensure_ascii=False)) > 65536:
+            raise ValueError("site_layout 형식")
+        ex["site_layout"] = lay
+    if doc.get("site_plan"):
+        sp = doc["site_plan"]
+        ex["site_plan"] = {"summary": str(sp.get("summary", ""))[:400], "model": str(sp.get("model", ""))[:60],
+                           "notes": [{"id": str(n.get("id", ""))[:40], "name": str(n.get("name", ""))[:40],
+                                      "reason": str(n.get("reason", ""))[:160]} for n in (sp.get("notes") or [])[:10]],
+                           "warnings": [str(w)[:160] for w in (sp.get("warnings") or [])[:20]]}
     return ex
 
 
@@ -200,6 +217,9 @@ def validate(doc: dict) -> dict:
     zones = [(i, polygon_of(i)) for i in items if i["kind"] in ("work", "target")]
     for a in range(len(zones)):
         for b in range(a + 1, len(zones)):
+            kinds = {zones[a][0]["kind"], zones[b][0]["kind"]}
+            if kinds == {"work", "target"} and doc.get("site_layout"):
+                continue    # 고정 배치 도면: 목적지는 정리 끝난 토공 구역 위에 둠 (토공 → 자재 순서)
             if overlap(zones[a][1], zones[b][1]):
                 errors.append(f"{name(zones[a][0])} 와 {name(zones[b][0])} 가 겹침")
     obstacles = [(i, polygon_of(i)) for i in items if i["kind"] == "obstacle"]
@@ -212,6 +232,8 @@ def validate(doc: dict) -> dict:
     for i in items:
         if i["kind"] in ("hopper", "storage"):
             for o, poly in obstacles:
+                if i["kind"] == "hopper" and str(o["id"]).startswith("hopper-box"):
+                    continue    # 호퍼 자신의 옆 상자 (고정 배치 도면이 정적 장애물로 넣음)
                 if overlap(pose_corners(i), poly):
                     errors.append(f"{name(i)} 이(가) 장애물 {o['name']} 와 겹침")
     starts = [i for i in items if i["kind"] == "robot_start"]
@@ -274,6 +296,10 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
     if doc.get("haul_plan"):              # 도면 지도의 작업 계획 (추가 필드, 기존 필드는 그대로)
         out["concept"] = doc.get("concept")
         out["work_plan"] = doc["haul_plan"]
+    if doc.get("site_layout"):            # 공정 엔진(대형·거치대·배출 구역·호퍼 절차)·가상 로봇(대기 자리)이 읽음
+        out["site_layout"] = doc["site_layout"]
+    if doc.get("success_radius_m") is not None:   # 도면 입력 흐름: 목적지 원 반경 (공정 엔진이 도착 판정에 씀)
+        out["success_radius_m"] = doc["success_radius_m"]
     return out
 
 

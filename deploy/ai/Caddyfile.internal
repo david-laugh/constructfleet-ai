@@ -1,7 +1,7 @@
 # ConstructFleet AI - TLS on 443 WITHOUT a domain: Caddy's own CA issues a certificate for the public IP
 # (CF_PUBLIC_HOST = the router's public IP). The Bridge trusts it with --ca-file deploy/bridge/caddy-root.crt
 # (export: docker compose ... exec ai-tls-proxy cat /data/caddy/pki/authorities/local/root.crt).
-# Only /bridge is forwarded; every other path is refused.
+# /bridge -> ai-gateway (Bearer token); every other path -> dashboard behind a password (basic auth).
 {
 	skip_install_trust
 	log {
@@ -10,7 +10,8 @@
 	# clients connecting to an IP address send no SNI: serve the IP certificate by default
 	default_sni {$CF_PUBLIC_HOST}
 }
-https://{$CF_PUBLIC_HOST} {
+# Also "localhost": a Bridge on THIS PC (rehearsal) connects to wss://localhost/bridge with the same CA file.
+https://{$CF_PUBLIC_HOST}, https://localhost {
 	tls internal
 	log {
 		output stdout
@@ -20,7 +21,12 @@ https://{$CF_PUBLIC_HOST} {
 	handle @bridge {
 		reverse_proxy ai-gateway:8180
 	}
+	# the dashboard (no login of its own, can start / stop robots) only behind a password:
+	# CF_DASH_USER / CF_DASH_HASH (bcrypt, `caddy hash-password`) in deploy/ai/.env
 	handle {
-		respond "not found" 404
+		basic_auth {
+			{$CF_DASH_USER} {$CF_DASH_HASH}
+		}
+		reverse_proxy dashboard:8095
 	}
 }

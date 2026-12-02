@@ -134,6 +134,12 @@ class _Instrumented:
     def move_forward(self, step, ms):
         return self._do(self.inner.move_forward, step, ms)
 
+    def __getattr__(self, name):
+        # move_backward only when the inner actuator has it (hasattr(actuator, "move_backward") stays truthful)
+        if name == "move_backward" and "inner" in self.__dict__ and hasattr(self.inner, "move_backward"):
+            return lambda step, ms: self._do(self.inner.move_backward, step, ms)
+        raise AttributeError(name)
+
     def turn_left(self, deg):
         return self._do(self.inner.turn_left, deg)
 
@@ -196,7 +202,22 @@ class LiveRobot(VirtualRobot):
             self._abort.set()                     # a new request preempts the old one (it stops at its next step)
             self.job.join(timeout=30)
         self._abort.clear()
-        self.job = threading.Thread(target=fn, args=(msg,), daemon=True, name=f"{self.robot_id}-job")
+
+        def guarded(m):
+            try:
+                fn(m)
+            except Exception as e:  # noqa: BLE001  a crashed job must still answer (never a silent nav request)
+                self.errors.append(f"job: {type(e).__name__}: {e}")
+                try:
+                    self.actuator.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                if fn == self._nav_job:
+                    g = m.get("goal") or {}
+                    self._status("failed", m.get("request_id"), f"internal error: {type(e).__name__}: {e}",
+                                 {"x_m": g.get("x_m"), "y_m": g.get("y_m")}, task_id=m.get("task_id"))
+                raise
+        self.job = threading.Thread(target=guarded, args=(msg,), daemon=True, name=f"{self.robot_id}-job")
         self.job.start()
 
     # ------------------------------------------------------------------ pose / sensor
@@ -299,6 +320,34 @@ class LiveRobot(VirtualRobot):
             return self._status("failed", rid_req, "pose unknown: refusing to move", gmsg,
                                 error_code="UNLOCALIZED", task_id=req.get("task_id"))
         self._status("moving", rid_req, "following", gmsg, task_id=req.get("task_id"))
+        motion = req.get("motion")
+        if motion in ("straight", "backward"):
+            # coordinator formation move (blade push / back-off / carry segment): line segment with path return
+            from localization.nav.work_motion import straight_move
+            out = straight_move(self, goal, backward=motion == "backward", should_abort=self._abort.is_set)
+            self.last_result = out
+            st = out["status"] if out["status"] in ("arrived", "blocked") else "failed"
+            self._status(st, rid_req, f"work {motion}: {out['reason']} ({out['steps']} steps, max cross-track "
+                                      f"{out.get('max_xte_m')} m)", gmsg, task_id=req.get("task_id"))
+            if st != "arrived":
+                try:
+                    self.actuator.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        if getattr(self, "track", False):
+            out = self._track_job(goal)
+            self.last_result = out
+            st = out["status"]
+            self._status(st, rid_req, f"track: {out['reason']} ({out['segments']} segments, {out['steps']} steps, "
+                                      f"replans {out['replans']}, max cross-track {out['max_xte_m']} m)", gmsg,
+                         task_id=req.get("task_id"), error_code="NO_PATH" if st == "blocked" else None)
+            if st != "arrived":
+                try:
+                    self.actuator.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+            return
         if self.nav_policy is not None:
             out = self.nav_policy.run(self, goal, should_abort=self._abort.is_set)
             self.last_result = out
@@ -331,6 +380,82 @@ class LiveRobot(VirtualRobot):
                 self.actuator.stop()
             except Exception:  # noqa: BLE001
                 pass
+
+    def _track_job(self, goal, max_replans: int = 3) -> dict:
+        """--nav-policy track (12-02): A* on the shared map (teammates as bodies) -> line-of-sight waypoints -> each
+        segment driven by nav/work_motion.straight_move (pure-pursuit path return: a drift off the planned line is
+        steered back onto it). After every segment the rest of the plan is re-checked against the newest shared map /
+        teammate positions; a blocked rest is re-planned (max_replans). A start cell inside a teammate's clearance
+        (formations stand 0.3 m apart) is planned once without teammate bodies, only to leave that spot."""
+        from localization.nav.astar import plan_on_grid
+        from localization.nav.work_motion import WorkMotionConfig, straight_move
+        segs = steps = replans = 0
+        max_xte = 0.0
+        last_reason = ""
+        rounds = 0
+        while True:
+            rounds += 1
+            self.publish_pose()
+            if self.simulated_pose is None:
+                return {"status": "failed", "reason": "pose unknown", "segments": segs, "steps": steps,
+                        "replans": replans, "max_xte_m": round(max_xte, 3)}
+            x, y, yaw = self.simulated_pose
+            d = math.hypot(goal[0] - x, goal[1] - y)
+            if d <= 0.08 or (rounds > max_replans + 2 and d <= 0.12):
+                return {"status": "arrived", "reason": f"goal within {d:.2f} m {last_reason}".strip(), "segments": segs,
+                        "steps": steps, "replans": replans, "max_xte_m": round(max_xte, 3)}
+            if rounds > max_replans + 2:
+                return {"status": "failed", "reason": f"{d:.2f} m from the goal after {rounds - 1} rounds", "segments": segs,
+                        "steps": steps, "replans": replans, "max_xte_m": round(max_xte, 3)}
+            g, unk = planning_view(self.base, self.knowledge_state())
+            res = plan_on_grid(g, (x, y), goal, self.astar, unknown_mask=unk, start_yaw=yaw)
+            if not res.ok and res.error_code in ("START_BLOCKED", "GOAL_BLOCKED", "START_OCCUPIED", "NO_PATH"):
+                # without teammate bodies, and without the sonar OCCUPIED marks right around the start / goal: in a
+                # formation the robots' own sonar marks the neighbours as obstacles in the shared map (12-02 run 7b:
+                # every laborer START_BLOCKED). The static map (walls, obstacles, keep-out) still applies.
+                st0 = VirtualRobot.knowledge_state(self).copy()
+                for (cx, cy) in ((x, y), tuple(goal)):
+                    for iy in range(st0.shape[0]):
+                        for ix in range(st0.shape[1]):
+                            if st0[iy, ix] == OCCUPIED:
+                                wx, wy = self.base.cell_to_world(iy, ix)
+                                if (wx - cx) ** 2 + (wy - cy) ** 2 <= 0.35 ** 2:
+                                    st0[iy, ix] = FREE
+                g0, unk0 = planning_view(self.base, st0)
+                res = plan_on_grid(g0, (x, y), goal, self.astar, unknown_mask=unk0, start_yaw=yaw)
+                last_reason = ("(planned without teammate bodies / sonar marks within 0.35 m of start and goal: "
+                               "formation spacing)")
+            self.planned_path = res
+            if not res.ok:
+                return {"status": "blocked", "reason": f"{res.error_code}: {res.reason}", "segments": segs,
+                        "steps": steps, "replans": replans, "max_xte_m": round(max_xte, 3)}
+            wps = [tuple(map(float, w)) for w in res.waypoints][1:] or [tuple(goal)]
+            for i, wp in enumerate(wps):
+                if self._abort.is_set():
+                    return {"status": "failed", "reason": "preempted / stopped", "segments": segs, "steps": steps,
+                            "replans": replans, "max_xte_m": round(max_xte, 3)}
+                last = i == len(wps) - 1
+                out = straight_move(self, wp, should_abort=self._abort.is_set,
+                                    cfg=WorkMotionConfig(tol_m=0.06 if last else 0.10))
+                segs += 1
+                steps += out.get("steps", 0)
+                max_xte = max(max_xte, out.get("max_xte_m") or 0.0)
+                if out["status"] != "arrived":
+                    if replans >= max_replans:
+                        return {"status": "failed" if out["status"] != "blocked" else "blocked",
+                                "reason": f"segment {segs}: {out['reason']}", "segments": segs, "steps": steps,
+                                "replans": replans, "max_xte_m": round(max_xte, 3)}
+                    replans += 1
+                    last_reason = f"(re-planned after: {out['reason'][:60]})"
+                    break
+                if not last:
+                    ok, _n = self.path_still_valid()
+                    if not ok and replans < max_replans:
+                        replans += 1
+                        last_reason = "(re-planned: rest of the path blocked by the newest shared map)"
+                        break
+            else:
+                continue                                  # all segments done: loop re-checks the goal distance
 
     def _task_job(self, task: dict) -> None:
         kind = task.get("kind")
@@ -480,6 +605,155 @@ def _observer_parts(rid: str, host: str | None, slam: dict, layout, out_dir, por
 
     return {"parts": {"actuator": NoMotion(), "poses": TagPoseSource(pipe.loc, wait_s=0.2), "sonar_reader": sonar_m},
             "pipe": pipe, "feed": feed, "hopper": hop, "link": link}
+
+
+class SimTelemetryPose:
+    """SIMULATION ONLY (localization.sim_site.robots): the localiser stand-in. The virtual robot's telemetry carries
+    sim_est = true pose + noise (what AprilTag/SLAM fusion would report) and sim_est_std. Same PoseSource contract as
+    TagPoseSource (latest / request / invalidate), source "sim" (GOOD_SOURCES). A real robot's telemetry has no
+    sim_est, so this source can never produce a pose for a real robot."""
+
+    source = "sim"
+
+    def __init__(self, link, rid: str, wait_s: float = 1.5):
+        self.link, self.rid, self.wait_s = link, rid, wait_s
+        self._floor = -math.inf
+        self.last_reason: str | None = None
+
+    def latest(self, robot_id):
+        from localization.nav.pose_source import PoseSample
+        if robot_id != self.rid:
+            return None
+        tel, rx = getattr(self.link, "tel", None), getattr(self.link, "tel_rx", None)
+        if not tel or rx is None or not tel.get("sim") or not tel.get("sim_est"):
+            self.last_reason = "no simulated telemetry"
+            return None
+        stamp = time.time() - (time.monotonic() - rx)
+        if stamp <= self._floor:
+            return None
+        x, y, yaw = tel["sim_est"]
+        std = (tel.get("sim_est_std") or [0.02, 0.03])
+        return PoseSample(robot_id, float(x), float(y), float(yaw), stamp, "sim", True, float(std[0]), float(std[1]))
+
+    def invalidate(self, robot_id):
+        self._floor = time.time()
+
+    def request(self, robot_id, reason):
+        t_end = time.time() + self.wait_s
+        while True:
+            s = self.latest(robot_id)
+            if s is not None:
+                return s
+            if time.time() >= t_end:
+                return None
+            time.sleep(0.05)
+
+
+def _sim_parts(rid: str, host: str | None, port: int | None) -> dict:
+    """--sim-robots: a virtual robot (sim_site.robots) seen through the SAME telemetry relay as a real one; the camera
+    / SLAM / AprilTag pipeline is replaced by SimTelemetryPose. No motion command is sent from here."""
+    from localization.robot.mqtt_link import MechDogMqttLink
+    link = MechDogMqttLink(host=host, port=port, robot_id=rid)
+
+    def sonar_m():
+        t = link.tel or {}
+        return None if t.get("sonar_cm") is None or t.get("sonar_valid", 1) == 0 else t["sonar_cm"] / 100.0
+
+    return {"parts": {"actuator": NoMotion(), "poses": SimTelemetryPose(link, rid), "sonar_reader": sonar_m,
+                      "task_handlers": {"hopper": sim_hopper_task_handler()}},
+            "pipe": None, "feed": None, "hopper": None, "link": link, "sim": True}
+
+
+def sim_hopper_task_handler():
+    """--sim-robots 전용 호퍼 작업 (12-02 v2): 실물 hopper_run 은 카메라·마커(0, 8, 9)가 필요해 가상 로봇에서 못 돈다.
+    대신 같은 절차의 '이동' 만 흉내: 출발점 → 공급기 자세까지 직선 전진 → (일어섬: 모의, 2 s) → 출발점까지 직선 후진.
+    결과는 simulated=True, actuation="mock" — 실제 호퍼 작동(공 들어올림) 성공이 아님."""
+
+    def handler(robot, task: dict, progress, abort):
+        from localization.nav.work_motion import straight_move
+        stand, staging = task.get("stand"), task.get("staging")
+        if not stand or not staging:
+            return {"status": "failed", "reason": "sim hopper: stand / staging pose missing", "simulated": True}
+        progress(phase="HOPPER_ENTER", goal=stand)
+        out = straight_move(robot, tuple(stand), should_abort=abort.is_set)
+        if out["status"] != "arrived":
+            return {"status": "failed", "reason": f"enter: {out['reason']}", "simulated": True, "actuation": "mock"}
+        progress(phase="HOPPER_STAND_UP (mock)")
+        time.sleep(2.0)
+        progress(phase="HOPPER_BACK_OUT", goal=staging)
+        out = straight_move(robot, tuple(staging), backward=True, should_abort=abort.is_set)
+        if out["status"] != "arrived":
+            return {"status": "failed", "reason": f"back out: {out['reason']}", "simulated": True, "actuation": "mock"}
+        return {"status": "done", "reason": "sim: entered, stood up (mock), backed out", "exit_code": 0,
+                "simulated": True, "actuation": "mock"}
+
+    return handler
+
+
+def _process_link(fleet, br, bus, state: dict, rids) -> None:
+    """--process-link: the coordinator FSM (services/coordinator/sim/process_live.py on the Bridge, relayed by the
+    gateway) drives this fleet. Real broker -> in-process world bus: nav/request of our robots, site/blueprint (the
+    dashboard's applied map, normalised to the navigation form). In-process -> real broker: nav/status. The FSM
+    state (process/state state_id) is kept for the proposals' fsm_state (Bridge gate rule)."""
+    import queue
+    from localization.nav.blueprint_compat import normalize_blueprint
+    loop = br.client()
+    up = br.client()
+    inbox: queue.Queue = queue.Queue()
+
+    def pump():                     # loopback delivery is synchronous: never run robot handlers on the MQTT thread
+        while True:
+            t, p, retain = inbox.get()
+            try:
+                loop.publish(t, p, 1, retain)
+            except Exception as e:  # noqa: BLE001
+                print(json.dumps({"process_link": "delivery failed", "topic": t, "why": str(e)[:200]}), flush=True)
+    threading.Thread(target=pump, daemon=True, name="process-link").start()
+    for rid in rids:
+        up.subscribe(M.T_NAV_STATUS.format(robot_id=rid), 1)
+        up.subscribe(T_TASK_STATUS.format(robot_id=rid), 1)   # 12-02: 호퍼 작업 결과도 공정 엔진으로 (전엔 빠져 P7-04 무응답)
+    up.on_message = lambda topic, payload: bus.publish(topic, payload if isinstance(payload, (str, bytes))
+                                                        else json.dumps(payload), 1, False)
+    prev = bus.on_message
+
+    def on_msg(topic, payload):
+        if topic == "dogistics/process/state":
+            try:
+                d = json.loads(payload)
+                state["fsm"] = d.get("state_id") or d.get("state")
+                state["process"] = d
+            except ValueError:
+                pass
+            return
+        if topic == M.T_BLUEPRINT:
+            try:
+                d = json.loads(payload)
+                bp = normalize_blueprint(d).blueprint
+            except Exception as e:  # noqa: BLE001
+                print(json.dumps({"process_link": "blueprint refused", "why": str(e)[:200]}), flush=True)
+                return
+            key = d.get("blueprint_id") or f"{bp.get('map_id')}@{bp.get('map_version')}"
+            if key != state.get("blueprint"):
+                state["blueprint"] = key
+                inbox.put((M.T_BLUEPRINT, json.dumps(bp, ensure_ascii=False), True))
+                print(json.dumps({"process_link": "blueprint applied", "id": key}), flush=True)
+            return
+        parts = topic.split("/")
+        if len(parts) == 5 and parts[3] == "nav" and parts[4] == "request" and parts[2] in rids:
+            inbox.put((topic, payload, False))
+            return
+        if len(parts) == 4 and parts[3] == "task" and parts[2] in rids:          # 공정 엔진의 작업 (호퍼)
+            inbox.put((topic, payload, False))
+            return
+        if prev is not None:
+            prev(topic, payload)
+
+    bus.on_message = on_msg
+    bus.subscribe("dogistics/process/state", 1)
+    bus.subscribe(M.T_BLUEPRINT, 1)
+    for rid in rids:
+        bus.subscribe(M.T_NAV_REQUEST.format(robot_id=rid), 1)
+        bus.subscribe(T_TASK.format(robot_id=rid), 1)
 
 
 def _prior_scale(pipe, slam: dict, map_id) -> dict:
@@ -715,6 +989,10 @@ def attach_policy(fleet: "LiveFleet", mode: str, checkpoint: str | None) -> None
     """--nav-policy: one LivePolicy (one controller instance, so the deadlock arbitration sees every robot)."""
     if mode in (None, "astar"):
         return
+    if mode == "track":                     # A* plan + path-return segment tracking (no learned policy)
+        for r in fleet.robots.values():
+            r.track = True
+        return
     if not checkpoint:
         raise SystemExit(f"--nav-policy {mode} needs --nav-checkpoint (no silent fallback to A*)")
     from localization.nav.live_policy import LivePolicy
@@ -877,7 +1155,7 @@ def main(argv=None) -> int:
                          "(operator confirm) with no preflight blocker")
     ap.add_argument("--layout", default=None, help="AprilTag marker layout (default markers/marker_layout.yaml)")
     ap.add_argument("--view-port", type=int, default=8099)
-    ap.add_argument("--nav-policy", choices=("astar", "hybrid", "marl"), default="astar",
+    ap.add_argument("--nav-policy", choices=("astar", "hybrid", "marl", "track"), default="astar",
                     help="astar = PathFollower (default, unchanged); hybrid = MAPPO + A* supervisor; marl = policy only")
     ap.add_argument("--nav-checkpoint", default=None, help="MAPPO checkpoint for hybrid / marl")
     ap.add_argument("--execute", default="", help="observe mode: robots whose motors may be commanded (needs "
@@ -894,6 +1172,12 @@ def main(argv=None) -> int:
     ap.add_argument("--spotter", default="mechdog-02")
     ap.add_argument("--hopper-annotations", default=None, help="hopper world pose file (default fleet_observe/annotations.json)")
     ap.add_argument("--seconds", type=float, default=0.0, help="observe mode: stop after this many seconds (0 = run)")
+    ap.add_argument("--sim-robots", default="", help="SIMULATION: robots that are virtual (localization.sim_site.robots"
+                                                     "): pose from their simulated telemetry, no camera / SLAM. "
+                                                     "'all' = every --robots entry")
+    ap.add_argument("--process-link", action="store_true",
+                    help="the coordinator FSM (process_live.py) drives the fleet: relay its nav/request + the applied "
+                         "site/blueprint into the world bus, nav/status back; proposals carry the process state_id")
     a = ap.parse_args(argv)
     if a.observe_only:
         return observe_main(a)
@@ -973,6 +1257,8 @@ def _publish_poses(fleet, parts, robots, bus, map_id, hz: float = 5.0) -> None:
     dogistics/robots/<id>/pose at 5 Hz (relayed to the site Bridge, whose ActionGate needs a fresh pose)."""
     from localization.remote.protocol import iso
 
+    last_ok: dict = {}
+
     def loop():
         while True:
             for rid in robots:
@@ -981,6 +1267,10 @@ def _publish_poses(fleet, parts, robots, bus, map_id, hz: float = 5.0) -> None:
                 except Exception:  # noqa: BLE001
                     s = None
                 ok = s is not None and bool(getattr(s, "valid", False))
+                if ok:
+                    last_ok[rid] = time.time()
+                elif s is None and time.time() - last_ok.get(rid, 0.0) < 1.0:
+                    continue    # sample just consumed by a motion (invalidate): not a loss, the next one is fresh
                 msg = {"schema_version": "robot-pose.v1", "robot_id": rid, "map_id": map_id or "unknown",
                        "timestamp": iso(s.stamp if s is not None else None),
                        "x_m": round(s.x_m, 4) if ok else None, "y_m": round(s.y_m, 4) if ok else None,
@@ -1052,11 +1342,22 @@ def observe_main(a) -> int:
                      "align": None if f[1] in ("", "-") else f[1],
                      "camera_url": f[3] if len(f) > 3 else None}
     extras, parts = {}, {}
+    sim_raw = (getattr(a, "sim_robots", "") or "").strip()
+    sim = set(rids) if sim_raw == "all" else {r.strip() for r in sim_raw.split(",") if r.strip()}
+    if sim - set(rids):
+        raise SystemExit(f"--sim-robots not in --robots: {sorted(sim - set(rids))}")
     for rid in rids:
+        if rid in sim:
+            extras[rid] = _sim_parts(rid, a.host, a.port)
+            parts[rid] = extras[rid]["parts"]
+            continue
         if rid not in slam:
             raise SystemExit(f"observe mode needs --slam {rid}=map|-,-,engine,camera_url")
         extras[rid] = _observer_parts(rid, a.host, slam[rid], layout, out_dir, a.port)
         parts[rid] = extras[rid]["parts"]
+    if sim:
+        print(json.dumps({"SIMULATION": sorted(sim), "pose": "simulated telemetry (sim_est), no camera / SLAM"}),
+              flush=True)
     # ---- same pose contract for observe and motion: TagLocalizer pose behind the motion pose gate
     from localization.nav.live_exec import ControlLease, LeasedActuator, MotionPoseGate
     rh: dict = {}                                              # {"rec": RunRecorder} of the running mission
@@ -1082,27 +1383,34 @@ def observe_main(a) -> int:
         if rid in execute:                                     # the ONLY path from a decision to this robot's motors
             leases[rid] = ControlLease(rid, "nav", recorder=_RecProxy())
             odo = None
-            if a.exec_ref == "odom":
+            if a.exec_ref == "odom" and extras[rid]["pipe"] is not None:
                 from localization.nav.odometry_ref import OdometryRef
                 odo = OdometryRef(extras[rid]["pipe"], extras[rid]["link"]).attach()
                 extras[rid]["odo"] = odo
             parts[rid]["actuator"] = LeasedActuator(extras[rid]["link"], leases[rid], "nav", extras[rid]["pipe"],
                                                     _RecProxy(), odo=odo)
-            extras[rid]["pipe"].still_only = True              # marker fixes only from still frames while moving
+            if extras[rid]["pipe"] is not None:
+                extras[rid]["pipe"].still_only = True          # marker fixes only from still frames while moving
     mission_ref: dict = {}
+    proc_state: dict = {}                                      # --process-link: coordinator FSM state
     for rid in remote:                                         # commands go through the Bridge gate, never from here
         from localization.remote.actuator import RemoteActuator
         gate_pose = parts[rid]["poses"]
         odo = None
-        if a.exec_ref == "odom":                # gyro heading + commanded motion between marker fixes
+        if a.exec_ref == "odom" and extras[rid]["pipe"] is not None:   # gyro heading + commanded motion between fixes
             from localization.nav.odometry_ref import OdometryRef
             odo = OdometryRef(extras[rid]["pipe"], extras[rid]["link"]).attach()
             extras[rid]["odo"] = odo
+        if a.process_link:
+            fsm_fn = lambda: proc_state.get("fsm")             # noqa: E731  coordinator FSM (Bridge --fsm-source process)
+        else:
+            fsm_fn = lambda: (mission_ref.get("m").state.get("stage") if mission_ref.get("m") else None)  # noqa: E731
         parts[rid]["actuator"] = RemoteActuator(
-            a.gateway, rid, pose_fn=lambda g=gate_pose, r=rid: g.latest(r),
-            fsm_fn=lambda: (mission_ref.get("m").state.get("stage") if mission_ref.get("m") else None),
-            pipe=extras[rid]["pipe"], odo=odo)
-        extras[rid]["pipe"].still_only = True
+            a.gateway, rid, pose_fn=lambda g=gate_pose, r=rid: g.latest(r), fsm_fn=fsm_fn,
+            pipe=extras[rid]["pipe"], odo=odo,
+            pose_request_fn=lambda g=gate_pose, r=rid: g.request(r, "proposal"))
+        if extras[rid]["pipe"] is not None:
+            extras[rid]["pipe"].still_only = True
     br = LoopbackBroker()                                      # world bus in-process: no production topic touched
     fleet = LiveFleet.build(lambda cid: br.client(), parts)
     attach_policy(fleet, a.nav_policy, a.nav_checkpoint)
@@ -1110,7 +1418,8 @@ def observe_main(a) -> int:
         r.plan_only = rid not in execute and rid not in remote
         if r.nav_policy is not None:
             r.nav_policy.rec_holder = rh
-            r.nav_policy.marker_hold[rid] = _marker_hold(extras[rid]["pipe"], layout)
+            if extras[rid]["pipe"] is not None:
+                r.nav_policy.marker_hold[rid] = _marker_hold(extras[rid]["pipe"], layout)
     print(json.dumps({"motion_enabled": sorted(execute), "via_bridge_gate": sorted(remote),
                       "observe_only": sorted(set(rids) - execute - remote),
                       "note": "listed robots move only after a dashboard start with operator confirm and no preflight "
@@ -1121,9 +1430,18 @@ def observe_main(a) -> int:
     serve_view(fleet, extras, layout, a.view_port)
     mission = None
     ctl_bus = None
+    if a.process_link or (sim and remote and not a.mission_control):
+        from localization.nav.mqtt_node import PahoTransport
+        ctl_bus = PahoTransport(a.host, a.port, client_id=f"dg-process-link-{os.getpid()}")
+        if remote:
+            _publish_poses(fleet, parts, sorted(remote), ctl_bus, bp.get("map_id"))
+        if a.process_link:
+            _process_link(fleet, br, ctl_bus, proc_state, rids)
     if a.mission_control:
         from localization.nav.mission_live import (T_MISSION_CONTROL, HopperMissionLive, hopper_from_annotations)
         from localization.nav.mqtt_node import PahoTransport
+        if ctl_bus is not None:
+            raise SystemExit("--mission-control and --process-link are two different mission owners: choose one")
         ctl_bus = PahoTransport(a.host, a.port, client_id=f"dg-mission-{os.getpid()}")
         hop = hopper_from_annotations(Path(a.hopper_annotations) if a.hopper_annotations else None)
         if hop is None:
@@ -1185,7 +1503,8 @@ def observe_main(a) -> int:
     finally:
         log.close()
         for e in extras.values():
-            for stop in (lambda: e["feed"].stop(), lambda: e["pipe"].close(), lambda: e["link"].close()):
+            for stop in (lambda: e["feed"] and e["feed"].stop(), lambda: e["pipe"] and e["pipe"].close(),
+                         lambda: e["link"].close()):
                 try:
                     stop()
                 except Exception:  # noqa: BLE001
