@@ -19,7 +19,7 @@ from dashboard.maps import to_message, validate  # noqa: E402
 from dashboard.planner import parse_plan       # noqa: E402
 
 SITE = site_flow.load_site()
-GOOD = [("wood", 0.33, 2.00), ("box", 1.22, 1.25), ("box", 1.18, 1.96)]   # 12-02: 호퍼(10번 마커 앞) 진입 통로 밖
+GOOD = [("wood", 0.33, 2.00), ("box", 1.22, 1.25), ("box", 1.21, 1.96)]   # 12-02: 호퍼(10번 마커 앞) 진입 통로 밖
 
 
 def planned(placements=GOOD):
@@ -159,5 +159,5 @@ def test_t2_gemini_error_nudged_within_15cm():
             assert math.dist(c["goal"], c["nudged_from"]) <= 0.15 + 1e-6
     assert any("cm 옮김" in w for w in warns)
     # 15 cm 로도 안 되는 후보는 그대로 거부 (호퍼 위)
-    doc, _ = planned([("wood", 0.76, 0.60), ("box", 1.22, 1.25), ("box", 1.18, 1.96)])     # 자재가 호퍼 통로 한가운데
+    doc, _ = planned([("wood", 0.79, 0.60), ("box", 1.22, 1.25), ("box", 1.21, 1.96)])     # 자재가 호퍼 통로 한가운데
     assert any(not c["accepted"] and c["object"] == "wood" for c in doc["site_layout"]["plan"]["checks"])

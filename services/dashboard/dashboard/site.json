@@ -106,7 +106,7 @@
   "hopper": {
     "id": "hopper-01",
     "name": "호퍼",
-    "x": 0.76,
+    "x": 0.79,
     "y": 0.34,
     "heading_deg": 270,
     "inner_gap_m": 0.24,
@@ -115,38 +115,38 @@
       0.04,
       0.34
     ],
-    "status": "provisional",
+    "status": "x measured 0.79 (12-02 설치), 나머지 임시값",
     "wall_marker": {
       "id": 10,
       "x": 0.61,
       "y": 0.0,
       "size_m": 0.12,
       "status": "measured (layout yaml)",
-      "note": "벽을 보고 들어가는 로봇의 오른쪽. 호퍼 제어기 --wall-id 10 --wall-m 0.12, 축에서 +0.15 m"
+      "note": "벽을 보고 들어가는 로봇의 오른쪽. 호퍼 축에서 +0.18 m (0.79 - 0.61). 호퍼 제어기 --wall-id 10 --wall-m 0.12 --wall-offset-guess 0.18"
     },
     "marker_left": {
       "id": 22,
-      "x": 0.91,
+      "x": 0.97,
       "y": 0.0,
       "size_m": 0.06,
-      "status": "provisional (설치 후 실측)",
+      "status": "provisional (축에서 대칭 0.18 m 로 가정, 설치 후 실측)",
       "file": "services/localization/markers/hopper/left_aux_60mm/apriltags_print.pdf"
     },
     "feeder": {
-      "x": 0.76,
+      "x": 0.79,
       "y": 0.3,
       "note": "10번 마커에서 y 0.30 m (요청 20~30 cm, 기존 호퍼 입구 0.34 - 트리거 0.045)"
     },
     "stand_pose": {
-      "x": 0.76,
+      "x": 0.79,
       "y": 0.4,
       "heading_deg": 270,
       "note": "공급기 위에 선 로봇 중심 (임시). 기어 들어가 서면 1.5 cm 일어섬 - 호퍼 제어기 기존 시험값"
     },
     "procedure": "출발점(입구 0.45 m 앞)에서 기어 전진 → 공급기 위에서 일어섬 → 후진으로 출발점까지 나옴 (지나가지 않음). 관찰 로봇이 카메라로 위치를 봐 줌",
-    "note": "x, y = 입구 가운데(옆 상자 앞쪽 끝), heading = 로봇이 들어가는 방향(-y). 10번 마커(0.61, 0)와 보조 마커(22번) 사이. 실제 호퍼 제어는 Bridge 에서 hopper_run (process_live --hopper-local)",
+    "note": "x, y = 입구 가운데(옆 상자 앞쪽 끝), heading = 로봇이 들어가는 방향(-y). 공급기 가운데 x 0.79 (설치 실측), 10번 마커(0.61, 0)와 보조 마커(22번) 사이. 실제 호퍼 제어는 Bridge 에서 hopper_run (process_live --hopper-local)",
     "corridor": {
-      "x": 0.5,
+      "x": 0.53,
       "y": 0.34,
       "w": 0.52,
       "h": 1.3
