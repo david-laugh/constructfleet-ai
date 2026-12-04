@@ -17,11 +17,13 @@ from localization.remote.protocol import iso, macro_of
 class RemoteActuator:
     def __init__(self, gateway: str, robot_id: str, pose_fn, fsm_fn=lambda: None, pipe=None,
                  map_id: str | None = None, map_version: int | None = None, ttl_ms: int = 1000,
-                 timeout_s: float = 12.0, post=None):
+                 timeout_s: float = 12.0, post=None, odo=None):
         self.gateway, self.rid = gateway.rstrip("/"), robot_id
         self.pose_fn, self.fsm_fn, self.pipe = pose_fn, fsm_fn, pipe
         self.map_id, self.map_version, self.ttl_ms, self.timeout_s = map_id, map_version, ttl_ms, timeout_s
         self.goal = None
+        self.scan_mode = False                     # mission "scan": turns are flagged scan=true (Bridge gate rule)
+        self.odo = odo                             # nav/odometry_ref.OdometryRef: commanded motion -> reference
         self.last: dict | None = None
         if post is None:
             import requests
@@ -37,6 +39,8 @@ class RemoteActuator:
                 "pose_stamp": iso(s.stamp) if s is not None else iso()}
         if self.goal is not None:
             body["goal"] = list(self.goal)[:3]
+        if self.scan_mode and act and act.startswith("TURN_"):
+            body["scan"] = True
         if self.map_id:
             body["map_id"], body["map_version"] = self.map_id, self.map_version or 0
         if self.pipe is not None and act != "STOP":
@@ -52,6 +56,12 @@ class RemoteActuator:
         self.last = {"t": time.time(), "cmd": act, "status": r.get("status"), "reason": r.get("reason"),
                      "rtt_s": round(time.time() - t0, 3), "request_id": r.get("request_id")}
         sonar = r.get("sonar") or [None, None]
+        res = SimpleNamespace(status=r.get("status") or "rejected", reason=r.get("reason"), yaw_deg=r.get("yaw_deg"))
+        if self.odo is not None and res.status in ("completed", "stopped"):
+            kind = {"move_forward": "FORWARD", "move_backward": "BACKWARD", "turn_left": "TURN_LEFT",
+                    "turn_right": "TURN_RIGHT"}.get(method)
+            if kind:
+                self.odo.on_command(kind, args, res)
         return SimpleNamespace(status=r.get("status") or "rejected", reason=r.get("reason"), yaw_deg=r.get("yaw_deg"),
                                sonar_cm_before=sonar[0], sonar_cm_after=sonar[1], kind=act)
 

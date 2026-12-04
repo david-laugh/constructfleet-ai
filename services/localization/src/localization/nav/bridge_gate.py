@@ -12,7 +12,9 @@ leases and the physical command path; a proposal becomes ONE robot command only 
     link        AI link alive (last AI heartbeat younger than ai_timeout_s)
     pose        the Bridge's latest world pose of that robot is valid, fresh and not SLAM-lost; the proposal was
                 computed from a pose that is not older than max_pose_lag_s and not farther than max_pose_jump_m
-STOP is always allowed (it is never a motion). The firmware keeps its own sonar stop, 1.5 s heartbeat watchdog and
+STOP is always allowed (it is never a motion). A SCAN turn (payload scan=true, TURN_* only, used by the mission
+"scan" mode to localize / map from a standstill) skips the pose checks - rotating in place is how the robot gets a
+pose - but every other check (identity, freshness, map, FSM state, lease, AI link) still applies. The firmware keeps its own sonar stop, 1.5 s heartbeat watchdog and
 1 s command TTL independently of this gate; the gate's job is that no stale / mismatched remote decision moves a
 robot. Every decision is recorded (reason) for the run log.
 """
@@ -131,6 +133,10 @@ class ActionGate:
             return False, f"control lease held by {r.lease_owner!r}"
         if self.ai_last is None or now - self.ai_last > self.cfg.ai_timeout_s:
             return False, "AI link timeout"
+        if p.get("scan") is True:
+            if not act.startswith("TURN_"):
+                return False, "scan proposals may only turn in place"
+            return True, "accepted (scan turn: no pose required)"
         if not r.pose_valid or r.pose is None or r.pose_t is None:
             return False, "no valid world pose at the bridge"
         if now - r.pose_t > self.cfg.pose_max_age_s:

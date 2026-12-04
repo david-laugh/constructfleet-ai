@@ -23,154 +23,154 @@ markers:
   wall: bottom
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 0.61, y_m: 0.0, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 0.61, y_m: 0.0, z_m: 0.13}
   facing_deg: 90.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 11
   family: tag36h11
   wall: bottom
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 1.22, y_m: 0.0, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 1.22, y_m: 0.0, z_m: 0.13}
   facing_deg: 90.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 12
   family: tag36h11
   wall: bottom
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 1.83, y_m: 0.0, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 1.83, y_m: 0.0, z_m: 0.13}
   facing_deg: 90.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 13
   family: tag36h11
   wall: right
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 2.44, y_m: 0.682, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 2.44, y_m: 0.682, z_m: 0.13}
   facing_deg: 180.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 14
   family: tag36h11
   wall: right
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 2.44, y_m: 1.365, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 2.44, y_m: 1.365, z_m: 0.13}
   facing_deg: 180.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 15
   family: tag36h11
   wall: right
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 2.44, y_m: 2.047, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 2.44, y_m: 2.047, z_m: 0.13}
   facing_deg: 180.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 16
   family: tag36h11
   wall: top
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 1.83, y_m: 2.73, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 1.83, y_m: 2.73, z_m: 0.13}
   facing_deg: -90.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 17
   family: tag36h11
   wall: top
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 1.22, y_m: 2.73, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 1.22, y_m: 2.73, z_m: 0.13}
   facing_deg: -90.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 18
   family: tag36h11
   wall: top
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 0.61, y_m: 2.73, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 0.61, y_m: 2.73, z_m: 0.13}
   facing_deg: -90.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 19
   family: tag36h11
   wall: left
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 0.0, y_m: 2.047, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 0.0, y_m: 2.047, z_m: 0.13}
   facing_deg: 0.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 20
   family: tag36h11
   wall: left
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 0.0, y_m: 1.365, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 0.0, y_m: 1.365, z_m: 0.13}
   facing_deg: 0.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'
 - id: 21
   family: tag36h11
   wall: left
   slot: null
   nominal_size_m: 0.120
-  measured_size_m: null
+  measured_size_m: 0.120
   proposed: {x_m: 0.0, y_m: 0.682, z_m: 0.13}
-  measured: {x_m: null, y_m: null, z_m: null}
+  measured: {x_m: 0.0, y_m: 0.682, z_m: 0.13}
   facing_deg: 0.0
   roll_deg: 0.0
-  status: planned
+  status: measured
   verified_note: null
-  note: null
+  note: '2026-12-01 operator: installed at the placement-plan position (approx., not tape-measured per marker); size per print'

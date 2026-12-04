@@ -69,9 +69,13 @@ services:
               "--relay", "http://127.0.0.1:8180", "--mqtt-host", "127.0.0.1", "--mqtt-port", "1883",
               "--map-id", "${CF_MAP_ID:-constructfleet-demo-site-v1}", "--map-version", "${CF_MAP_VERSION:-0}",
               "--fsm-source", "${CF_FSM_SOURCE:-mission}", "--metrics-port", "8190",
-              "--log", "/app/data/outputs/bridge/events.jsonl"]
+              "--log", "/app/data/outputs/bridge/events.jsonl", "--ca-file", "${CF_CA_FILE:-}"]
     environment:
       CF_BRIDGE_TOKEN: ${CF_BRIDGE_TOKEN:?set CF_BRIDGE_TOKEN in deploy/bridge/.env}
+    volumes:
+      - ../../services/localization/config:/app/config:ro
+      - ../../services/localization/data:/app/data
+      - ./:/app/deploy-bridge:ro          # caddy-root.crt (AI server without a public certificate)
     depends_on:
       bridge-mqtt: {condition: service_healthy}
       bridge-camera-relay: {condition: service_healthy}

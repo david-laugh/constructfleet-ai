@@ -20,6 +20,7 @@ Edge Impulse 프로젝트(1164947)의 라벨을 PC로 받아서 아래 순서로
 | `ei_export.py` | Edge Impulse 사진과 박스를 `data/vision/ei-dataset/`로 받는다. 다시 실행하면 새 사진만 받는다 |
 | `prep16.py` | 16가지 전처리 함수와 파라미터 |
 | `prep_study.py` | 분석용 20% 사진으로 4×4 그리드, ORB 특징점, SVM 클래스별 F1, 부트스트랩 신뢰구간을 낸다 |
+| `prep_study_200.py` | 200장, blade를 포함한 7클래스로 16가지 전처리를 비교한다. 결과를 4×4 그래프(클래스별 F1, 밝기 분포, 특징점)와 순위 그래프로 그린다 |
 | `build_seg.py` | 박스 데이터셋을 세그멘테이션 데이터셋으로 바꾼다. 박스를 SAM 2.1에 넣어 윤곽(폴리곤)을 만들고, 결과는 자동 초안이라 검토가 필요하다 |
 | `build_dataset.py` | 전처리 1가지를 적용해 YOLO 데이터셋을 만든다 (val은 Training 실제 사진의 15%, test는 Test 실제 사진) |
 | `train.py` | YOLO 모델을 GPU로 학습하고 (`--weights`로 모델 선택, `--seg`면 세그멘테이션), val로 기준값(conf)을 고른 뒤 test로 채점한다. 채점은 사람이 그린 박스 기준이다 |

@@ -23,8 +23,8 @@ x-slam: &slam
   networks: [ai]
   volumes:
     - ../../services/localization/data/slam_maps:/maps
-  healthcheck:
-    test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/7100' || exit 1"]
+  healthcheck:                      # liveness only: the engine serves ONE client (ai-fleet); a TCP probe would
+    test: ["CMD-SHELL", "kill -0 1"]  # fail while it is connected and could disturb the session
     interval: 20s
     timeout: 5s
     retries: 3
@@ -83,7 +83,7 @@ services:
     environment:
       CF_PUBLIC_HOST: ${CF_PUBLIC_HOST:?set CF_PUBLIC_HOST (DNS name of the home server) in deploy/ai/.env}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./${CF_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro   # Caddyfile.internal = no domain (own CA)
       - caddy-data:/data
     depends_on: [ai-gateway]
 
@@ -107,16 +107,19 @@ services:
     networks: [ai]
     environment:
       DG_CAMERA_STATUS_URL: http://ai-gateway:8180/status
+      DG_REPO_ROOT: /repo                   # coordinator hopper_site() (P7 geometry) is reused, not copied
+      DG_VIEW_BIND: 0.0.0.0                 # world.json for the dashboard on the internal "ai" network (no published port)
     command: >-
       python -m localization.nav.live_fleet --host ai-mqtt --port 1883 --robots ${CF_ROBOTS}
       --blueprint ${CF_BLUEPRINT} --observe-only --remote-exec ${CF_REMOTE_EXEC} --confirm-motion
       --gateway http://ai-gateway:8180 --mission-control --nav-policy hybrid --nav-checkpoint ${CF_NAV_CHECKPOINT}
-      --layout ${CF_MARKER_LAYOUT} --view-port 8099
+      --layout ${CF_MARKER_LAYOUT} --view-port 8099 --exec-ref ${CF_EXEC_REF:-slam}
       ${CF_SLAM_ARGS}
     volumes:
       - ../../services/localization/config:/app/config:ro
       - ../../services/localization/markers:/app/markers:ro
       - ../../services/localization/data:/app/data
+      - ../../services/coordinator:/repo/services/coordinator:ro
     healthcheck:                     # the image default checks the old :8090 service; live_fleet serves :8099
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/world.json', timeout=3)"]
       interval: 20s
@@ -185,7 +188,7 @@ services:
     logging: *logging
     networks: [ai]
     ports:
-      - "127.0.0.1:8095:8095"       # local / SSH tunnel only: the dashboard has no login
+      - "${CF_DASHBOARD_BIND:-127.0.0.1}:8095:8095"   # no login: 0.0.0.0 = whole LAN; never port-forward 8095
     environment:
       CF_GATEWAY_URL: http://ai-gateway:8180
       CF_FLEET_URL: http://ai-fleet:8099
