@@ -485,11 +485,15 @@ function fit() {
   const mob = isMobile(), st = $("stage");
   document.body.classList.toggle("mobile", mob);
   mobileBar(mob);
+  // 위쪽 공통 탭 바(nav.js #cf-tabs) 아래 남은 공간에 맞춘다 — 안 그러면 탭 바가 화면 윗부분을 가린다.
+  const nav = document.getElementById("cf-tabs"), top = nav ? nav.offsetHeight : 0;
+  st.style.top = top + "px";
   if (mob) { st.style.transform = ""; return; }
-  const W = 1280, H = 880, s = Math.min(innerWidth / W, innerHeight / H);
-  st.style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(innerHeight - H * s) / 2}px) scale(${s})`;
+  const W = 1280, H = 880, avail = innerHeight - top, s = Math.min(innerWidth / W, avail / H);
+  st.style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(avail - H * s) / 2}px) scale(${s})`;
 }
 addEventListener("resize", fit); fit();
+addEventListener("load", fit);  // nav.js 가 app.js 뒤에 탭 바를 붙이므로 다 불러온 뒤 한 번 더 맞춘다
 
 showProcess(null);
 connect();
