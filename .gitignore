@@ -50,3 +50,8 @@ Thumbs.db
 
 # Vendor reference firmware / flashing tools (local only, 12-01 release): never tracked
 firmware/examples/
+
+# Local-only: Caddy root cert, perception model weights, layout backups
+deploy/bridge/caddy-root.crt
+services/perception/models/
+*.bak-planned
