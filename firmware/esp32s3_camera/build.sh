@@ -2,6 +2,7 @@
 # Build the camera firmware in the official ESP-IDF v5.0.6 container (same IDF as the factory image).
 #   bash firmware/esp32s3_camera/build.sh                 2 fps, Wi-Fi HiwonderESP / hiwonder (factory values)
 #   DG_VARIANT=full bash firmware/esp32s3_camera/build.sh  no frame limit (factory capture loop)
+#   DG_VARIANT=5fps ...                                   fixed 5 fps (12-03: unlimited cameras crowded the site Wi-Fi)
 #   DG_WIFI_SSID=<name> DG_WIFI_PASS=<pass> ... any STA network (phone hotspot etc.)
 #   DG_WIFI=office  ... read STA SSID/password from firmware/mechdog/arduino_bridge/dg_arduino_bridge/secrets.h
 #                       (DGA_WIFI_SSID / DGA_WIFI_PASS*) at build time only. The password is never written to the
@@ -12,7 +13,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && (pwd -W 2>/dev/null || pwd))
 WHO="$ROOT/vendor_tmp/esp-who"
 FW="$ROOT/firmware/esp32s3_camera"
 VARIANT=${DG_VARIANT:-2fps}
-case "$VARIANT" in 2fps) IVL=500 ;; full) IVL=0 ;; *) echo "DG_VARIANT must be 2fps or full"; exit 2 ;; esac
+case "$VARIANT" in 2fps) IVL=500 ;; 5fps) IVL=200 ;; full) IVL=0 ;; *) echo "DG_VARIANT must be 2fps, 5fps or full"; exit 2 ;; esac
 SSID=""; PASS=""; TAG=hiwonder
 if [ "${DG_WIFI:-}" = "office" ]; then
   SEC="$ROOT/firmware/mechdog/arduino_bridge/dg_arduino_bridge/secrets.h"

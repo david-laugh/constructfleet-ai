@@ -62,11 +62,21 @@ def forbidden(site: dict) -> list[dict]:
     for key, default in (("parking", "로봇 대기 구역"), ("debris_disposal", "공 배출 구역"), ("stockpile", "자재·박스 시작 구역")):
         r = site[key]
         out.append({"name": r.get("name", default), "x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"]})
+    for rs in site.get("robot_spots", []):   # 로봇 시작 자리 (목적지로 쓰지 않음)
+        out.append({"name": f"{rs['robot_id']} 시작 자리", "x": rs["x"] - 0.15, "y": rs["y"] - 0.15, "w": 0.3, "h": 0.3})
+    sp = site.get("spotter")
+    if sp:
+        r = sp.get("keepout_r_m", 0.2)
+        out.append({"name": sp.get("name", "스포터"), "x": sp["x"] - r, "y": sp["y"] - r, "w": 2 * r, "h": 2 * r})
     return out
 
 
 def objects(site: dict) -> list[dict]:
-    return sorted(site["stockpile"]["objects"], key=lambda o: o.get("order", 0))
+    """옮길 물체. site.demo_objects 가 있으면 그 목록만 (12-03 시연: 자재 + 박스 1개), 없으면 demo_only 가 아닌 것."""
+    allo = site["stockpile"]["objects"]
+    want = site.get("demo_objects")
+    sel = [o for o in allo if o["id"] in want] if want else [o for o in allo if not o.get("demo_only")]
+    return sorted(sel, key=lambda o: o.get("order", 0))
 
 
 def gemini_hint(site: dict) -> str:
@@ -81,7 +91,8 @@ def gemini_hint(site: dict) -> str:
     lines.append(f"토공 구역(u {e['x'] / W:.2f}~{(e['x'] + e['w']) / W:.2f}, v {1 - (e['y'] + e['h']) / H:.2f}~{1 - e['y'] / H:.2f})"
                  " 은 정리 뒤 자재를 놓는 곳이라 목적지로 쓸 수 있다.")
     lines.append(f"현장 벽(도면 테두리)에서 {WALL_M:.2f} m 이상, 목적지끼리 {2 * site['success_radius_m'] + 0.05:.2f} m 이상 "
-                 "떨어뜨려라. wood 최대 1개, box 최대 2개. drop 은 만들지 마라.")
+                 f"떨어뜨려라. wood 최대 {sum(o['kind'] == 'material' for o in objects(site))}개, "
+                 f"box 최대 {sum(o['kind'] == 'box' for o in objects(site))}개. drop 은 만들지 마라.")
     return "\n".join(lines)
 
 
@@ -92,6 +103,15 @@ def drawing_doc(site: dict, name: str) -> dict:
               "x": e["x"], "y": e["y"], "w": e["w"], "h": e["h"]},
              {"id": h["id"], "kind": "hopper", "name": h.get("name", "호퍼"), "shape": "pose",
               "x": h["x"], "y": h["y"], "heading_deg": h["heading_deg"], "width_m": h["inner_gap_m"]}]
+    sp = site.get("spotter")
+    if sp:   # 12-03: 고정 스포터 (3호기) 자리 — 지도 입력 때 같이 놓임
+        items.append({"id": "spotter-fixed", "kind": "spotter", "name": sp.get("name", "스포터"), "shape": "pose",
+                      "x": sp["x"], "y": sp["y"], "heading_deg": sp["heading_deg"], "robot_id": sp.get("robot_id", ""),
+                      "keepout_r_m": sp.get("keepout_r_m", 0.2)})
+    for rs in site.get("robot_spots", []):   # 12-03: 1·2·4호기 시작 자리 (마커가 보이는 곳 → 스스로 위치 추정)
+        items.append({"id": f"start-{rs['robot_id'][-2:]}", "kind": "robot_start", "name": f"{rs['robot_id'][-2:]}호기 시작",
+                      "shape": "pose", "x": rs["x"], "y": rs["y"], "heading_deg": rs["heading_deg"],
+                      "robot_id": rs["robot_id"]})
     for i, b in enumerate(hopper_boxes(site)):
         items.append({"id": f"hopper-box-{i + 1}", "kind": "obstacle", "name": b["name"], "shape": "rect",
                       "x": b["x"], "y": b["y"], "w": b["w"], "h": b["h"]})

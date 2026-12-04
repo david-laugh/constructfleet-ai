@@ -152,6 +152,13 @@
       "h": 1.3
     }
   },
+  "demo_objects": ["wood", "boxBlue"],
+  "robot_spots": [
+    {"robot_id": "mechdog-01", "x": 1.22, "y": 0.8, "heading_deg": 270, "marker": 11, "note": "11번 마커(1.22, 0) 정면 0.8 m (카메라 0.71 m)"},
+    {"robot_id": "mechdog-02", "x": 1.88, "y": 0.8, "heading_deg": 270, "marker": 12, "note": "12번 마커(1.83, 0) 앞 0.8 m"},
+    {"robot_id": "mechdog-04", "x": 0.3, "y": 0.8, "heading_deg": 290, "marker": 10, "note": "10번 마커(0.61, 0)를 비스듬히 0.86 m"}
+  ],
+  "spotter": {"robot_id": "mechdog-03", "name": "스포터 (3호기, 고정)", "x": 1.6, "y": 0.35, "heading_deg": 190, "stationary": true, "watch": "hopper-01", "keepout_r_m": 0.2, "status": "provisional (12-03 운영자 결정: 3호기는 다리 이상 → 움직이지 않는 스포터, 호퍼 옆)", "note": "방향 190 deg: 호퍼 입구(0.79, 0.4, 화면 중심에서 약 14 deg)와 10번 마커(0.61, 0, 약 10 deg)가 같이 보임 → 스스로 위치 추정 가능. 블레이드 거치대(x 1.44 까지)·대기 구역(x 1.5 까지)·자재 구역(y 0.95 부터) 밖. 지도에 고정 장애물로 들어가 다른 로봇 경로가 피함"},
   "stockpile": {
     "name": "자재·박스 시작 구역",
     "x": 1.5,
@@ -160,7 +167,7 @@
     "h": 1.6,
     "status": "provisional",
     "note": "자재 1개(1대)·박스 A(2대)·박스 B(3대) 시작 위치. 운반 대수는 시나리오 설정값 (무게로 계산 안 함). 박스 크기는 실측 전 임시값: 3대가 박스 뒤에 나란히 서려면 뒤 면 폭이 (3-1) x 0.26 + 0.126 = 0.65 m 이상이어야 함",
-    "objects": [
+    "objects": [{"id": "boxBlue", "kind": "box", "name": "박스 (파랑)", "x": 1.85, "y": 1.2, "w": 0.51, "h": 0.27, "required_robots": 2, "order": 2, "demo_only": true, "note": "12-03 시연: 박스 1개만, 2대 동시 운반. 파랑 51 x 27 cm, 긴 면이 가로 (위로 밈)"}, 
       {
         "id": "wood",
         "kind": "material",

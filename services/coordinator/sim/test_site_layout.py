@@ -19,6 +19,7 @@ from dashboard.maps import to_message, validate  # noqa: E402
 from dashboard.planner import parse_plan       # noqa: E402
 
 SITE = site_flow.load_site()
+SITE.pop("demo_objects", None)   # 12-03 시연 선택(자재 + 박스 1개) 대신 기본 3물체 공정으로 회귀 시험
 GOOD = [("wood", 0.33, 2.00), ("box", 1.22, 1.25), ("box", 1.21, 1.96)]   # 12-02: 호퍼(10번 마커 앞) 진입 통로 밖
 
 
@@ -53,7 +54,9 @@ def test_t1_layout_fixed_equipment_valid():
     doc = site_flow.drawing_doc(SITE, "시험")
     assert validate(doc)["errors"] == []
     m = to_message("m", 1, doc)
-    assert m["site_layout"]["hopper"]["wall_marker"]["id"] == 10 and len(m["obstacles"]) == 2 and len(m["hoppers"]) == 1
+    assert m["site_layout"]["hopper"]["wall_marker"]["id"] == 10 and len(m["obstacles"]) == 3 and len(m["hoppers"]) == 1
+    # 12-03: 고정 스포터(3호기)는 호퍼 옆 상자 2개 + 자기 자리 장애물 1개, spotters 에도 기록
+    assert [sp["robot_id"] for sp in m["spotters"]] == ["mechdog-03"] and m["spotters"][0]["stationary"]
     # 블레이드 슬롯 4개 → 접근 자세 = 대기 자리, 서로 몸 지름(0.22) 이상 떨어짐
     plan = F.blade_mount_plan(SITE, {f"r{i}": tuple(p) for i, p in enumerate(SITE["parking"]["spots"])})
     for i, p in enumerate(SITE["parking"]["spots"]):

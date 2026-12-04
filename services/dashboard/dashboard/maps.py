@@ -29,8 +29,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 KINDS = {"work": "작업구역", "material": "자재", "obstacle": "장애물", "target": "목표 시공 구역",
-         "wall": "벽·경계선", "bucket": "블레이드", "robot_start": "로봇 출발", "hopper": "호퍼", "storage": "Stockpile Area"}
-POSE_KINDS = ("bucket", "robot_start", "hopper", "storage")
+         "wall": "벽·경계선", "bucket": "블레이드", "robot_start": "로봇 출발", "hopper": "호퍼", "storage": "Stockpile Area",
+         "spotter": "스포터 (고정)"}
+POSE_KINDS = ("bucket", "robot_start", "hopper", "storage", "spotter")
 POSE_WIDTH = {"bucket": 0.3, "hopper": 0.24, "storage": 0.4}   # width_m 기본값
 AREA_KINDS = ("work", "material", "obstacle", "target")
 SHAPES = {"rect", "polygon", "circle", "polyline", "pose"}
@@ -77,8 +78,10 @@ def clean_item(i: dict) -> dict:
             out["width_m"] = _f(i.get("width_m", POSE_WIDTH[kind]))
             if out["width_m"] <= 0:
                 raise ValueError("폭이 0")
-        if kind == "robot_start":
+        if kind in ("robot_start", "spotter"):
             out["robot_id"] = str(i.get("robot_id") or "")[:20]
+        if kind == "spotter":   # 12-03: 움직이지 않는 관찰 로봇 자리 (지도에 고정 장애물로 들어감)
+            out["keepout_r_m"] = _f(i.get("keepout_r_m", 0.2))
     if kind == "target" and i.get("material_type") in MATERIAL_TYPES:   # 이 자리에 가져다 둘 자재 (planner.py)
         out["material_type"] = i["material_type"]
     if (kind in ("wall",) and shape != "polyline") or (kind in POSE_KINDS and shape != "pose") \
@@ -269,7 +272,7 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
            "name": doc["name"], "timestamp": now_iso(), "frame": "origin bottom-left, x right, y up, metres, heading ccw from +x",
            "width_m": doc["width_m"], "height_m": doc["height_m"],
            "zones": [], "materials": [], "obstacles": [], "walls": [], "bucket": None, "robot_starts": [],
-           "hoppers": [], "storages": []}
+           "hoppers": [], "storages": [], "spotters": []}
     for i in doc["items"]:
         k = i["kind"]
         if k in ("work", "target"):
@@ -290,6 +293,13 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
             out[k + "s"].append({f"{k}_id": i["id"], "name": i["name"], "x_m": i["x"], "y_m": i["y"],
                                  "heading_deg": i["heading_deg"], "width_m": i["width_m"],
                                  "footprint": [[round(x, 3), round(y, 3)] for x, y in pose_corners(i)]})
+        elif k == "spotter":              # 고정 스포터: 자리 + 그 둘레를 장애물로 (다른 로봇 경로가 피함)
+            r = float(i.get("keepout_r_m", 0.2))
+            out["spotters"].append({"robot_id": i.get("robot_id"), "name": i["name"], "x_m": i["x"], "y_m": i["y"],
+                                    "heading_deg": i["heading_deg"], "keepout_r_m": r, "stationary": True})
+            sq = [[round(i["x"] + sx * r, 3), round(i["y"] + sy * r, 3)] for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            out["obstacles"].append({"obstacle_id": i["id"], "name": i["name"], "shape": "polygon", "polygon": sq,
+                                     "center": [i["x"], i["y"]]})
         elif k == "robot_start":
             out["robot_starts"].append({"robot_id": i["robot_id"], "x_m": i["x"], "y_m": i["y"],
                                         "heading_rad": round(math.radians(i["heading_deg"]), 4)})

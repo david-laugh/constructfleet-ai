@@ -151,6 +151,7 @@ select { background: var(--surface); border: 1px solid var(--border-strong); bor
 .mc-hopper-bottle { fill: var(--c); fill-opacity: .55; stroke: var(--surface); stroke-width: 6; }
 .mc-start-ring { fill: none; stroke: var(--c); stroke-width: 6; stroke-dasharray: 18 12; }
 .mc-start { fill: var(--c); fill-opacity: .55; }
+.mc-spot-fov { fill: var(--c); fill-opacity: .12; stroke: var(--c); stroke-opacity: .5; stroke-width: 4; stroke-dasharray: 10 8; }
 .mc-label { fill: var(--text); font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--map-field); stroke-width: 8; }
 .mc-sel .mc-area, .mc-sel .mc-bucket-fill { fill-opacity: .4; }
 .mc-sel .mc-bucket, .mc-sel .mc-start-ring, .mc-sel .mc-wall, .mc-sel .mc-ushape, .mc-sel .mc-blade { stroke: var(--text); }

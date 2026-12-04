@@ -70,7 +70,7 @@
     const bgURL = doc.background ? `/api/maps/${map.map_id}/bg/${doc.background}` : null;
     // 도면 지도: 도면을 그대로(불투명) 깔고, 토공 구역·목적지·자재와 목적지 성공 원을 겹친다
     const drawing = doc.background_kind === "drawing" && bgURL;
-    const shown = doc.items.filter((i) => drawing ? ["work", "target", "material", "hopper", "obstacle"].includes(i.kind) : i.kind !== "robot_start");
+    const shown = doc.items.filter((i) => drawing ? ["work", "target", "material", "hopper", "obstacle", "spotter", "robot_start"].includes(i.kind) : i.kind !== "robot_start");
     const f = MC.draw(svg, { ...doc, items: shown }, { bgURL, bgOpacity: drawing ? 1 : 0.3, noGrid: !!drawing });
     svg.classList.toggle("drawing", !!drawing);
     drawLayout(f, doc.site_layout);

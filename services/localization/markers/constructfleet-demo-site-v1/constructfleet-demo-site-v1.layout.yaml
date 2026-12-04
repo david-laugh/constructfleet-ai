@@ -6,12 +6,12 @@ schema: dogistics-apriltag-layout.v1
 site:
   site_id: constructfleet-demo-site-v1
   width_m: 2.44
-  height_m: 2.73
+  height_m: 2.74
   grid_resolution_m: 0.05
   frame: {origin: bottom_left, x_axis: right, y_axis: up, units: m, yaw: ccw_from_+x, same_as: nav/frames.py MAP_FRAME_DEF (dashboard blueprint plane)}
   robot_start: {robot_id: null, x_m: null, y_m: null, heading_deg: null}
   blueprint: null
-  note: 'dimensions are the planned 2440 x 2730 mm: confirm after installation'
+  note: 'field 2440 x 2740 mm (operator confirmed 2026-12-02); top-wall markers 16-18 at y 2.74'
 defaults:
   family: tag36h11
   nominal_size_m: 0.120
@@ -102,8 +102,8 @@ markers:
   slot: null
   nominal_size_m: 0.120
   measured_size_m: 0.120
-  proposed: {x_m: 1.83, y_m: 2.73, z_m: 0.13}
-  measured: {x_m: 1.83, y_m: 2.73, z_m: 0.13}
+  proposed: {x_m: 1.83, y_m: 2.74, z_m: 0.13}
+  measured: {x_m: 1.83, y_m: 2.74, z_m: 0.13}
   facing_deg: -90.0
   roll_deg: 0.0
   status: measured
@@ -115,8 +115,8 @@ markers:
   slot: null
   nominal_size_m: 0.120
   measured_size_m: 0.120
-  proposed: {x_m: 1.22, y_m: 2.73, z_m: 0.13}
-  measured: {x_m: 1.22, y_m: 2.73, z_m: 0.13}
+  proposed: {x_m: 1.22, y_m: 2.74, z_m: 0.13}
+  measured: {x_m: 1.22, y_m: 2.74, z_m: 0.13}
   facing_deg: -90.0
   roll_deg: 0.0
   status: measured
@@ -128,8 +128,8 @@ markers:
   slot: null
   nominal_size_m: 0.120
   measured_size_m: 0.120
-  proposed: {x_m: 0.61, y_m: 2.73, z_m: 0.13}
-  measured: {x_m: 0.61, y_m: 2.73, z_m: 0.13}
+  proposed: {x_m: 0.61, y_m: 2.74, z_m: 0.13}
+  measured: {x_m: 0.61, y_m: 2.74, z_m: 0.13}
   facing_deg: -90.0
   roll_deg: 0.0
   status: measured

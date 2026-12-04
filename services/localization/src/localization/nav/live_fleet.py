@@ -86,6 +86,9 @@ def sonar_cells(grid, pose: tuple[float, float, float], dist_m: float | None, se
     return cells
 
 
+SONAR_CLEAR_M = 0.50   # 12-03: 1호기 초음파가 빈 곳을 52 cm 로 읽어 목적지(그 0.4 m 뒤)가 막힘 → 0.35 에서 넓힘
+
+
 class GuardedPose:
     """PoseSource wrapper: refuses a dead-reckoning-only pose after `max_dr_motions` motions without a real fix."""
 
@@ -153,17 +156,33 @@ class _Instrumented:
         return self.inner.get_status() if hasattr(self.inner, "get_status") else {}
 
 
+def _save_motion_log(rid: str, wp, out: dict) -> None:
+    """12-03: 구간별 걸음 기록을 data/outputs/fleet_observe/motion_<rid>.jsonl 에 남김 (실물 이동 원인 분석)."""
+    try:
+        d = Path(__file__).resolve().parents[3] / "data" / "outputs" / "fleet_observe"
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / f"motion_{rid}.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"t": time.time(), "robot": rid, "waypoint": [round(float(v), 3) for v in wp],
+                                 **{k: v for k, v in out.items()}}, ensure_ascii=False, default=str) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class LiveRobot(VirtualRobot):
     """VirtualRobot's bus logic with real pose / sonar / motion."""
 
     def __init__(self, robot_id: str, transport, clock, actuator, poses, sonar_reader=None, astar=None,
                  follower_cfg: FollowerConfig | None = None, sensor: SonarModel | None = None,
                  robot_radius_m: float = 0.16, max_dr_motions: int = 3, max_replans: int = 3,
-                 task_handlers: dict | None = None):
+                 task_handlers: dict | None = None, gyro_reader=None, yaw_reader=None, fix_reader=None):
         super().__init__(robot_id, transport, clock, sensor or SonarModel(), astar, auto_replan=False)
         self.poses = GuardedPose(poses, max_dr_motions)
         self.actuator = _Instrumented(actuator, self._after_motion)
         self.sonar_reader = sonar_reader          # () -> sonar distance [m] | None (fresh telemetry), optional
+        self.gyro_reader = gyro_reader            # () -> gyro z [deg/s] | None (12-03: 이동 전 자이로 바이어스 점검)
+        self.fix_reader = fix_reader              # () -> 최근 정지 마커 판정 TagFix 목록 (12-03: 도착 확인은 마커로만)
+        self.yaw_reader = yaw_reader              # () -> gyro 누적 방향 [deg] | None (12-03: 걷는 중 실제 방향 변화)
+        self.gyro_sign = 1 if yaw_reader is not None else None   # +1 = 왼쪽 회전이 + (12-03 3호기 실측). 회전 전 첫 걸음부터 씀
         self.fcfg = follower_cfg or FollowerConfig()
         self.robot_radius_m = robot_radius_m
         self.max_replans = max_replans
@@ -393,13 +412,18 @@ class LiveRobot(VirtualRobot):
         max_xte = 0.0
         last_reason = ""
         rounds = 0
+        carry = None          # 12-03: 구간 끝 자기 추정 - 다시 계획할 때도 출발 위치로 이어 씀 (30 cm 넘게 이어 쓰면 버림)
         while True:
             rounds += 1
             self.publish_pose()
-            if self.simulated_pose is None:
+            if carry is not None and float(carry.get("since_fix", 9.0)) <= WorkMotionConfig().dr_max_m:
+                x, y, yaw = float(carry["x"]), float(carry["y"]), float(carry["yaw"])
+            elif self.simulated_pose is None:
                 return {"status": "failed", "reason": "pose unknown", "segments": segs, "steps": steps,
                         "replans": replans, "max_xte_m": round(max_xte, 3)}
-            x, y, yaw = self.simulated_pose
+            else:
+                carry = None
+                x, y, yaw = self.simulated_pose
             d = math.hypot(goal[0] - x, goal[1] - y)
             if d <= 0.08 or (rounds > max_replans + 2 and d <= 0.12):
                 return {"status": "arrived", "reason": f"goal within {d:.2f} m {last_reason}".strip(), "segments": segs,
@@ -419,28 +443,39 @@ class LiveRobot(VirtualRobot):
                         for ix in range(st0.shape[1]):
                             if st0[iy, ix] == OCCUPIED:
                                 wx, wy = self.base.cell_to_world(iy, ix)
-                                if (wx - cx) ** 2 + (wy - cy) ** 2 <= 0.35 ** 2:
+                                if (wx - cx) ** 2 + (wy - cy) ** 2 <= SONAR_CLEAR_M ** 2:
                                     st0[iy, ix] = FREE
                 g0, unk0 = planning_view(self.base, st0)
                 res = plan_on_grid(g0, (x, y), goal, self.astar, unknown_mask=unk0, start_yaw=yaw)
-                last_reason = ("(planned without teammate bodies / sonar marks within 0.35 m of start and goal: "
+                last_reason = (f"(planned without teammate bodies / sonar marks within {SONAR_CLEAR_M} m of start and goal: "
                                "formation spacing)")
             self.planned_path = res
             if not res.ok:
                 return {"status": "blocked", "reason": f"{res.error_code}: {res.reason}", "segments": segs,
                         "steps": steps, "replans": replans, "max_xte_m": round(max_xte, 3)}
             wps = [tuple(map(float, w)) for w in res.waypoints][1:] or [tuple(goal)]
+            gx_, gy_ = float(goal[0]), float(goal[1])
+            L_ = math.hypot(gx_ - x, gy_ - y)
+            if L_ > 1e-6 and all(abs((wx - x) * (gy_ - y) - (wy - y) * (gx_ - x)) / L_ <= 0.06 for wx, wy in wps[:-1]):
+                wps = [(gx_, gy_)]   # 12-03 CUT03: 격자 칸 중심 때문에 꺾인 경로(6 cm 이내)는 직선 한 구간으로 (지그재그 회전 방지)
             for i, wp in enumerate(wps):
                 if self._abort.is_set():
                     return {"status": "failed", "reason": "preempted / stopped", "segments": segs, "steps": steps,
                             "replans": replans, "max_xte_m": round(max_xte, 3)}
                 last = i == len(wps) - 1
                 out = straight_move(self, wp, should_abort=self._abort.is_set,
-                                    cfg=WorkMotionConfig(tol_m=0.06 if last else 0.10))
+                                    cfg=WorkMotionConfig(tol_m=0.06 if last else 0.10), start_est=carry)
+                _save_motion_log(self.robot_id, wp, out)
+                if last and out.get("unverified"):
+                    last_reason = "(UNVERIFIED: no marker fix at the stop - check the real position)"
+                carry = out.get("est")
                 segs += 1
                 steps += out.get("steps", 0)
                 max_xte = max(max_xte, out.get("max_xte_m") or 0.0)
                 if out["status"] != "arrived":
+                    if out.get("terminal"):               # 12-03: 방향 불안정·위치 확인 불가는 다시 계획해도 같음 → 멈춤
+                        return {"status": "failed", "reason": f"segment {segs}: {out['reason']}", "segments": segs,
+                                "steps": steps, "replans": replans, "max_xte_m": round(max_xte, 3)}
                     if replans >= max_replans:
                         return {"status": "failed" if out["status"] != "blocked" else "blocked",
                                 "reason": f"segment {segs}: {out['reason']}", "segments": segs, "steps": steps,
@@ -603,7 +638,17 @@ def _observer_parts(rid: str, host: str | None, slam: dict, layout, out_dir, por
         t = link.tel or {}
         return None if t.get("sonar_cm") is None or t.get("sonar_valid", 1) == 0 else t["sonar_cm"] / 100.0
 
-    return {"parts": {"actuator": NoMotion(), "poses": TagPoseSource(pipe.loc, wait_s=0.2), "sonar_reader": sonar_m},
+    def gyro_dps():
+        t = link.tel or {}
+        return t.get("gyro_z_dps")
+
+    def yaw_deg():
+        t = link.tel or {}
+        return t.get("yaw_deg")
+
+    return {"parts": {"actuator": NoMotion(), "poses": TagPoseSource(pipe.loc, wait_s=0.2), "sonar_reader": sonar_m,
+                      "gyro_reader": gyro_dps, "yaw_reader": yaw_deg,
+                      "fix_reader": lambda: list(pipe.recent[-12:])},
             "pipe": pipe, "feed": feed, "hopper": hop, "link": link}
 
 
@@ -1252,6 +1297,18 @@ def _marker_hold(pipe, layout):
     return fn
 
 
+_BRIDGE_POSE: dict = {}   # rid -> (보낸 시각, 위치): Bridge 에 마지막으로 보낸 유효 위치
+
+
+def _proposal_pose(rid, src, max_age_s: float = 1.0):
+    """12-03: 명령의 based_on_pose 는 Bridge 가 받은 것과 같은 위치로. 위치 소스의 최신값(SLAM 등)과 Bridge 에 보낸
+    값이 19 cm 달라 회전 3번이 'different pose' 로 거절됨. 1 s 안에 보낸 값이 없으면 원래대로 최신값."""
+    sent = _BRIDGE_POSE.get(rid)
+    if sent is not None and time.time() - sent[0] <= max_age_s:
+        return sent[1]
+    return src.latest(rid)
+
+
 def _publish_poses(fleet, parts, robots, bus, map_id, hz: float = 5.0) -> None:
     """Distributed release: the measured (motion-gated) world pose of each Bridge-executed robot -> real broker
     dogistics/robots/<id>/pose at 5 Hz (relayed to the site Bridge, whose ActionGate needs a fresh pose)."""
@@ -1259,7 +1316,7 @@ def _publish_poses(fleet, parts, robots, bus, map_id, hz: float = 5.0) -> None:
 
     last_ok: dict = {}
 
-    def loop():
+    def loop():  # noqa: C901
         while True:
             for rid in robots:
                 try:
@@ -1281,6 +1338,8 @@ def _publish_poses(fleet, parts, robots, bus, map_id, hz: float = 5.0) -> None:
                        "tracking_status": "tracking" if ok else "lost",
                        "source": None if s is None else s.source}
                 bus.publish(f"dogistics/robots/{rid}/pose", json.dumps(msg), 0, False)
+                if ok:
+                    _BRIDGE_POSE[rid] = (time.time(), s)
             time.sleep(1.0 / hz)
     threading.Thread(target=loop, daemon=True, name="pose-publisher").start()
 
@@ -1406,7 +1465,7 @@ def observe_main(a) -> int:
         else:
             fsm_fn = lambda: (mission_ref.get("m").state.get("stage") if mission_ref.get("m") else None)  # noqa: E731
         parts[rid]["actuator"] = RemoteActuator(
-            a.gateway, rid, pose_fn=lambda g=gate_pose, r=rid: g.latest(r), fsm_fn=fsm_fn,
+            a.gateway, rid, pose_fn=lambda g=gate_pose, r=rid: _proposal_pose(r, g), fsm_fn=fsm_fn,
             pipe=extras[rid]["pipe"], odo=odo,
             pose_request_fn=lambda g=gate_pose, r=rid: g.request(r, "proposal"))
         if extras[rid]["pipe"] is not None:

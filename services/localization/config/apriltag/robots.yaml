@@ -14,7 +14,9 @@ robots:
       t_base_cam_m: [0.09, 0.0, null]   # x 0.09: operator tape 2026-12-02 (body centre -> lens ~9 cm). z-free kept. 2026-11-30 operator: lens ~13 cm above floor, but fixing z=0.13 made single-marker fixes worse (std 63 -> 107 cm at ~1.5 m) -> not used
       pitch_deg: 1.7       # 2026-11-27 estimated: stationary standing robot, marker 0 free 6-DoF IPPE (59 frames, sd 0.2)
       yaw_deg: 0.0
-      roll_deg: 0.0        # 2026-12-01 re-estimated after the operator re-seated the camera: marker 3 at 0.71 m, 10 frames,
+      roll_deg: -3.0       # 2026-12-03 sweep on 6 live frames (marker 20, 0.92 m, robot 1 m in front): level-robot residual
+                           # 0.63 px at -3.0 vs 2.61 px at 0.0 (fixes rejected as weak geometry, std 50 cm -> 12-17 cm).
+                           # 2026-12-01 re-estimated after the operator re-seated the camera: marker 3 at 0.71 m, 10 frames,
                            # level-robot residual 0.18 px (roll 0.0) vs 1.71 px (old 2.3 -> every fix rejected); free IPPE
                            # roll -0.2. Pitch is insensitive here (+1.7..-3 deg -> same pose within 5 mm) -> kept.
       status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
@@ -39,7 +41,7 @@ robots:
       t_base_cam_m: [0.09, 0.0, null]   # x 0.09: operator tape 2026-12-02 (body centre -> lens ~9 cm)
       pitch_deg: 1.7
       yaw_deg: 0.0
-      roll_deg: 0.0
+      roll_deg: -4.5         # 2026-12-03: marker 20 edges tilted ~4.5 deg in the image (yaw -14 only fixed heading, lateral stayed -18 cm)
       status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
       note: "copied from mechdog-01 on 2026-12-02; replace after mechdog-03 calibration"
   mechdog-04:
@@ -51,6 +53,6 @@ robots:
       t_base_cam_m: [0.09, 0.0, null]   # x 0.09: operator tape 2026-12-02 (body centre -> lens ~9 cm)
       pitch_deg: 1.7
       yaw_deg: 0.0
-      roll_deg: 0.0
+      roll_deg: -1.5       # 2026-12-03 sweep on 6 live frames (marker 20, robot 1 m in front, y centre): residual 0.49 px at -1.5 vs 1.38 px at 0.0; y 1.376 (tape 1.365) vs 1.470
       status: {x: assumed, y: assumed, z: unmeasured, pitch: assumed, yaw: assumed, roll: assumed}
       note: "copied from mechdog-01 on 2026-12-01; replace after mechdog-04 calibration"

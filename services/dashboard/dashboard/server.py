@@ -506,7 +506,29 @@ class Dashboard:
         self.note("info", f"지도 입력: {name} ({self.site['width_m']} × {self.site['height_m']} m). '작업 시작' 때 Gemini 가 자재 목적지를 정합니다")
         return web.json_response({"ok": True, "map_id": saved["map_id"], "v": saved["v"]})
 
-    async def plan_then_start(self, source: str, text: str | None, who: str):
+    async def api_site_replan(self, r: web.Request) -> web.Response:
+        """12-03 '도면 다시 만들기': 지금 도면 이미지로 고정 배치(site.json: 스포터·로봇 시작 자리·박스 1개)를 새로 깔고
+        Gemini 목적지를 다시 받아 적용한다. 작업 시작 명령은 보내지 않는다 (로봇 이동 없음)."""
+        if self.process_running():
+            return web.json_response({"ok": False, "error": "작업 중에는 도면을 바꿀 수 없습니다 (정지·종료 후 다시)"}, status=409)
+        if not self.site_map:                             # 대시보드 재시작 뒤: 적용 중인 도면 지도를 씀
+            act = self.active_map()
+            if act and act["doc"].get("background_kind") == "drawing" and act["doc"].get("background"):
+                self.site_map = {"map_id": act["map_id"], "v": act["v"], "planned": True}
+        if not self.site_map:
+            return web.json_response({"ok": False, "error": "먼저 '지도 입력'으로 도면을 넣어 주세요"}, status=400)
+        self.site = site_flow.load_site()                 # site.json 변경(스포터·시작 자리·박스 1개) 반영
+        sm = self.site_map
+        old = self.maps.get(sm["map_id"], sm["v"])["doc"]
+        doc = site_flow.drawing_doc(self.site, old.get("name") or "현장 도면")
+        doc["background"] = old.get("background")
+        saved = self.maps.save(sm["map_id"], doc, note="도면 다시 만들기 (고정 배치 새로)")
+        if not self._apply_site(saved["map_id"], saved["v"], planned=False):
+            return web.json_response({"ok": False, "error": "도면 지도 적용 거절"}, status=400)
+        asyncio.get_running_loop().create_task(self.plan_then_start("replan", None, "도면 다시 만들기", start=False))
+        return web.json_response({"ok": True, "map_id": saved["map_id"], "v": saved["v"], "note": "Gemini 분석 시작 (시작 명령 없음)"})
+
+    async def plan_then_start(self, source: str, text: str | None, who: str, start: bool = True):
         """작업 시작 (도면 지도, 목적지 아직 없음): Gemini → 목적지·자재 → 새 버전 적용 → 시작 지시."""
         if self.site_busy:
             self.note("warn", f"[{who}] 작업 시작: 이미 도면을 분석하고 있습니다")
@@ -544,6 +566,9 @@ class Dashboard:
                               + f" · 성공 = 목적지 반경 {self.site['success_radius_m']:.2f} m 안")
             for w in warns[:5]:
                 self.note("warn", f"도면 분석: {w}")
+            if not start:
+                self.note("info", f"[{who}] 도면 교체 완료 — 작업 시작 명령은 보내지 않았습니다")
+                return
             await asyncio.sleep(1.0)                       # site/blueprint 가 공정 엔진에 먼저 닿게
             ok = self.site_order("start", source, text)
             self.note("info" if ok else "warn", f"[{who}] 작업 시작 → {'전송' if ok else '전송 실패 (MQTT 끊김)'}")
@@ -743,6 +768,7 @@ def make_app(args) -> web.Application:
     app.router.add_get("/api/active", dash.api_active)
     app.router.add_post("/api/plan", dash.api_plan)
     app.router.add_post("/api/site/drawing", dash.api_site_drawing)
+    app.router.add_post("/api/site/replan", dash.api_site_replan)
     app.router.add_get("/mission", lambda _r: web.FileResponse(STATIC / "mission.html"))
     # ConstructFleet AI release: top tabs (static/nav.js) + cameras & perception + AI infrastructure
     app.router.add_get("/cameras", lambda _r: web.FileResponse(STATIC / "cameras.html"))

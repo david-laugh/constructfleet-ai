@@ -87,6 +87,15 @@ window.MapCore = (() => {
       el("circle", { r: 45, class: "mc-hopper-bottle" }, t);
       el("path", { d: `M ${-BL / 2 - 40} 0 L ${BL / 2 + 60} 0 M ${BL / 2 + 25} -35 L ${BL / 2 + 60} 0 L ${BL / 2 + 25} 35`, class: "mc-dir" }, t);
       lx = i.x; ly = i.y - (i.width_m || 0.24) / 2 - 0.17;
+    } else if (i.kind === "spotter") {   // 고정 스포터: 몸 + 보는 방향 부채꼴 (움직이지 않음)
+      const n = Math.max(0, parseInt(String(i.robot_id).slice(-2), 10) - 1 || 0);
+      g.style.setProperty("--c", ROBOT_COLOR[n % 4]);
+      const R = mm(i.keepout_r_m || 0.2), V = 420;
+      const t = el("g", { transform: `translate(${f.X(i.x)} ${f.Y(i.y)}) rotate(${-i.heading_deg})` }, g);
+      el("circle", { r: R, class: "mc-start-ring" }, t);
+      el("path", { d: `M 0 0 L ${V} ${-V * 0.42} A ${V} ${V} 0 0 1 ${V} ${V * 0.42} Z`, class: "mc-spot-fov" }, t);
+      el("path", { d: "M 80 0 L -45 -50 L -20 0 L -45 50 Z", class: "mc-start" }, t);
+      lx = i.x; ly = i.y - (i.keepout_r_m || 0.2) - 0.08;
     } else if (i.kind === "robot_start") {
       const n = Math.max(0, parseInt(String(i.robot_id).slice(-2), 10) - 1 || 0);
       g.style.setProperty("--c", ROBOT_COLOR[n % 4]);
@@ -102,7 +111,7 @@ window.MapCore = (() => {
 
   function draw(svg, doc, opts = {}) {
     const f = frame(svg, doc, opts);
-    const order = ["work", "target", "material", "obstacle", "wall", "storage", "hopper", "bucket", "robot_start"];
+    const order = ["work", "target", "material", "obstacle", "wall", "storage", "hopper", "bucket", "spotter", "robot_start"];
     [...doc.items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
       .forEach((i) => drawItem(f, i, { selected: opts.selected === i.id, labels: opts.labels }));
     return f;
