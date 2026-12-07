@@ -7,7 +7,7 @@
 // Wi-Fi / broker credentials go in secrets.h (git-ignored, copy secrets.example.h).
 #pragma once
 
-#define DGA_VERSION "0.4.3-a4"
+#define DGA_VERSION "0.4.4-a4"
 
 // ---------------------------------------------------------------- gait backend (dg_gait)
 //   DGA_GAIT_DRY      : NO servo signal. Motion commands run the full state machine; the gait output is only
@@ -18,7 +18,7 @@
 //                       Build fails on purpose when the library is missing.
 #define DGA_GAIT_DRY 0
 #define DGA_GAIT_HIWONDER 1
-#define DGA_GAIT DGA_GAIT_DRY
+#define DGA_GAIT DGA_GAIT_HIWONDER
 #define DGA_GAIT_CORE 1
 #define DGA_GAIT_PRIO 7                 // below control (10), above sensor (5)
 #define DGA_GAIT_STACK 4096
@@ -26,6 +26,9 @@
 // HIWONDER: dgbridge move(step_mm, turn_deg) -> quad_kinematics move(speed_x = step * S, angle_rate = turn * T deg/s).
 // The vendor MechDog::move() takes (speed_x, angle_rate deg/s); whether MicroPython move(step, turn) used the same
 // numbers is UNVERIFIED -> 1.0 until P4/P5 measure it (turns stop on the gyro anyway; distance is judged by pose).
+// SET_POSTURE body height range [mm] = the factory MicroPython set_posture limits (control_timing ct_config)
+#define DGA_POSTURE_MIN_MM -25
+#define DGA_POSTURE_MAX_MM 15
 #define DGA_GAIT_STEP_SCALE 1.0f
 #define DGA_GAIT_TURN_SCALE 1.0f
 
@@ -80,6 +83,12 @@
 #define DGA_IMU_ADDR 0x6A
 #define DGA_IMU_ADDR_ALT 0x6B
 #define DGA_SONAR_ADDR 0x77
+// Battery (12-02): factory Battery_power() = ADC(34), ATTN_11DB, read_uv / 1000 * 4 [mV] (decoded from the image).
+#define DGA_BATT_PIN 34
+#define DGA_BATT_DIVIDER 4.0f           // board divider 1/4 (factory formula); recheck against a multimeter
+#define DGA_BATT_SAMPLES 16             // averaged per reading (~1 ms)
+#define DGA_BATT_PERIOD_MS 1000         // one reading per second (telemetry is 5 Hz: the value is reused)
+#define DGA_BATT_MIN_MV 3000            // below this the pin sees no pack (USB power only): send null
 #define DGA_IMU_RETRY_MS 5000
 // rates: ACTIVE = a command runs or is pending (dgbridge: gyro every 20 ms cycle, sonar every sonar_ms 100,
 // roll/pitch every imu_ms 200). IDLE = A-3 verified 5 Hz (dgbridge idle2: 400 / 333 ms).

@@ -29,8 +29,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 KINDS = {"work": "작업구역", "material": "자재", "obstacle": "장애물", "target": "목표 시공 구역",
-         "wall": "벽·경계선", "bucket": "블레이드", "robot_start": "로봇 출발", "hopper": "호퍼", "storage": "Stockpile Area"}
-POSE_KINDS = ("bucket", "robot_start", "hopper", "storage")
+         "wall": "벽·경계선", "bucket": "블레이드", "robot_start": "로봇 출발", "hopper": "호퍼", "storage": "Stockpile Area",
+         "spotter": "스포터 (고정)"}
+POSE_KINDS = ("bucket", "robot_start", "hopper", "storage", "spotter")
 POSE_WIDTH = {"bucket": 0.3, "hopper": 0.24, "storage": 0.4}   # width_m 기본값
 AREA_KINDS = ("work", "material", "obstacle", "target")
 SHAPES = {"rect", "polygon", "circle", "polyline", "pose"}
@@ -77,8 +78,10 @@ def clean_item(i: dict) -> dict:
             out["width_m"] = _f(i.get("width_m", POSE_WIDTH[kind]))
             if out["width_m"] <= 0:
                 raise ValueError("폭이 0")
-        if kind == "robot_start":
+        if kind in ("robot_start", "spotter"):
             out["robot_id"] = str(i.get("robot_id") or "")[:20]
+        if kind == "spotter":   # 12-03: 움직이지 않는 관찰 로봇 자리 (지도에 고정 장애물로 들어감)
+            out["keepout_r_m"] = _f(i.get("keepout_r_m", 0.2))
     if kind == "target" and i.get("material_type") in MATERIAL_TYPES:   # 이 자리에 가져다 둘 자재 (planner.py)
         out["material_type"] = i["material_type"]
     if (kind in ("wall",) and shape != "polyline") or (kind in POSE_KINDS and shape != "pose") \
@@ -117,6 +120,23 @@ def doc_extras(doc: dict) -> dict:
         ex["concept"] = c
     if doc.get("haul_plan"):
         ex["haul_plan"] = clean_plan(doc["haul_plan"])
+    # 12-02 도면 입력 흐름: 목적지 성공 반경 [m] (자재 중심이 목적지 중심에서 이 거리 안이면 성공) + Gemini 근거
+    if doc.get("success_radius_m") is not None:
+        r = _f(doc["success_radius_m"])
+        if not 0.05 <= r <= 2.0:
+            raise ValueError("success_radius_m 범위 0.05~2.0")
+        ex["success_radius_m"] = r
+    if doc.get("site_layout"):   # 12-02 v2: 시연맵 고정 배치 + 확정 계획 (site.json 기반, JSON 그대로 · 64 KB 제한)
+        lay = doc["site_layout"]
+        if not isinstance(lay, dict) or len(json.dumps(lay, ensure_ascii=False)) > 65536:
+            raise ValueError("site_layout 형식")
+        ex["site_layout"] = lay
+    if doc.get("site_plan"):
+        sp = doc["site_plan"]
+        ex["site_plan"] = {"summary": str(sp.get("summary", ""))[:400], "model": str(sp.get("model", ""))[:60],
+                           "notes": [{"id": str(n.get("id", ""))[:40], "name": str(n.get("name", ""))[:40],
+                                      "reason": str(n.get("reason", ""))[:160]} for n in (sp.get("notes") or [])[:10]],
+                           "warnings": [str(w)[:160] for w in (sp.get("warnings") or [])[:20]]}
     return ex
 
 
@@ -200,6 +220,9 @@ def validate(doc: dict) -> dict:
     zones = [(i, polygon_of(i)) for i in items if i["kind"] in ("work", "target")]
     for a in range(len(zones)):
         for b in range(a + 1, len(zones)):
+            kinds = {zones[a][0]["kind"], zones[b][0]["kind"]}
+            if kinds == {"work", "target"} and doc.get("site_layout"):
+                continue    # 고정 배치 도면: 목적지는 정리 끝난 토공 구역 위에 둠 (토공 → 자재 순서)
             if overlap(zones[a][1], zones[b][1]):
                 errors.append(f"{name(zones[a][0])} 와 {name(zones[b][0])} 가 겹침")
     obstacles = [(i, polygon_of(i)) for i in items if i["kind"] == "obstacle"]
@@ -212,6 +235,8 @@ def validate(doc: dict) -> dict:
     for i in items:
         if i["kind"] in ("hopper", "storage"):
             for o, poly in obstacles:
+                if i["kind"] == "hopper" and str(o["id"]).startswith("hopper-box"):
+                    continue    # 호퍼 자신의 옆 상자 (고정 배치 도면이 정적 장애물로 넣음)
                 if overlap(pose_corners(i), poly):
                     errors.append(f"{name(i)} 이(가) 장애물 {o['name']} 와 겹침")
     starts = [i for i in items if i["kind"] == "robot_start"]
@@ -247,7 +272,7 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
            "name": doc["name"], "timestamp": now_iso(), "frame": "origin bottom-left, x right, y up, metres, heading ccw from +x",
            "width_m": doc["width_m"], "height_m": doc["height_m"],
            "zones": [], "materials": [], "obstacles": [], "walls": [], "bucket": None, "robot_starts": [],
-           "hoppers": [], "storages": []}
+           "hoppers": [], "storages": [], "spotters": []}
     for i in doc["items"]:
         k = i["kind"]
         if k in ("work", "target"):
@@ -268,12 +293,23 @@ def to_message(map_id: str, v: int, doc: dict) -> dict:
             out[k + "s"].append({f"{k}_id": i["id"], "name": i["name"], "x_m": i["x"], "y_m": i["y"],
                                  "heading_deg": i["heading_deg"], "width_m": i["width_m"],
                                  "footprint": [[round(x, 3), round(y, 3)] for x, y in pose_corners(i)]})
+        elif k == "spotter":              # 고정 스포터: 자리 + 그 둘레를 장애물로 (다른 로봇 경로가 피함)
+            r = float(i.get("keepout_r_m", 0.2))
+            out["spotters"].append({"robot_id": i.get("robot_id"), "name": i["name"], "x_m": i["x"], "y_m": i["y"],
+                                    "heading_deg": i["heading_deg"], "keepout_r_m": r, "stationary": True})
+            sq = [[round(i["x"] + sx * r, 3), round(i["y"] + sy * r, 3)] for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            out["obstacles"].append({"obstacle_id": i["id"], "name": i["name"], "shape": "polygon", "polygon": sq,
+                                     "center": [i["x"], i["y"]]})
         elif k == "robot_start":
             out["robot_starts"].append({"robot_id": i["robot_id"], "x_m": i["x"], "y_m": i["y"],
                                         "heading_rad": round(math.radians(i["heading_deg"]), 4)})
     if doc.get("haul_plan"):              # 도면 지도의 작업 계획 (추가 필드, 기존 필드는 그대로)
         out["concept"] = doc.get("concept")
         out["work_plan"] = doc["haul_plan"]
+    if doc.get("site_layout"):            # 공정 엔진(대형·거치대·배출 구역·호퍼 절차)·가상 로봇(대기 자리)이 읽음
+        out["site_layout"] = doc["site_layout"]
+    if doc.get("success_radius_m") is not None:   # 도면 입력 흐름: 목적지 원 반경 (공정 엔진이 도착 판정에 씀)
+        out["success_radius_m"] = doc["success_radius_m"]
     return out
 
 

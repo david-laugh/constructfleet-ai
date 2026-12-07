@@ -23,7 +23,9 @@
 | 항목 | 값 |
 |---|---|
 | 클래스 | ball, doll, robot, material, cone, box, **blade** |
-| 사진 | 학습 1,124 / 검증 198 / 시험 323 |
+| 데이터셋 | `parkyeoreum-project-1-export.zip` (Edge Impulse에서 내보낸 파일, 사진 2,401장). 실제 사진 1,645장만 썼다. 끈 사진 71장(11-18 첫 촬영)과 합성 사진 685장은 쓰지 않았다 |
+| 사진 | 학습 1,124 / 검증 198 / 시험 323 (Edge Impulse Training 1,322장을 seed 0으로 나눠 15 %를 검증으로, Testing 323장을 시험으로) |
+| 박스 | 3,530개: ball 1,207 · cone 597 · doll 513 · material 435 · box 343 · blade 228 · robot 207 (시험 정답 676개) |
 | blade 박스 | 학습 157 / 검증 25 / 시험 46 |
 | 세그멘테이션 라벨 | SAM 2.1로 자동 생성. 물체 3,530개 모두 변환했고 실패는 0개였다 (blade 228개 포함). 사람 검토 전이다 |
 | 환경 | PyTorch 2.7.1 + CUDA 12.8, Ultralytics 8.4.223, RTX 3050 |

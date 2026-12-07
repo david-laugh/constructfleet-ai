@@ -53,7 +53,7 @@ def _core_defaults() -> dict:
 
 
 def test_defaults_match_production_micropython_bridge():
-    assert _define("DGA_VERSION") == '"0.4.3-a4"'
+    assert _define("DGA_VERSION") == '"0.4.4-a4"'   # 0.4.4: battery_mv from GPIO34 (12-02)
     assert _define("DGA_TICK_MS") == "20"          # dgbridge CFG loop_ms
     assert _define("DGA_MQTT_KEEPALIVE_S") == "5"  # dgmqtt KEEPALIVE_S
     assert _define("DGA_SEEN_MAX") == "8" and _define("DGA_TTL_DEFAULT_MS") == "1000"  # dgmqtt SEEN_MAX, ttl default
@@ -108,7 +108,18 @@ def test_telemetry_has_every_field_the_pc_reads():
     st = net[net.index("static int build_status"):]
     for k in ("connection", "node", "bridge", "boot_id", "session_id", "estop", "mode"):
         assert f'\\"{k}\\":' in st, k
-    assert "battery_mv\\\":null" in body  # pin unconfirmed: never a made-up value
+    # 12-02: battery_mv = GPIO34 x 4 (dg_battery); -1 (no pack seen) is still sent as null, never a made-up value
+    assert 'b.add("null")' in body and "n.battery_mv >= 0" in body
+
+
+def test_battery_matches_factory_formula():
+    """Decoded from MechDog_260306 Hiwonder: ADC(34), ATTN_11DB, Battery_power() = int(read_uv() / 1000 * 4) mV."""
+    assert (_define("DGA_BATT_PIN"), _define("DGA_BATT_DIVIDER")) == ("34", "4.0f")
+    src = re.sub(r"//.*", "", (SK / "dg_battery.cpp").read_text(encoding="utf-8"))
+    assert "ADC_11db" in src and "analogReadMilliVolts(DGA_BATT_PIN)" in src
+    assert "mv = -1" in src and "> 9999" in src          # unknown -> null; at most 4 digits (payload size)
+    net = (SK / "dg_net.cpp").read_text(encoding="utf-8")
+    assert "battery_mv()};" in net        # telemetry NetInfo gets the measured value
 
 
 def test_mqtt_buffer_holds_largest_message():

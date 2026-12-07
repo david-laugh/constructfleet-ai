@@ -2,8 +2,9 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ConstructFleet AI · 현장 관제</title>
+<link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -11,10 +12,6 @@
 <header>
   <div class="head-left">
     <h1>ConstructFleet AI <small>현장 관제 · MechDog</small></h1>
-    <nav class="modes" role="tablist">
-      <button class="mode on" data-mode="monitor" role="tab">관제</button>
-      <button class="mode" data-mode="editor" role="tab">지도 편집</button>
-    </nav>
   </div>
   <div class="badges">
     <span id="wsBadge" class="badge">서버 연결 중</span>
@@ -22,6 +19,16 @@
     <span id="llmBadge" class="badge">LLM ?</span>
   </div>
 </header>
+
+<!-- 로봇 상세 정보 (조회 전용, app.js openRobot). 배경은 정지 막대(#mbar) 아래에 깔려 정지 터치를 막지 않음 -->
+<div id="rdBack" class="rd-back hidden">
+  <div class="rd" role="dialog" aria-modal="true" aria-labelledby="rdTitle">
+    <header class="rd-head"><span id="rdIcon" class="rd-icon"></span><div class="rd-tt"><b id="rdTitle"></b><span id="rdId" class="muted"></span></div>
+      <button id="rdClose" class="rd-x" type="button" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z"/></svg></button></header>
+    <div id="rdBody" class="rd-body"></div>
+    <footer class="rd-foot"><button id="rdDone" type="button">닫기</button></footer>
+  </div>
+</div>
 
 <!-- 모바일: 정지·음성 버튼을 위에 고정 (app.js 가 좁은 화면에서 버튼을 이 막대로 옮김) -->
 <div id="mbar" aria-label="정지와 음성"></div>
@@ -44,6 +51,11 @@
   <h2 class="m-only">작업 진척</h2>
   <div class="stage-row" id="stages"></div>
   <div id="stageText" class="muted">공정 상태 없음</div>
+  <div id="procDetail" class="proc-detail hidden">
+    <div id="subSteps" class="sub-steps"></div>
+    <div class="proc-meta"><div id="procRoles" class="proc-roles"></div><div id="procZones" class="proc-zones"></div></div>
+    <details class="proc-log-box"><summary>상태 전이 기록 <span id="procLogN" class="muted"></span></summary><ol id="procLog" class="proc-log"></ol></details>
+  </div>
   <ol id="planView" class="plan-view m-only"></ol>
 </section>
 
@@ -57,6 +69,8 @@
     <h2>
       <span class="seg" role="tablist"><button class="on" data-view="twin" role="tab">현장 트윈</button><button data-view="cam" role="tab">카메라</button></span>
       <span id="twinInfo" class="twin-info"></span>
+      <button id="siteRe" class="secondary small-btn hidden" title="다른 도면으로 바꾸기">지도 다시 입력</button>
+      <input id="siteFile" type="file" accept="image/png,image/jpeg,image/svg+xml,.png,.jpg,.jpeg,.svg" hidden>
       <span class="cam-actions hidden" id="camActions"><button id="camAllOn" class="secondary small-btn">모두 켜기</button><button id="camAllOff" class="secondary small-btn">모두 끄기</button></span>
     </h2>
     <div id="twinView" class="twin-wrap">
@@ -102,92 +116,12 @@
   </section>
 </main>
 
-<main id="editor" class="editor hidden">
-  <!-- 왼쪽: 지도 관리 -->
-  <section class="card ed-maps">
-    <h2>지도 <button id="mapNew" class="small-btn">+ 새 지도</button></h2>
-    <ul id="mapList" class="map-list"></ul>
-    <h2 class="mt">도면에서 새 지도</h2>
-    <div class="concepts">
-      <button class="small-btn concept" data-concept="datacenter">데이터센터</button>
-      <button class="small-btn concept" data-concept="pavilion">파빌리온</button>
-      <button class="small-btn concept" data-concept="warehouse">웨어하우스</button>
-    </div>
-    <label class="file-btn small-btn dwg-up"><input id="dwgFile" type="file" accept="image/png,image/jpeg,image/svg+xml">도면 이미지 올리기</label>
-    <div class="muted small">도면 테두리 = 현장 경계 3.05 × 2.73 m · PNG·JPG·SVG</div>
-    <h2 class="mt">버전 <span id="verName" class="muted"></span></h2>
-    <ul id="verList" class="ver-list"></ul>
-    <div class="ed-actions">
-      <button id="mapSave" class="primary-btn">저장 <small>Ctrl+S</small></button>
-      <button id="mapApply" class="apply">현재 지도로 적용</button>
-    </div>
-    <div id="mapStatus" class="muted small status"></div>
-  </section>
-
-  <!-- 가운데: 도구 + 캔버스 -->
-  <section class="card ed-canvas">
-    <div class="toolbar">
-      <div class="tools" id="tools">
-        <button data-tool="select" class="tool on" title="선택·이동 (S)">선택</button>
-        <span class="tsep"></span>
-        <button data-tool="work" class="tool" title="작업구역"><i class="sw" style="--c:#3987e5"></i>작업구역</button>
-        <button data-tool="material" class="tool" title="자재"><i class="sw" style="--c:#c98500"></i>자재</button>
-        <button data-tool="obstacle" class="tool" title="장애물"><i class="sw" style="--c:#e66767"></i>장애물</button>
-        <button data-tool="target" class="tool" title="목표 시공 구역"><i class="sw" style="--c:#199e70"></i>목표 시공</button>
-        <span class="tsep"></span>
-        <button data-tool="wall" class="tool" title="벽·경계선 (선)"><i class="sw line" style="--c:#c3c2b7"></i>벽</button>
-        <button data-tool="bucket" class="tool" title="블레이드 (I 자, 미는 방향 포함)"><i class="sw" style="--c:#d95926"></i>블레이드</button>
-        <button data-tool="hopper" class="tool" title="호퍼 적재소 (양옆 상자 + 병, 지나가는 방향 포함)"><i class="sw" style="--c:#e8b923"></i>호퍼</button>
-        <button data-tool="storage" class="tool" title="Stockpile Area: ㄷ 자, 실어 온 재료를 붓는 곳 (입구 방향 포함)"><i class="sw" style="--c:#d55ca5"></i>Stockpile Area</button>
-        <button data-tool="robot_start" class="tool" title="로봇 출발 위치"><i class="sw round" style="--c:#9085e9"></i>로봇 출발</button>
-      </div>
-      <div class="shapes" id="shapes">
-        <button data-shape="rect" class="shape on" title="사각형">▭</button>
-        <button data-shape="polygon" class="shape" title="다각형 (점 찍고 더블클릭으로 끝)">⬠</button>
-        <button data-shape="circle" class="shape" title="원 (가운데에서 끌기)">◯</button>
-      </div>
-      <div class="tb-right">
-        <button id="undo" class="icon-btn" title="되돌리기 (Ctrl+Z)">↶</button>
-        <button id="redo" class="icon-btn" title="다시 하기 (Ctrl+Y)">↷</button>
-        <label class="snap"><input id="snapOn" type="checkbox" checked> 5 cm 맞춤</label>
-      </div>
-    </div>
-    <div class="canvas-wrap"><svg id="edSvg" aria-label="지도 편집"></svg></div>
-    <div class="canvas-foot"><span id="edHint" class="muted small"></span><span id="edCursor" class="muted small coord">—</span></div>
-  </section>
-
-  <!-- 오른쪽: 지도 설정·선택 항목·검사 -->
-  <section class="card ed-props">
-    <h2>지도 설정</h2>
-    <div class="form">
-      <label>이름 <input id="mName" type="text" maxlength="40"></label>
-      <div class="two">
-        <label>가로 m <input id="mW" type="number" min="0.2" max="20" step="0.1"></label>
-        <label>세로 m <input id="mH" type="number" min="0.2" max="20" step="0.1"></label>
-      </div>
-      <div class="bg-row">
-        <label class="file-btn small-btn"><input id="bgFile" type="file" accept="image/png,image/jpeg,image/svg+xml">배경 이미지</label>
-        <button id="bgClear" class="small-btn secondary">배경 없음</button>
-        <label class="snap"><input id="bgShow" type="checkbox" checked> 보이기</label>
-      </div>
-      <div id="bgNote" class="muted small"></div>
-      <button id="planAi" class="small-btn" title="배경 PNG(건물 도면)를 Gemini 가 읽고 나무 자재 3·자재 박스 2·투하 구역 2 안에서 둘 자리를 고릅니다 (초안)">도면으로 자재 배치 (Gemini)</button>
-      <div id="planNote" class="muted small plan-note"></div>
-    </div>
-    <h2 class="mt">선택 항목</h2>
-    <div id="propBox" class="form props"><div class="muted small">지도에서 항목을 누르세요</div></div>
-    <h2 class="mt">작업 계획</h2>
-    <div id="planBox" class="form plan"></div>
-    <h2 class="mt">검사 <span id="chkBadge" class="chk"></span></h2>
-    <ul id="chkList" class="chk-list"></ul>
-  </section>
-</main>
 </div>
 
 <script src="/static/map-core.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/twin.js"></script>
-<script src="/static/editor.js"></script>
+<script src="/static/assistant.js"></script>
 <script src="/static/nav.js"></script>
 </body>
 </html>

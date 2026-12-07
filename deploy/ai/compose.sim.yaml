@@ -1,0 +1,39 @@
+# =============================================================================
+# ConstructFleet AI — SIMULATION overlay for the Central AI Server (12-02 day-2 rehearsal without real robots).
+#
+# Same images and services as compose.yaml (gateway, TLS proxy, MQTT, ai-fleet MAPPO+A* hybrid, dashboard); only:
+#   * ai-fleet: --sim-robots all  -> poses from the virtual robots' telemetry (no camera / SLAM / AprilTag)
+#               --process-link    -> the coordinator FSM on the Bridge (process_live.py --sim) drives the fleet
+#               no --mission-control (one mission owner: the FSM), no SLAM containers
+#   * CF_SIM_NAV_POLICY = track (default: A* plan + path-return tracking) | astar | hybrid: 12-02 run 1 with hybrid stopped at P1-03b (MAPPO dithering /
+#     supervisor SAFETY_STOP with teammates 0.4 m apart in the formation start row)
+#   * source mounted read-only so the rehearsal runs the working tree without rebuilding the images
+# Every motion still goes AI proposal -> gateway -> TLS -> Bridge uplink -> ActionGate -> robot MQTT.
+#
+#   CF_ROBOTS=mechdog-01,mechdog-02,mechdog-03,mechdog-04 CF_REMOTE_EXEC=$CF_ROBOTS \
+#   docker compose -f deploy/ai/compose.yaml -f deploy/ai/compose.sim.yaml --env-file deploy/ai/.env \
+#       up -d ai-mqtt ai-gateway ai-tls-proxy ai-fleet dashboard
+# (deploy/sim/run_sim.py does this and starts the Bridge side.)
+# =============================================================================
+services:
+  ai-gateway:
+    volumes:
+      - ../../services/localization/src:/app/src:ro
+
+  ai-fleet:
+    command: >-
+      python -m localization.nav.live_fleet --host ai-mqtt --port 1883 --robots ${CF_ROBOTS}
+      --blueprint ${CF_BLUEPRINT} --observe-only --remote-exec ${CF_REMOTE_EXEC} --confirm-motion
+      --gateway http://ai-gateway:8180 --nav-policy ${CF_SIM_NAV_POLICY:-track} --nav-checkpoint ${CF_NAV_CHECKPOINT}
+      --layout ${CF_MARKER_LAYOUT} --view-port 8099 --exec-ref odom
+      --sim-robots all --process-link
+    volumes:
+      - ../../services/localization/src:/app/src:ro
+    depends_on: !reset
+      ai-gateway: {condition: service_healthy}
+    healthcheck:
+      start_period: 30s
+
+  dashboard:
+    volumes:
+      - ../../services/dashboard/dashboard:/app/dashboard:ro

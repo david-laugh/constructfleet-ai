@@ -28,6 +28,7 @@ from dashboard.fall import FALL_DEG, RECOVER_DEG, FallWatch
 from dashboard import scenario as scn
 from dashboard.maps import MapStore, to_message, validate
 from dashboard.planner import GeminiPlanner, decode_image
+from dashboard import site_flow
 from dashboard.voice import LABELS, interpret, make_llm
 
 HERE = Path(__file__).resolve().parent
@@ -58,8 +59,14 @@ class Dashboard:
         fall_deg = float(cfg.get("fall_deg", FALL_DEG))   # robots.json 에서 바꿀 수 있음
         self.falls = {rid: FallWatch(fall_deg, min(RECOVER_DEG, fall_deg - 10)) for rid in self.robot_ids}
         self.process: dict | None = None
+        self.process_log: list[dict] = []          # 공정 상태 전이 기록 (상태가 바뀐 메시지만, 최근 60개)
         self.poses: dict[str, dict] = {}
+        self.sim: dict = {"world": None, "truth": None}   # 시뮬레이션 (localization.sim_site / process_live --sim)
         self.maps = MapStore(DATA / "maps")
+        # 12-02 도면 입력 흐름: 서버가 켜진 뒤 '지도 입력' 으로 올린 도면만 현장 트윈에 보인다 (처음엔 빈 화면)
+        self.site = site_flow.load_site()
+        self.site_map: dict | None = None          # {"map_id", "v", "planned"}
+        self.site_busy = False                     # Gemini 분석 중 (중복 시작 막기)
         self.clients: set[web.WebSocketResponse] = set()
         self.history: list[dict] = []
         self.mqtt_ok = False
@@ -103,7 +110,8 @@ class Dashboard:
                          ("dogistics/runs/+/event", 1), ("dogistics/runs/+/track", 0), ("dogistics/runs/+/meta", 1),
                          ("dogistics/mission/state", 1), ("dogistics/mission/preflight", 1),
                          ("dogistics/mission/world", 0), ("dogistics/mission/start_result", 1),
-                         (f"{ROBOT_PREFIX}/+/detections", 0)]
+                         (f"{ROBOT_PREFIX}/+/detections", 0),
+                         ("dogistics/sim/world", 1), ("dogistics/sim/truth", 0)]
                         + ([(f"{self.scn.settings.topic_prefix}/{self.scn.settings.robot_id}/command/result", 0)] if self.scn else []))
         self._call(self._set_mqtt, ok, str(rc))
 
@@ -128,6 +136,11 @@ class Dashboard:
         self.broadcast({"type": "mqtt", "ok": ok})
 
     def _handle(self, topic: str, data: dict):
+        if topic.startswith("dogistics/sim/"):            # 시뮬레이션 전용: 가상 현장 (자재·잔재) · 실제 위치
+            key = topic.rsplit("/", 1)[-1]
+            self.sim[key] = data
+            self.broadcast({"type": f"sim_{key}", "data": data})
+            return
         if topic.endswith("/detections"):                # YOLO worker (object-detection.v1, one object per message)
             self.broadcast({"type": "detection", "data": data})
             return
@@ -145,6 +158,10 @@ class Dashboard:
             self.broadcast({"type": f"mission_{key}", "data": data})
             return
         if topic == T_PROCESS:
+            prev = self.process or {}
+            if data.get("state_id") != prev.get("state_id") or data.get("status") != prev.get("status"):
+                self.process_log = (self.process_log + [{k: data.get(k) for k in (
+                    "timestamp", "state_id", "state_name", "previous_state_id", "status", "reason", "zone_id", "roles")}])[-60:]
             self.process = data
             self.broadcast({"type": "process", "data": data})
             return
@@ -308,6 +325,10 @@ class Dashboard:
                       f"[{who}] 재개 → 지시 {'전송' if ok else '실패'}, 정지 해제 {len(cleared)}/{len(self.robot_ids)}대"
                       + ("" if all(self.is_online(r) for r in self.robot_ids) else
                          f" · 연결 안 됨: {'·'.join(self.name(r) for r in self.robot_ids if not self.is_online(r))}"))
+        elif command == "start" and not self.site_map:
+            self.note("warn", f"[{who}] 작업 시작: 도면이 없습니다 — 현장 트윈의 '지도 입력' 으로 도면을 먼저 올리세요")
+        elif command == "start" and not self.site_map.get("planned"):
+            asyncio.ensure_future(self.plan_then_start(source, text, who))
         elif command in ("start", "approve", "pause"):
             ok = self.site_order(command, source, text)
             self.note("info" if ok else "warn", f"[{who}] {label} → {'전송' if ok else '전송 실패 (MQTT 끊김)'}")
@@ -370,7 +391,8 @@ class Dashboard:
         return {"type": "hello", "config": {k: v for k, v in self.cfg.items()},
                 "llm": bool(self.llm and self.llm.available), "mqtt": self.mqtt_ok,
                 "robots": {rid: self._robot_view(rid) for rid in self.robot_ids},
-                "process": self.process, "poses": self.poses, "map": self.active_map(), "log": self.history[-50:],
+                "process": self.process, "process_log": self.process_log, "poses": self.poses, "sim": self.sim,
+                "site": self.site_view(), "map": self.display_map(), "log": self.history[-50:],
                 "scenario": self.scn.view() if self.scn else None}
 
     async def ws_handler(self, request: web.Request) -> web.WebSocketResponse:
@@ -405,7 +427,12 @@ class Dashboard:
             if self.scn and it.command and (it.command in ("start", "resume", "cancel") or it.command in self.scn_quick):
                 it.force_immediate = True   # 시험 동작 모드: 말하면 바로 (멈춤은 늘 바로)
             ms = round((time.perf_counter() - t0) * 1000, 1)
-            self.note("voice", f"음성 \"{text}\" → {it.to_dict()['label'] or '명령 아님'} ({it.via}"
+            d = it.to_dict()
+            src = "입력" if req.get("input") == "text" else "음성"
+            what = d["label"] or ""
+            if d.get("query_label"):
+                what = (what + " + " if what else "") + d["query_label"] + " (화면만, 로봇 명령 아님)"
+            self.note("voice", f"{src} \"{text}\" → {what or '명령 아님'} ({it.via}"
                                f"{', ' + it.note if it.note else ''})")
             await ws.send_str(json.dumps({"type": "interpretation", **it.to_dict(), "uid": uid, "ms": ms}, ensure_ascii=False))
             if it.command and it.immediate:
@@ -429,6 +456,126 @@ class Dashboard:
                 self.broadcast({"type": "robot", "robot_id": rid, "data": self._robot_view(rid)})
 
     # ------------------------------------------------------------ 지도 관리 (여러 지도 + 버전)
+    def display_map(self) -> dict | None:
+        """현장 트윈에 보일 지도: '지도 입력' 으로 올린 도면 지도 (없으면 None = 빈 화면)."""
+        if not self.site_map:
+            return None
+        try:
+            got = self.maps.get(self.site_map["map_id"], self.site_map["v"])
+            return {"map_id": got["map_id"], "v": got["v"], "doc": got["doc"]}
+        except KeyError:
+            return None
+
+    def site_view(self) -> dict:
+        return {"loaded": bool(self.site_map), "planned": bool(self.site_map and self.site_map.get("planned")),
+                "busy": self.site_busy, "width_m": self.site["width_m"], "height_m": self.site["height_m"],
+                "success_radius_m": self.site["success_radius_m"]}
+
+    def process_running(self) -> bool:
+        p = self.process or {}
+        sid = str(p.get("state_id") or "")
+        return sid[:2] in ("P1", "P2", "P3", "P4", "P5", "P7") and p.get("status") not in ("done", "waiting_operator")
+
+    def _apply_site(self, map_id: str, v: int, planned: bool) -> bool:
+        got = self.maps.apply(map_id, v)
+        if not got["check"]["ok"]:
+            self.note("warn", "도면 지도 적용 거절: " + "; ".join(got["check"]["errors"]))
+            return False
+        sent = self.publish(T_BLUEPRINT, to_message(got["map_id"], got["v"], got["doc"]), qos=1, retain=True)
+        self.site_map = {"map_id": map_id, "v": v, "planned": planned}
+        self.broadcast({"type": "map", "map": self.display_map()})
+        self.broadcast({"type": "site", "data": self.site_view()})
+        if not sent:
+            self.note("warn", "도면 지도 전송 실패 (MQTT 끊김) — 다시 입력하세요")
+        return sent
+
+    async def api_site_drawing(self, r: web.Request) -> web.Response:
+        """'지도 입력': 도면 이미지(테두리 = 현장 크기) → 도면 지도 만들고 적용. 로봇 출발 위치는 넣지 않는다."""
+        if self.process_running():
+            return web.json_response({"ok": False, "error": "작업 중에는 도면을 바꿀 수 없습니다 (정지·종료 후 다시)"}, status=409)
+        try:
+            b = await r.json()
+            image = str(b["image"])
+            decode_image(image)                                   # 형식·크기 검사 (PNG/JPEG, 15 MB 이하)
+            name = str(b.get("name") or "현장 도면")[:40]
+        except (KeyError, ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "error": f"도면 파일 형식 오류: {e}"}, status=400)
+        m = self.maps.create(name, self.site["width_m"], self.site["height_m"])
+        saved = self.maps.save(m["map_id"], site_flow.drawing_doc(self.site, name), image=image, note="지도 입력 (도면)")
+        self._apply_site(saved["map_id"], saved["v"], planned=False)
+        self.note("info", f"지도 입력: {name} ({self.site['width_m']} × {self.site['height_m']} m). '작업 시작' 때 Gemini 가 자재 목적지를 정합니다")
+        return web.json_response({"ok": True, "map_id": saved["map_id"], "v": saved["v"]})
+
+    async def api_site_replan(self, r: web.Request) -> web.Response:
+        """12-03 '도면 다시 만들기': 지금 도면 이미지로 고정 배치(site.json: 스포터·로봇 시작 자리·박스 1개)를 새로 깔고
+        Gemini 목적지를 다시 받아 적용한다. 작업 시작 명령은 보내지 않는다 (로봇 이동 없음)."""
+        if self.process_running():
+            return web.json_response({"ok": False, "error": "작업 중에는 도면을 바꿀 수 없습니다 (정지·종료 후 다시)"}, status=409)
+        if not self.site_map:                             # 대시보드 재시작 뒤: 적용 중인 도면 지도를 씀
+            act = self.active_map()
+            if act and act["doc"].get("background_kind") == "drawing" and act["doc"].get("background"):
+                self.site_map = {"map_id": act["map_id"], "v": act["v"], "planned": True}
+        if not self.site_map:
+            return web.json_response({"ok": False, "error": "먼저 '지도 입력'으로 도면을 넣어 주세요"}, status=400)
+        self.site = site_flow.load_site()                 # site.json 변경(스포터·시작 자리·박스 1개) 반영
+        sm = self.site_map
+        old = self.maps.get(sm["map_id"], sm["v"])["doc"]
+        doc = site_flow.drawing_doc(self.site, old.get("name") or "현장 도면")
+        doc["background"] = old.get("background")
+        saved = self.maps.save(sm["map_id"], doc, note="도면 다시 만들기 (고정 배치 새로)")
+        if not self._apply_site(saved["map_id"], saved["v"], planned=False):
+            return web.json_response({"ok": False, "error": "도면 지도 적용 거절"}, status=400)
+        asyncio.get_running_loop().create_task(self.plan_then_start("replan", None, "도면 다시 만들기", start=False))
+        return web.json_response({"ok": True, "map_id": saved["map_id"], "v": saved["v"], "note": "Gemini 분석 시작 (시작 명령 없음)"})
+
+    async def plan_then_start(self, source: str, text: str | None, who: str, start: bool = True):
+        """작업 시작 (도면 지도, 목적지 아직 없음): Gemini → 목적지·자재 → 새 버전 적용 → 시작 지시."""
+        if self.site_busy:
+            self.note("warn", f"[{who}] 작업 시작: 이미 도면을 분석하고 있습니다")
+            return
+        self.site_busy = True
+        self.broadcast({"type": "site", "data": self.site_view()})
+        try:
+            sm = self.site_map
+            got = self.maps.get(sm["map_id"], sm["v"])
+            base = got["doc"]
+            self.note("info", f"[{who}] 작업 시작 → 도면을 Gemini 로 분석 중 (자재 목적지 정하기)")
+            if self.planner is None:
+                self.planner = GeminiPlanner()
+            if not self.planner.available:
+                self.note("warn", f"[{who}] 작업 시작 실패: {self.planner.error} — 시작하지 않았습니다")
+                return
+            img = self.maps.background(sm["map_id"], base["background"]).read_bytes()
+            t0 = time.monotonic()
+            try:
+                plan = await self.planner.plan(img, "image/png", base["width_m"], base["height_m"], [],
+                                               extra=site_flow.gemini_hint(self.site))
+            except RuntimeError as e:
+                self.note("warn", f"[{who}] 작업 시작 실패: 도면 분석 실패 ({e}) — 시작하지 않았습니다")
+                return
+            doc, warns = site_flow.planned_doc(self.site, base, plan)
+            goals = [i for i in doc["items"] if i["kind"] == "target"]
+            if not goals:
+                self.note("warn", f"[{who}] 작업 시작 실패: Gemini 가 쓸 수 있는 목적지를 주지 않음 ({'; '.join(warns[:3])})")
+                return
+            saved = self.maps.save(sm["map_id"], doc, note=f"Gemini 목적지 {len(goals)}개 ({plan.get('model')})")
+            if not self._apply_site(saved["map_id"], saved["v"], planned=True):
+                return
+            self.note("info", f"도면 분석 완료 ({plan.get('model')}, {time.monotonic() - t0:.1f} s): 목적지 {len(goals)}개 — "
+                              + ", ".join(f"{g['name']} ({g['x'] + g['w'] / 2:.2f}, {g['y'] + g['h'] / 2:.2f}) m" for g in goals)
+                              + f" · 성공 = 목적지 반경 {self.site['success_radius_m']:.2f} m 안")
+            for w in warns[:5]:
+                self.note("warn", f"도면 분석: {w}")
+            if not start:
+                self.note("info", f"[{who}] 도면 교체 완료 — 작업 시작 명령은 보내지 않았습니다")
+                return
+            await asyncio.sleep(1.0)                       # site/blueprint 가 공정 엔진에 먼저 닿게
+            ok = self.site_order("start", source, text)
+            self.note("info" if ok else "warn", f"[{who}] 작업 시작 → {'전송' if ok else '전송 실패 (MQTT 끊김)'}")
+        finally:
+            self.site_busy = False
+            self.broadcast({"type": "site", "data": self.site_view()})
+
     def active_map(self) -> dict | None:
         act = self.maps.active()
         if not act:
@@ -557,6 +704,12 @@ class Dashboard:
         return web.Response(text=self.runs.events_csv(rid), content_type="text/csv",
                             headers={"Content-Disposition": f'attachment; filename="{rid}-events.csv"'})
 
+    async def api_sim_reset(self, _r: web.Request) -> web.Response:
+        """시뮬레이션 전용: 가상 로봇을 지도의 출발 위치로 되돌림 (실물 로봇은 이 토픽을 듣지 않음)."""
+        ok = self.publish("dogistics/sim/control", {"cmd": "reset", "timestamp": now_iso()})
+        self.note("info", "시뮬레이션: 가상 로봇을 출발 위치로 되돌림" if ok else "시뮬레이션 초기화 실패 (MQTT 끊김)")
+        return web.json_response({"ok": ok})
+
     async def api_mission(self, _r: web.Request) -> web.Response:
         return web.json_response({k: v for k, v in self.mission.items() if k != "world"} | {"mqtt": self.mqtt_ok})
 
@@ -614,6 +767,8 @@ def make_app(args) -> web.Application:
     app.router.add_get("/api/maps/{map_id}/bg/{name}", dash.api_map_bg)
     app.router.add_get("/api/active", dash.api_active)
     app.router.add_post("/api/plan", dash.api_plan)
+    app.router.add_post("/api/site/drawing", dash.api_site_drawing)
+    app.router.add_post("/api/site/replan", dash.api_site_replan)
     app.router.add_get("/mission", lambda _r: web.FileResponse(STATIC / "mission.html"))
     # ConstructFleet AI release: top tabs (static/nav.js) + cameras & perception + AI infrastructure
     app.router.add_get("/cameras", lambda _r: web.FileResponse(STATIC / "cameras.html"))
@@ -624,6 +779,7 @@ def make_app(args) -> web.Application:
     app.router.add_get("/api/runs/{run_id}", dash.api_run)
     app.router.add_get("/api/runs/{run_id}/events.csv", dash.api_run_csv)
     app.router.add_get("/api/mission", dash.api_mission)
+    app.router.add_post("/api/sim/reset", dash.api_sim_reset)
     app.router.add_post("/api/mission/control", dash.api_mission_control)
     app.on_startup.append(dash.on_startup)
     app.on_cleanup.append(dash.on_cleanup)

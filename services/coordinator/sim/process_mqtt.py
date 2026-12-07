@@ -246,7 +246,15 @@ class MqttEngine(pf.Engine):
                "process_id": "sim", "state_id": state, "previous_state_id": prev, "zone_id": self.zone,
                "status": status, "reason": why,
                "roles": {r.rid: r.role for r in self.w.robots.values() if r.role},
-               "zones_done": self.zones_done, "retry_count": self.retries}
+               "zones_done": self.zones_done, "retry_count": self.retries,
+               # 12-02 대시보드 표시용 (상태 이름은 process_flow.STATES 하나에서만 정의)
+               "state_name": pf.STATE_NAMES.get(state), "previous_state_name": pf.STATE_NAMES.get(prev),
+               "stage_states": [[sid, name] for sid, name in pf.STATES if sid[:2] == (state or "")[:2]
+                                and not (self.blade and sid in pf.PLANK_ONLY)],
+               "mission": getattr(self.w, "mission", None),
+               "zones_total": sorted(getattr(self.w, "zones", {}) or {}),
+               "hoppers_total": len(getattr(self.w, "hoppers", []) or []),
+               "rework": getattr(self, "rework", 0)}
         if self.blueprint_id:
             msg["blueprint_id"] = self.blueprint_id
         self.f.c.publish("dogistics/process/state", json.dumps(msg, ensure_ascii=False), qos=1, retain=True)
@@ -318,7 +326,7 @@ class MqttEngine(pf.Engine):
         if not self.wait_orders:
             return super().s_P0_01()
         self._wait(lambda: self.f.inbox.latest_blueprint() is not None,
-                   "site/blueprint 기다림 (대시보드 지도 편집에서 '현재 지도로 적용')")
+                   "site/blueprint 기다림 (대시보드 현장 트윈의 '지도 입력')")
         bp = self.f.inbox.latest_blueprint()
         self._apply(bp)
         self.go("P0-02a", f"site/blueprint 수신 ({bp.get('blueprint_id')})")

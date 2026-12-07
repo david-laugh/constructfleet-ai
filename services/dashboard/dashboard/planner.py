@@ -166,10 +166,10 @@ class GeminiPlanner:
     def available(self) -> bool:
         return self.client is not None
 
-    async def _ask(self, model: str, image: bytes, mime: str, width_m: float, height_m: float) -> dict:
+    async def _ask(self, model: str, image: bytes, mime: str, width_m: float, height_m: float, extra: str = "") -> dict:
         types = self._types
         text = (f"도면은 현장 지도 가로 {width_m:.2f} m × 세로 {height_m:.2f} m 에 맞춰 깔린다 "
-                f"(도면 비율이 달라도 늘려서 맞춘다). 자재 배치를 JSON 으로 답하라.")
+                f"(도면 비율이 달라도 늘려서 맞춘다). 자재 배치를 JSON 으로 답하라.") + (("\n" + extra) if extra else "")
         resp = await asyncio.wait_for(self.client.aio.models.generate_content(
             model=model,
             contents=[types.Part.from_bytes(data=image, mime_type=mime), text],
@@ -179,14 +179,14 @@ class GeminiPlanner:
         return json.loads(resp.text or "")
 
     async def plan(self, image: bytes, mime: str, width_m: float, height_m: float,
-                   existing: list[dict] | None = None) -> dict:
+                   existing: list[dict] | None = None, extra: str = "") -> dict:
         if not self.client:
             raise RuntimeError(self.error or "Gemini 없음")
         fails = []
         for model in dict.fromkeys([self.model, self.FALLBACK]):
             for wait in self.RETRY_WAIT_S + (None,):
                 try:
-                    data = await self._ask(model, image, mime, width_m, height_m)
+                    data = await self._ask(model, image, mime, width_m, height_m, extra)
                     return parse_plan(data, width_m, height_m, existing) | {"model": model, "tried": fails}
                 except asyncio.TimeoutError:
                     fails.append(f"{model} 시간 초과 ({self.timeout_s:.0f} s)")

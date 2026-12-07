@@ -1,0 +1,49 @@
+# =============================================================================
+# ConstructFleet AI — REAL robots, today's working tree (12-02 day-2 demo)
+#
+# Same services as compose.yaml; only:
+#   * source mounted read-only (gateway / ai-fleet / dashboard) so the demo runs the code validated in the simulation
+#     (work_motion path return, task relay in --process-link, drawing flow) without rebuilding the images
+#   * CF_LIVE_MISSION = --process-link (default: the coordinator FSM on the Bridge drives the fleet; Bridge uplink
+#     --fsm-source process) | --mission-control (dashboard mission tab: scan to localize, single / dual goal tests,
+#     hopper; Bridge uplink --fsm-source mission). One mission owner at a time.
+#   * ai-fleet: REAL poses (SLAM per robot via CF_SLAM_ARGS + AprilTag), --process-link (the coordinator FSM on the
+#     site Bridge drives the fleet, one mission owner -> no --mission-control), nav policy CF_LIVE_NAV_POLICY (default
+#     track = A* + path-return tracking, the policy used in the 12-02 simulation)
+# Every motion still goes AI proposal -> gateway -> TLS -> Bridge ActionGate -> robot MQTT, and only after a dashboard
+# start with operator confirm (--confirm-motion).
+#
+#   docker compose -f deploy/ai/compose.yaml -f deploy/ai/compose.live.yaml --env-file deploy/ai/.env \
+#       up -d ai-gateway ai-fleet dashboard slam-mechdog-01 slam-mechdog-02 slam-mechdog-03 slam-mechdog-04
+# =============================================================================
+services:
+  ai-gateway:
+    volumes:
+      - ../../services/localization/src:/app/src:ro
+
+  ai-fleet:
+    environment:
+      DG_CAMERA_STATUS_URL: http://ai-gateway:8180/status
+      DG_REPO_ROOT: /repo
+      DG_VIEW_BIND: 0.0.0.0
+      DG_MAX_REPROJ_PX: ${CF_MAX_REPROJ_PX:-2.0}   # marker fix: reprojection limit [px] (2.0 measured cameras)
+      DG_PLANAR_VS_FREE_PX: ${CF_PLANAR_VS_FREE_PX:-1.5}   # level-robot model vs free 6-DoF error margin [px]
+      DG_MAX_POS_STD_M: ${CF_MAX_POS_STD_M:-0.20}   # marker fix: max position std [m]
+    command: >-
+      python -m localization.nav.live_fleet --host ai-mqtt --port 1883 --robots ${CF_ROBOTS}
+      --blueprint ${CF_BLUEPRINT} --observe-only --remote-exec ${CF_REMOTE_EXEC} --confirm-motion
+      --gateway http://ai-gateway:8180 --nav-policy ${CF_LIVE_NAV_POLICY:-track} --nav-checkpoint ${CF_NAV_CHECKPOINT}
+      --layout ${CF_MARKER_LAYOUT} --view-port 8099 --exec-ref ${CF_EXEC_REF:-slam}
+      ${CF_LIVE_MISSION:---process-link}
+      ${CF_SLAM_ARGS}
+    volumes:
+      - ../../services/localization/config:/app/config:ro
+      - ../../services/localization/markers:/app/markers:ro
+      - ../../services/localization/data:/app/data
+      - ../../services/coordinator:/repo/services/coordinator:ro
+      - ../../services/dashboard:/repo/services/dashboard:ro
+      - ../../services/localization/src:/app/src:ro
+
+  dashboard:
+    volumes:
+      - ../../services/dashboard/dashboard:/app/dashboard:ro

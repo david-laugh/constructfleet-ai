@@ -126,7 +126,8 @@ class Uplink:
         data = payload.decode() if isinstance(payload, (bytes, bytearray)) else str(payload)
         if topic == "dogistics/process/state" and self.fsm_source == "process":
             try:
-                self.gate.fsm_state = json.loads(data).get("state")
+                d = json.loads(data)                 # process-state.v1: state_id (older drafts: state)
+                self.gate.fsm_state = d.get("state_id") or d.get("state")
             except ValueError:
                 pass
         if not allowed("b2a", topic):

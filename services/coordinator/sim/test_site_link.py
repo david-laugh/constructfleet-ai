@@ -109,3 +109,20 @@ def test_inbox():
     assert box.on_message(T_ORDER, json.dumps({"order": "dance"}).encode())   # 모르는 지시는 버림
     assert box.orders.get_nowait()["order"] == "start" and box.orders.empty()
     assert not box.on_message("dogistics/robots/x/telemetry", b"{}")
+
+
+def test_drawing_flow_circle_goals_pair_by_number():
+    """12-02 도면 입력 흐름: goal-n ↔ mat-n 짝, 성공 판정은 반경 원."""
+    import process_flow as pf
+    from site_link import apply_blueprint
+    sq = lambda cx, cy, h: [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]]  # noqa: E731
+    bp = {"width_m": 2.44, "height_m": 2.74, "success_radius_m": 0.3,
+          "zones": [{"zone_id": "goal-1", "kind": "target", "material_type": "wood", "polygon": sq(0.4, 1.9, 0.06), "center": [0.4, 1.9]},
+                    {"zone_id": "goal-2", "kind": "target", "material_type": "box", "polygon": sq(0.9, 2.4, 0.08), "center": [0.9, 2.4]}],
+          "materials": [{"object_id": "mat-2", "polygon": sq(2.1, 1.9, 0.08), "center": [2.1, 1.9]},
+                        {"object_id": "mat-1", "polygon": sq(2.1, 0.8, 0.06), "center": [2.1, 0.8]}]}
+    w = pf.make_world()
+    apply_blueprint(w, bp, pf)
+    assert w.materials["mat-1"].target_zone == "goal-1" and w.materials["mat-2"].target_zone == "goal-2"
+    z = w.zones["goal-1"]
+    assert z.contains((0.4 + 0.29, 1.9)) and not z.contains((0.4 + 0.22, 1.9 + 0.22))

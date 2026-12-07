@@ -1,0 +1,214 @@
+{
+  "_comment": "시연맵 고정 배치 (12-02 v2). 도면 입력 흐름이 이 파일을 도면 지도의 site_layout 으로 공정 엔진·경로 계획·가상 로봇에 보낸다. status=provisional 인 값은 실측 전 임시 배치다 (실제 설치 좌표 아님). 로봇 시작 위치는 두지 않는다: 로봇을 대기 자리에 놓으면 스스로 위치를 추정(SLAM)한 뒤 지도에 나타난다.",
+  "version": "site-layout-2026-12-02-v2",
+  "width_m": 2.44,
+  "height_m": 2.74,
+  "dims_status": "provisional: 대시보드 UI 값 2.44 x 2.74 m. 시연 지도 blueprint(constructfleet-demo-site-v1)에는 2.73 m — 실측 확정 필요",
+  "frame": {
+    "origin": "도면 왼쪽 아래",
+    "x": "오른쪽",
+    "y": "위",
+    "heading": "+x 에서 반시계 [deg]",
+    "unit": "m",
+    "note": "SLAM / AprilTag / SharedWorldModel 의 map 좌표와 같은 정의 (site-blueprint.v1 frame)"
+  },
+  "success_radius_m": 0.3,
+  "robot": {
+    "length_m": 0.237,
+    "width_m": 0.126,
+    "status": "measured (localization.explore.config.RobotSpec)",
+    "sim_body_r_m": 0.11,
+    "wall_margin_m": 0.15
+  },
+  "earthwork": {
+    "name": "토공 구역",
+    "x": 0.2,
+    "y": 1.1,
+    "w": 1.2,
+    "h": 1.2,
+    "push_heading_deg": 90,
+    "status": "provisional",
+    "note": "블레이드 4줄(30 cm 간격) x 1.2 m. 공정 엔진은 정사각형으로 다룸. 정리 뒤 자재·박스 목적지로 씀"
+  },
+  "debris_disposal": {
+    "name": "공 배출 구역",
+    "x": 0.2,
+    "y": 2.35,
+    "w": 1.2,
+    "h": 0.3,
+    "entry_heading_deg": 90,
+    "status": "provisional",
+    "note": "블레이드가 +y 로 밀어 토공 구역 위쪽 경계 밖(경계 + 0.15 m)으로 내보낸 공이 놓이는 곳. 지도 안 — 벽 밖으로 내보내지 않음"
+  },
+  "blade_station": {
+    "name": "블레이드 거치대",
+    "status": "provisional",
+    "attach_heading_deg": 90,
+    "approach_back_m": 0.25,
+    "mount_advance_m": 0.21,
+    "blade_w_m": 0.38,
+    "note": "블레이드를 토공 줄 위에 지그재그로 놓음 (1·3번 앞줄, 2·4번 뒷줄 0.2 m). 로봇은 접근 자세(=대기 자리)에서 0.21 m 전진해 장착. 장착 기구 미정 → 시뮬레이션은 모의 장착",
+    "slots": [
+      {
+        "id": "blade-1",
+        "x": 0.35,
+        "y": 0.64,
+        "row": "front"
+      },
+      {
+        "id": "blade-2",
+        "x": 0.65,
+        "y": 0.44,
+        "row": "back"
+      },
+      {
+        "id": "blade-3",
+        "x": 0.95,
+        "y": 0.64,
+        "row": "front"
+      },
+      {
+        "id": "blade-4",
+        "x": 1.25,
+        "y": 0.44,
+        "row": "back"
+      }
+    ]
+  },
+  "parking": {
+    "name": "로봇 대기 구역",
+    "x": 0.1,
+    "y": 0.05,
+    "w": 1.4,
+    "h": 0.45,
+    "heading_deg": 90,
+    "status": "provisional",
+    "note": "대기 자리 = 블레이드 접근 자세 (거치대 0.25 m 뒤). 로봇을 여기에 놓고 위치 추정",
+    "spots": [
+      [
+        0.35,
+        0.39
+      ],
+      [
+        0.65,
+        0.19
+      ],
+      [
+        0.95,
+        0.39
+      ],
+      [
+        1.25,
+        0.19
+      ]
+    ]
+  },
+  "hopper": {
+    "id": "hopper-01",
+    "name": "호퍼",
+    "x": 0.79,
+    "y": 0.34,
+    "heading_deg": 270,
+    "inner_gap_m": 0.24,
+    "side_box_w_m": 0.1,
+    "side_box_y": [
+      0.04,
+      0.34
+    ],
+    "status": "x measured 0.79 (12-02 설치), 나머지 임시값",
+    "wall_marker": {
+      "id": 10,
+      "x": 0.61,
+      "y": 0.0,
+      "size_m": 0.12,
+      "status": "measured (layout yaml)",
+      "note": "벽을 보고 들어가는 로봇의 오른쪽. 호퍼 축에서 +0.18 m (0.79 - 0.61). 호퍼 제어기 --wall-id 10 --wall-m 0.12 --wall-offset-guess 0.18"
+    },
+    "marker_left": {
+      "id": 22,
+      "x": 0.97,
+      "y": 0.0,
+      "size_m": 0.06,
+      "status": "provisional (축에서 대칭 0.18 m 로 가정, 설치 후 실측)",
+      "file": "services/localization/markers/hopper/left_aux_60mm/apriltags_print.pdf"
+    },
+    "feeder": {
+      "x": 0.79,
+      "y": 0.3,
+      "note": "10번 마커에서 y 0.30 m (요청 20~30 cm, 기존 호퍼 입구 0.34 - 트리거 0.045)"
+    },
+    "stand_pose": {
+      "x": 0.79,
+      "y": 0.4,
+      "heading_deg": 270,
+      "note": "공급기 위에 선 로봇 중심 (임시). 기어 들어가 서면 1.5 cm 일어섬 - 호퍼 제어기 기존 시험값"
+    },
+    "procedure": "출발점(입구 0.45 m 앞)에서 기어 전진 → 공급기 위에서 일어섬 → 후진으로 출발점까지 나옴 (지나가지 않음). 관찰 로봇이 카메라로 위치를 봐 줌",
+    "note": "x, y = 입구 가운데(옆 상자 앞쪽 끝), heading = 로봇이 들어가는 방향(-y). 공급기 가운데 x 0.79 (설치 실측), 10번 마커(0.61, 0)와 보조 마커(22번) 사이. 실제 호퍼 제어는 Bridge 에서 hopper_run (process_live --hopper-local)",
+    "corridor": {
+      "x": 0.53,
+      "y": 0.34,
+      "w": 0.52,
+      "h": 1.3
+    }
+  },
+  "demo_objects": ["wood", "boxBlue"],
+  "robot_spots": [
+    {"robot_id": "mechdog-01", "x": 1.22, "y": 0.8, "heading_deg": 270, "marker": 11, "note": "11번 마커(1.22, 0) 정면 0.8 m (카메라 0.71 m)"},
+    {"robot_id": "mechdog-02", "x": 1.88, "y": 0.8, "heading_deg": 270, "marker": 12, "note": "12번 마커(1.83, 0) 앞 0.8 m"},
+    {"robot_id": "mechdog-04", "x": 0.3, "y": 0.8, "heading_deg": 290, "marker": 10, "note": "10번 마커(0.61, 0)를 비스듬히 0.86 m"}
+  ],
+  "spotter": {"robot_id": "mechdog-03", "name": "스포터 (3호기, 고정)", "x": 1.6, "y": 0.35, "heading_deg": 190, "stationary": true, "watch": "hopper-01", "keepout_r_m": 0.2, "status": "provisional (12-03 운영자 결정: 3호기는 다리 이상 → 움직이지 않는 스포터, 호퍼 옆)", "note": "방향 190 deg: 호퍼 입구(0.79, 0.4, 화면 중심에서 약 14 deg)와 10번 마커(0.61, 0, 약 10 deg)가 같이 보임 → 스스로 위치 추정 가능. 블레이드 거치대(x 1.44 까지)·대기 구역(x 1.5 까지)·자재 구역(y 0.95 부터) 밖. 지도에 고정 장애물로 들어가 다른 로봇 경로가 피함"},
+  "stockpile": {
+    "name": "자재·박스 시작 구역",
+    "x": 1.5,
+    "y": 0.95,
+    "w": 0.85,
+    "h": 1.6,
+    "status": "provisional",
+    "note": "자재 1개(1대)·박스 A(2대)·박스 B(3대) 시작 위치. 운반 대수는 시나리오 설정값 (무게로 계산 안 함). 박스 크기는 실측 전 임시값: 3대가 박스 뒤에 나란히 서려면 뒤 면 폭이 (3-1) x 0.26 + 0.126 = 0.65 m 이상이어야 함",
+    "objects": [{"id": "boxBlue", "kind": "box", "name": "박스 (파랑)", "x": 1.85, "y": 1.2, "w": 0.51, "h": 0.27, "required_robots": 2, "order": 2, "demo_only": true, "note": "12-03 시연: 박스 1개만, 2대 동시 운반. 파랑 51 x 27 cm, 긴 면이 가로 (위로 밈)"}, 
+      {
+        "id": "wood",
+        "kind": "material",
+        "name": "자재 (목재)",
+        "x": 1.72,
+        "y": 2.3,
+        "w": 0.12,
+        "h": 0.12,
+        "required_robots": 1,
+        "order": 1
+      },
+      {
+        "id": "boxA",
+        "kind": "box",
+        "name": "박스 A",
+        "x": 1.72,
+        "y": 1.15,
+        "w": 0.3,
+        "h": 0.42,
+        "required_robots": 2,
+        "order": 2
+      },
+      {
+        "id": "boxB",
+        "kind": "box",
+        "name": "박스 B",
+        "x": 1.68,
+        "y": 1.8,
+        "w": 0.3,
+        "h": 0.7,
+        "required_robots": 3,
+        "order": 3
+      }
+    ],
+    "coverage_note": "시작 위치는 토공 구역 목적지(0.1 m 격자 81곳)에 대해 대형 가능 비율이 가장 큰 조합으로 고름: 자재 100 %, 박스 A 약 90 %, 박스 B 약 68 % (박스 B 는 대각선으로 밀면 3대 대형이 벽 여유 밖으로 나가는 곳이 있음)"
+  },
+  "formation": {
+    "contact_gap_m": 0.03,
+    "contact_spacing_m": 0.26,
+    "staging_back_m": 0.15,
+    "staging_spacing_m": 0.26,
+    "note": "contact_spacing 0.26 > 가상 로봇 몸 지름 0.22 (실물 폭 0.126). 대기 자세 = 접촉 자세 0.15 m 뒤 (같은 간격, 대각선 밀기에서 대형이 벽 밖으로 나가지 않게). 대기 자세까지는 경로 계획, 대기→접촉은 직선"
+  }
+}

@@ -1,0 +1,68 @@
+/* ConstructFleet AI 디자인 토큰 (12-02) — 관제 화면(style.css)과 하위 페이지(pages.css)가 함께 쓴다.
+   색·여백·모서리·글자 크기는 여기서만 정한다. 지도 색(map-core.js)·canvas 색(mission.html)·탭 막대(nav.js)도 이 값을 읽는다. */
+:root {
+  color-scheme: light;
+  /* 색 — 기본 팔레트 */
+  --bg: #F5F6F8;
+  --surface: #FFFFFF;
+  --surface-2: #EEF1F4;          /* 지도·입력 바탕 (배경보다 한 단계 어둡게) */
+  --primary: #7896B8;
+  --primary-strong: #58799C;
+  --primary-press: #4A6886;      /* primary-strong 누름 */
+  --primary-soft: #E4EBF4;
+  --success: #89AC99;
+  --success-soft: #E5EFE8;
+  --warning: #E8C995;
+  --warning-soft: #F8F0E1;
+  --danger: #BD454A;
+  --danger-press: #A53A3F;
+  --danger-soft: #FBEAEC;
+  --text: #303944;
+  --text-2: #737D89;
+  --text-3: #9AA3AD;             /* 비활성·축 눈금 */
+  --border: #E3E7EC;
+  --border-strong: #D3D9E0;
+  /* 글자용 진한 상태색 (파스텔은 흰 바탕 글자 대비가 부족해 글자에는 이 값) */
+  --success-ink: #4F7A63;
+  --warning-ink: #8C6A2C;
+  --danger-ink: #A83C41;
+  --primary-ink: #4F6F92;
+  --off: #C2C9D1;
+  /* 지도 (map-core.js COLOR / ROBOT_COLOR 가 참조) */
+  --map-field: #FAFBFC;
+  --map-grid: #E6EAEE;
+  --map-grid-strong: #D2D8DF;
+  --map-edge: #AEB7C1;
+  --map-work: #7896B8;
+  --map-target: #7FA48F;
+  --map-material: #C7A779;
+  --map-obstacle: #C68D7C;
+  --map-wall: #8F99A4;
+  --map-bucket: #B5876A;
+  --map-start: #8E8FB5;
+  --map-hopper: #C9A866;
+  --map-storage: #A78FAE;
+  --robot-1: #4F78A8;
+  --robot-2: #C0785A;
+  --robot-3: #5E957A;
+  --robot-4: #A8873F;
+  /* 여백 (4 px 단위) */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px;
+  --gutter: 16px;
+  /* 모서리 */
+  --r-card: 12px; --r-btn: 10px; --r-sm: 8px; --r-xs: 6px;
+  /* 글자 */
+  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic",
+          "Segoe UI", Roboto, system-ui, sans-serif;
+  --fs-title: 20px; --fs-section: 16px; --fs-body: 14px; --fs-small: 13px; --fs-caption: 12px; --fs-num: 24px;
+  /* 그림자: 떠 있는 것(시트·FAB)에만, 아주 약하게 */
+  --shadow-float: 0 2px 10px rgba(48, 57, 68, .10);
+  --shadow-sheet: 0 -2px 16px rgba(48, 57, 68, .08);
+  --focus: 0 0 0 3px rgba(120, 150, 184, .45);
+  /* 예전 이름 (다른 규칙·인라인 호환) */
+  --card: var(--surface); --line: var(--border); --line-2: var(--border-strong);
+  --muted: var(--text-2); --accent: var(--primary); --accent-deep: var(--primary-strong);
+  --ok: var(--success-ink); --warn: var(--warning-ink); --bad: var(--danger);
+  --radius: var(--r-card); --gap: var(--s4);
+}
+

@@ -16,6 +16,7 @@ struct NetInfo {
   uint32_t seq, t_ms;
   int rssi;
   uint32_t heap_free, idf_free, idf_largest, idf_min_free, loop_max_ms, wifi_drops, mqtt_drops;
+  int32_t battery_mv;        // dg_battery: pack voltage [mV], -1 = not measured (sent as null)
 };
 int build_telemetry(char *buf, int cap, const NetInfo &n, const CtrlSnap &c);
 int build_result(char *buf, int cap, const char *robot_id, const char *boot_id, uint32_t t_ms, const NetResult &r);

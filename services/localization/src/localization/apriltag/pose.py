@@ -22,6 +22,8 @@ terms. It is an estimate from the image geometry, not a validated error model (M
 """
 from __future__ import annotations
 
+import os
+
 import math
 from dataclasses import asdict, dataclass, field
 
@@ -38,12 +40,12 @@ from localization.apriltag.rig import RobotRig
 @dataclass
 class PoseConfig:
     pose_model: str = "planar"            # planar | free6dof
-    max_reproj_px: float = 2.0
+    max_reproj_px: float = field(default_factory=lambda: float(os.environ.get("DG_MAX_REPROJ_PX", "2.0")))  # 12-02: 현장 조정 가능
     min_side_px: float = 12.0
     max_range_m: float = 3.0
     max_view_angle_deg: float = 65.0      # angle between the tag normal and the line of sight
     max_tilt_deg: float = 15.0            # free6dof only: body tilt implied by the solution
-    planar_vs_free_px: float = 1.5        # planar error may exceed the free 6-DoF error by this much
+    planar_vs_free_px: float = field(default_factory=lambda: float(os.environ.get("DG_PLANAR_VS_FREE_PX", "1.5")))  # planar error may exceed the free 6-DoF error by this much (12-02: 현장 조정 가능)
     height_tol_m: float = 0.06            # z-free planar fit: |camera height - mount height| (both known)
     ambiguity_ratio: float = 1.3          # two planar minima with error ratio below this ...
     ambiguity_same_m: float = 0.03        # ... and farther apart than this / ambiguity_same_deg = ambiguous
@@ -54,7 +56,7 @@ class PoseConfig:
     px_sigma_floor: float = 0.5
     reject_flags: tuple = ("not_convex",)
     field_margin_m: float = 0.04          # body centre at least this far inside the field walls
-    max_pos_std_m: float = 0.20           # weaker geometry than this is not a fix (e.g. one far frontal tag)
+    max_pos_std_m: float = field(default_factory=lambda: float(os.environ.get("DG_MAX_POS_STD_M", "0.20")))  # weaker geometry than this is not a fix (12-02: 현장 조정 가능)
 
 
 @dataclass

@@ -11,13 +11,13 @@
   "units": "m"
  },
  "width_m": 2.44,
- "height_m": 2.73,
+ "height_m": 2.74,
  "zones": [],
  "obstacles": [],
  "materials": [],
  "robot_starts": [],
  "stations": [],
- "source": "ConstructFleet AI demo site, 2440 x 2730 mm (operator: field size as planned). Equipment not placed yet.",
+ "source": "ConstructFleet AI demo site, 2440 x 2740 mm (operator confirmed 2026-12-02). Equipment not placed yet.",
  "timestamp": "2026-12-01T08:28:28Z",
  "items": []
 }

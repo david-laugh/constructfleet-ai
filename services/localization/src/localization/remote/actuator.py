@@ -17,9 +17,10 @@ from localization.remote.protocol import iso, macro_of
 class RemoteActuator:
     def __init__(self, gateway: str, robot_id: str, pose_fn, fsm_fn=lambda: None, pipe=None,
                  map_id: str | None = None, map_version: int | None = None, ttl_ms: int = 1000,
-                 timeout_s: float = 12.0, post=None, odo=None):
+                 timeout_s: float = 12.0, post=None, odo=None, pose_request_fn=None):
         self.gateway, self.rid = gateway.rstrip("/"), robot_id
         self.pose_fn, self.fsm_fn, self.pipe = pose_fn, fsm_fn, pipe
+        self.pose_request_fn = pose_request_fn
         self.map_id, self.map_version, self.ttl_ms, self.timeout_s = map_id, map_version, ttl_ms, timeout_s
         self.goal = None
         self.scan_mode = False                     # mission "scan": turns are flagged scan=true (Bridge gate rule)
@@ -33,6 +34,8 @@ class RemoteActuator:
     def _propose(self, method: str, *args):
         act = macro_of(method, args)
         s = self.pose_fn()
+        if s is None and act != "STOP" and self.pose_request_fn is not None:
+            s = self.pose_request_fn()        # the last sample was consumed by the motion hook: wait for a fresh one
         body = {"robot_id": self.rid, "action": act, "controller": "hybrid", "fsm_state": self.fsm_fn(),
                 "ttl_ms": self.ttl_ms,
                 "based_on_pose": None if s is None else {"x_m": s.x_m, "y_m": s.y_m, "heading_rad": s.yaw_rad},
@@ -62,8 +65,11 @@ class RemoteActuator:
                     "turn_right": "TURN_RIGHT"}.get(method)
             if kind:
                 self.odo.on_command(kind, args, res)
+        # every MotionResult field (nav/executor.PathFollower logs run_ms / raw: 12-02 the A* follower thread died on
+        # a missing run_ms, so a remote A* navigation never reported its nav/status)
         return SimpleNamespace(status=r.get("status") or "rejected", reason=r.get("reason"), yaw_deg=r.get("yaw_deg"),
-                               sonar_cm_before=sonar[0], sonar_cm_after=sonar[1], kind=act)
+                               sonar_cm_before=sonar[0], sonar_cm_after=sonar[1], kind=act, seq=None,
+                               run_ms=r.get("run_ms"), raw=dict(r), ok=(r.get("status") == "completed"))
 
     def move_forward(self, step_mm, ms):
         return self._propose("move_forward", step_mm, ms)

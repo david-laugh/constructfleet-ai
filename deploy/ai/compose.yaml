@@ -82,10 +82,13 @@ services:
       - "0.0.0.0:443:443"           # the only internet-facing port (router: forward TCP 443 to this PC)
     environment:
       CF_PUBLIC_HOST: ${CF_PUBLIC_HOST:?set CF_PUBLIC_HOST (DNS name of the home server) in deploy/ai/.env}
+      # dashboard login on 443 (the dashboard has no login itself): refuse to start without it, never serve it open
+      CF_DASH_USER: ${CF_DASH_USER:?set CF_DASH_USER (dashboard login on 443) in deploy/ai/.env}
+      CF_DASH_HASH: ${CF_DASH_HASH:?set CF_DASH_HASH (bcrypt from caddy hash-password, single-quoted) in deploy/ai/.env}
     volumes:
       - ./${CF_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro   # Caddyfile.internal = no domain (own CA)
       - caddy-data:/data
-    depends_on: [ai-gateway]
+    depends_on: [ai-gateway, dashboard]
 
   slam-mechdog-01:
     <<: *slam
@@ -184,9 +187,14 @@ services:
   dashboard:
     image: constructfleet/dashboard:release-v1
     build: {context: ../../services/dashboard}
+    # 12-02: the image CMD had --no-llm hard-coded, so the voice LLM was always off even with the key mounted.
+    # Without --no-llm the dashboard uses Gemini when data/secrets/gemini.json (or GEMINI_API_KEY) exists, otherwise
+    # the rule-based interpreter (same as before). "stop" words never wait for the LLM (voice.py safety rule).
+    command: ["python", "-m", "dashboard.server", "--host", "ai-mqtt", "--port", "1883", "--web-host", "0.0.0.0",
+              "--web-port", "8095"]
     restart: unless-stopped
     logging: *logging
-    networks: [ai]
+    networks: [ai, edge]            # edge: reached by ai-tls-proxy (443, behind the dashboard login)
     ports:
       - "${CF_DASHBOARD_BIND:-127.0.0.1}:8095:8095"   # no login: 0.0.0.0 = whole LAN; never port-forward 8095
     environment:
